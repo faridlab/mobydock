@@ -4,21 +4,20 @@
 
 mod activity;
 mod api;
-mod proof;
 #[cfg(test)]
 mod tests;
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use thiserror::Error;
 
 pub(crate) use api::{answer, Request};
-pub use proof::answers;
 
 use crate::asker::{Asker, Caller, Role};
-use crate::http::{Identity, KeyError};
+use crate::http::{ForNobody, Identity, Unknown, Vouched};
 use crate::people::{ApiKey, Gate, Moment, SessionToken};
 use crate::secret::Vault;
 use crate::store::{self, AccessError, ShownLink, Store, StoreError, VaultError};
@@ -32,9 +31,6 @@ pub enum StartError {
     /// The key of the sealed secrets cannot be used.
     #[error(transparent)]
     Vault(#[from] VaultError),
-    /// The key that proves the panel to the terminal cannot be written.
-    #[error(transparent)]
-    Proof(#[from] KeyError),
 }
 
 /// The accounts of one running panel: one for every thread of it.
@@ -43,14 +39,15 @@ pub struct Accounts {
     /// One for the whole program: it limits how many passwords are computed at a time.
     gate: Gate,
     vault: Vault,
-    /// What the terminal commands ask the panel to prove it has.
-    proof: proof::Prover,
+    /// Where the panel listens, for the link it shows.
+    port: u16,
+    /// Set once somebody has an account: there is always an owner from then on.
+    people: AtomicBool,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
 }
 
 impl Accounts {
-    /// Opens the accounts for a panel that listens on `port` of this machine, and writes the key
-    /// that proves to the terminal commands that it is the panel.
+    /// Opens the accounts for a panel that listens on `port` of this machine.
     ///
     /// # Errors
     /// Why the panel must not start.
@@ -72,23 +69,31 @@ impl Accounts {
         let vault = store.vault()?;
         Ok(Self {
             data: data.to_owned(),
-            proof: proof::Prover::fresh(data, port)?,
+            port,
+            people: AtomicBool::new(false),
             gate,
             vault,
             clock: Box::new(clock),
         })
     }
 
-    /// Ends every session, so that everybody signs in again.
+    /// What a panel does before it answers its first request. Only one panel runs on a data folder.
+    ///
+    /// Whatever was being tried when the last one ended is over. And when this one opened its own
+    /// port, every session ends: another program could have held the port and received them.
     ///
     /// # Errors
     /// When it cannot be done; the panel must then not start.
-    #[allow(
-        clippy::redundant_closure_for_method_calls,
-        reason = "the method itself fits one lifetime of `Change` only"
-    )]
-    pub(crate) fn end_sessions(&self) -> Result<(), StoreError> {
-        self.with(|store| store.change(|change| change.end_all_sessions()))
+    pub(crate) fn start(&self, own_port: bool) -> Result<(), StoreError> {
+        self.with(|store| {
+            store.change(|change| {
+                change.forget_trying()?;
+                if own_port {
+                    change.end_all_sessions()?;
+                }
+                Ok::<_, StoreError>(())
+            })
+        })
     }
 
     fn now(&self) -> Moment {
@@ -116,7 +121,7 @@ impl Accounts {
     /// When the database cannot be used or the link cannot be made.
     pub fn first_link(&self, by: Option<&Asker>) -> Result<Option<ShownLink>, AccessError> {
         let now = self.now();
-        let port = self.proof.port();
+        let port = self.port;
         self.with(|store| {
             if store.has_people()? {
                 return Ok(None);
@@ -132,12 +137,22 @@ impl Accounts {
         })
     }
 
+    /// Whether it was seen already that somebody has an account.
+    pub(crate) fn knows_of_people(&self) -> bool {
+        self.people.load(Ordering::Relaxed)
+    }
+
     /// Whether anybody has an account.
     ///
     /// # Errors
     /// When the database cannot be used.
     pub fn has_people(&self) -> Result<bool, StoreError> {
-        self.with(|store| store.has_people())
+        if self.people.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
+        let people = self.with(|store| store.has_people())?;
+        self.people.store(people, Ordering::Relaxed);
+        Ok(people)
     }
 
     /// Who holds this bearer now.
@@ -175,13 +190,29 @@ impl Accounts {
 
 /// A key for programs starts with `orc_`; anything else is a session.
 impl Identity for Arc<Accounts> {
-    fn who(&self, bearer: &str) -> Option<Caller> {
-        self.caller(bearer).unwrap_or_else(|error| {
-            // Who cannot be looked up is not let in. The error names files, never what was sent.
+    fn may_be(&self, bearer: &str) -> bool {
+        has_the_shape_of_a_token(bearer.strip_prefix("orc_").unwrap_or(bearer))
+    }
+
+    fn who(&self, bearer: &str) -> Result<Option<Caller>, Unknown> {
+        self.caller(bearer).map_err(|error| {
+            // The error names files, never what was sent.
             eprintln!("orcargo: cannot tell who asks: {error}");
-            None
+            Unknown
         })
     }
+
+    fn vouches(&self, asked: ForNobody, body: &str) -> Option<Vouched> {
+        api::vouches(self, asked, body)
+    }
+}
+
+/// 32 bytes in base64url.
+fn has_the_shape_of_a_token(text: &str) -> bool {
+    text.len() == 43
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 /// The role of who holds the key of `orcargo web`, at the addresses that the accounts answer for it.

@@ -12,7 +12,7 @@ orcargo setup-link     # or, beside a panel that runs already, such as a service
 ```
 
 The link works once, for 30 minutes. What follows `#setup=` is its code. Run the command as the panel's user, with the same
-`ORCARGO_DATA`, and with `--port` when the panel does not listen on 7410. A link is shown in a terminal only, never in a pipe or a
+`ORCARGO_DATA`; it finds the running panel and its port there. A link is shown in a terminal only, never in a pipe or a
 log; over SSH use `ssh -t`.
 
 Until the page does it, send the code yourself. Put the request in a file that only you can read, so that the password is in no

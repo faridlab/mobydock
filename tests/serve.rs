@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use orcargo::asker::{Asker, Caller, Role};
 use orcargo::config::Stack;
-use orcargo::http::{self, Identity};
+use orcargo::http::{self, Identity, Unknown};
 use orcargo::machine::{Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::serve;
@@ -157,19 +157,19 @@ impl Machine for Pretend {
 struct Invented;
 
 impl Identity for Invented {
-    fn who(&self, bearer: &str) -> Option<Caller> {
+    fn who(&self, bearer: &str) -> Result<Option<Caller>, Unknown> {
         let role = match bearer {
             "viewer" => Role::Viewer,
             "operator" => Role::Operator,
-            _ => return None,
+            _ => return Ok(None),
         };
-        Some(Caller::new(
+        Ok(Some(Caller::new(
             Asker::Person {
                 id: 1,
                 name: bearer.to_owned(),
             },
             role,
-        ))
+        )))
     }
 }
 

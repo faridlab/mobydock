@@ -104,8 +104,6 @@ impl Page {
     fn people(&mut self) -> Member {
         let null = Value::Null;
         self.ask("GET hello", "hello", None, &null);
-        let challenge = json!({ "challenge": "A".repeat(43) });
-        self.ask("POST proof", "proof", None, &challenge);
         let link = self.world.accounts.first_link(None).unwrap().unwrap();
         let (_, code) = link.expose().split_once("#setup=").unwrap();
         self.ask(

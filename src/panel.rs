@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,6 +33,9 @@ const LOG_LINES: u32 = 500;
 /// The most requests about one stack that are in work at a time. A stack whose programs hang then
 /// keeps only so many of the server's places, and the others stay free for the rest.
 const MOST_PER_STACK: usize = 8;
+/// The same for people with accounts and their keys: one person holds only eight places of the
+/// server, and a stack that hangs must not take all of them.
+const MOST_PER_STACK_WITH_ACCOUNTS: usize = 4;
 /// A watched stack that was not looked at for this many times the time between two looks is behind,
 /// and no sooner than after [`LEAST_BEHIND`].
 const BEHIND: u64 = 3;
@@ -141,6 +145,8 @@ pub(crate) struct Site<M> {
     /// Why it cannot be used, when it cannot.
     pub(crate) ready: Result<Ready<M>, State>,
     look: Mutex<Option<Look>>,
+    /// What was read of its changes that are over.
+    ended: Mutex<job::Summaries>,
     busy: AtomicUsize,
     /// Why it is not watched, as the program that should watch it found.
     pub(crate) trouble: Mutex<Option<ProgramText>>,
@@ -159,6 +165,7 @@ impl<M> Site<M> {
             environment,
             ready,
             look: Mutex::new(None),
+            ended: Mutex::default(),
             busy: AtomicUsize::new(0),
             trouble: Mutex::new(None),
         }
@@ -345,7 +352,11 @@ impl<M: Machine + Sync> Panel<M> {
         })?;
         let before = site.busy.fetch_add(1, Ordering::SeqCst);
         let _turn = Turn(&site.busy);
-        if before >= MOST_PER_STACK {
+        let most = match ask.caller.asker.person() {
+            Some(_) => MOST_PER_STACK_WITH_ACCOUNTS,
+            None => MOST_PER_STACK,
+        };
+        if before >= most {
             return Err(Refusal {
                 retry_after: Some(5),
                 ..refuse(
@@ -380,7 +391,8 @@ impl<M: Machine + Sync> Panel<M> {
             .filter_map(|site| {
                 let ready = site.ready.as_ref().ok()?;
                 let history = History::read(&ready.stack, &ready.machine).ok();
-                let jobs = ready.jobs().recent(usize::MAX).ok();
+                let mut ended = site.ended.lock().unwrap_or_else(PoisonError::into_inner);
+                let jobs = ready.jobs().summaries(&mut ended).ok();
                 Some(match (history, jobs) {
                     (Some(history), Some(jobs)) => Ok(StackChanges {
                         number: site.number,
@@ -601,8 +613,8 @@ impl<M: Machine + Sync> Ready<M> {
     }
 
     fn begin(&self, launch: &Launch, asker: &Asker, body: &str) -> Answer {
-        let order: Order = serde_json::from_str(body)
-            .map_err(|_| refuse(StatusCode::BAD_REQUEST, "this is not something to do"))?;
+        let order: Order = object(body)
+            .ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "this is not something to do"))?;
         let jobs = self.jobs();
         let last = jobs
             .last()
@@ -634,8 +646,8 @@ impl<M: Machine + Sync> Ready<M> {
     }
 
     fn reply(&self, asker: &Asker, body: &str) -> Answer {
-        let reply: Reply = serde_json::from_str(body)
-            .map_err(|_| refuse(StatusCode::BAD_REQUEST, "this is not an answer"))?;
+        let reply: Reply =
+            object(body).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "this is not an answer"))?;
         let late = || refuse(StatusCode::CONFLICT, "nobody waits for this answer now");
         let jobs = self.jobs();
         let job = jobs.read(reply.job).map_err(|_| late())?;
@@ -655,6 +667,14 @@ impl<M: Machine + Sync> Ready<M> {
             })?;
         text_of(&json!({}))
     }
+}
+
+/// An order from its text. Only an object is one: a list would be read field by field.
+fn object<T: DeserializeOwned>(body: &str) -> Option<T> {
+    let body = body.trim_start();
+    body.starts_with('{')
+        .then(|| serde_json::from_str(body).ok())
+        .flatten()
 }
 
 /// A value of the query. The page sends names of containers and numbers only, which need no decoding.

@@ -615,12 +615,12 @@ pub fn install(
     person.show(&format!(
         "Installed: http://127.0.0.1:{port}, on this machine only."
     ));
-    person.show(&first_account(host, manager, port));
+    person.show(&first_account(host, manager));
     Ok(())
 }
 
 /// What to do next: the panel has nobody to show its first link to.
-fn first_account(host: &Host, manager: Manager, port: u16) -> String {
+fn first_account(host: &Host, manager: Manager) -> String {
     let folder = if host
         .carried
         .iter()
@@ -630,18 +630,13 @@ fn first_account(host: &Host, manager: Manager, port: u16) -> String {
     } else {
         String::new()
     };
-    let port = if port == crate::http::PORT {
-        String::new()
-    } else {
-        format!(" --port {port}")
-    };
     let who = if manager == Manager::System {
         "root"
     } else {
         "this user"
     };
     format!(
-        "Next, when nobody can sign in yet: run `orcargo setup-link{port}` as {who}{folder}. It shows \
+        "Next, when nobody can sign in yet: run `orcargo setup-link` as {who}{folder}. It shows \
          the link that makes the first account."
     )
 }

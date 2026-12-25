@@ -7,7 +7,7 @@ use std::net::TcpListener;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use hyper::service::service_fn;
@@ -35,6 +35,8 @@ pub(crate) struct Marks {
 
 /// How long requests that are being answered may take when the server is told to stop.
 const LAST: Duration = Duration::from_secs(5);
+/// How long a new connection is not dropped to make room. A browser has sent its request by then.
+const GRACE: Duration = Duration::from_millis(20);
 
 /// Serves `router` behind the entry on a socket that already listens.
 pub(crate) fn run(
@@ -57,7 +59,9 @@ pub(crate) fn run(
         let stop = until.signals()?;
         let places = Arc::new(Semaphore::new(MOST));
         // The connections of callers we do not know (yet), the one that waited longest first.
-        let mut strangers: VecDeque<(JoinHandle<()>, Arc<Marks>)> = VecDeque::new();
+        let mut strangers: VecDeque<(JoinHandle<()>, Arc<Marks>, Instant)> = VecDeque::new();
+        // Told when a connection was looked up, or ended.
+        let moved = Arc::new(Notify::new());
         let accept = async {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
@@ -65,21 +69,39 @@ pub(crate) fn run(
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                strangers.retain(|(task, marks)| {
-                    !task.is_finished() && !marks.let_in.load(Ordering::Relaxed)
-                });
                 // Who comes now may be the one with the key, and we cannot know before we read. So a new
-                // connection is not turned away: the stranger that waited longest makes room.
-                // One whose bearer is being looked up is left alone: it may be somebody we know, and the
-                // answer is a moment away.
-                if strangers.len() >= STRANGERS || places.available_permits() == 0 {
+                // connection is not turned away: the stranger that waited longest makes room. There
+                // are never more than [`STRANGERS`] of them, so the rest stays free for the others.
+                loop {
+                    strangers.retain(|(task, marks, _)| {
+                        !task.is_finished() && !marks.let_in.load(Ordering::Relaxed)
+                    });
+                    if strangers.len() < STRANGERS && places.available_permits() > 0 {
+                        break;
+                    }
+                    // One that is being looked up is left alone: it may be somebody we know, and
+                    // the answer is a moment away.
                     let waiting = strangers
                         .iter()
-                        .position(|(_, marks)| !marks.asked.load(Ordering::Relaxed));
-                    if let Some((oldest, _)) = waiting.and_then(|at| strangers.remove(at)) {
+                        .position(|(_, marks, _)| !marks.asked.load(Ordering::Relaxed));
+                    // One that only just came is given the time to be read: else, while all the
+                    // others are being looked up, each would be dropped by the one after it.
+                    let young = waiting
+                        .and_then(|at| strangers.get(at))
+                        .and_then(|(_, _, came)| GRACE.checked_sub(came.elapsed()));
+                    if let Some(left) = young {
+                        tokio::select! {
+                            () = moved.notified() => {}
+                            () = tokio::time::sleep(left) => {}
+                        }
+                    } else if let Some((oldest, ..)) = waiting.and_then(|at| strangers.remove(at)) {
                         oldest.abort();
                         // Its file handle and place are free when it has ended.
                         drop(oldest.await);
+                    } else if strangers.is_empty() {
+                        break;
+                    } else {
+                        moved.notified().await;
                     }
                 }
                 // Every place is taken by somebody we know: the connection is closed at once.
@@ -93,8 +115,9 @@ pub(crate) fn run(
                     entry.clone(),
                     Arc::new(place),
                     marks.clone(),
+                    Told(moved.clone()),
                 ));
-                strangers.push_back((task, marks));
+                strangers.push_back((task, marks, Instant::now()));
             }
         };
         tokio::select! {
@@ -108,17 +131,33 @@ pub(crate) fn run(
     result
 }
 
+/// Tells the server that a connection ended, however it did.
+struct Told(Arc<Notify>);
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
 /// Reads one request, answers it and closes.
-async fn connection(stream: TcpStream, entry: Arc<Entry>, place: Place, marks: Arc<Marks>) {
+async fn connection(
+    stream: TcpStream,
+    entry: Arc<Entry>,
+    place: Place,
+    marks: Arc<Marks>,
+    moved: Told,
+) {
     let spoken = Spoken::default();
+    let looked_up = moved.0.clone();
     let whole = Arc::new(Notify::new());
     let service = {
         let (spoken, whole) = (spoken.clone(), whole.clone());
         service_fn(move |request| {
             spoken.allow();
             let (entry, place, whole) = (entry.clone(), place.clone(), whole.clone());
-            let marks = marks.clone();
-            async move { entry.answer(request, place, &whole, &marks).await }
+            let (marks, moved) = (marks.clone(), looked_up.clone());
+            async move { entry.answer(request, place, &whole, &marks, &moved).await }
         })
     };
     let mut connection = pin!(hyper::server::conn::http1::Builder::new()

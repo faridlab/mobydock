@@ -52,7 +52,6 @@ const fn also_setting_up(method: &'static str, pattern: &'static str) -> Line {
 /// The table of `docs/panel.md`, "The API".
 const TABLE: &[Line] = &[
     line("GET", "hello", Anybody),
-    line("POST", "proof", Anybody),
     line("POST", "setup", Anybody),
     line("POST", "session", Anybody),
     line("POST", "link/look", Anybody),
@@ -173,7 +172,6 @@ impl Cast {
         // The pretend stack of the page has number 0.
         let path = line.pattern.replace('*', &number.unwrap_or(0).to_string());
         let body = match (line.method, line.pattern) {
-            ("POST", "proof") => json!({ "challenge": "A".repeat(43) }),
             ("POST", "setup") => {
                 json!({ "code": "nothing", "name": "eve", "password": PASSWORD })
             }

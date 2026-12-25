@@ -6,7 +6,7 @@ and compares what comes back, so this page is true: `src/accounts/tests/shapes.r
 ## Every request
 
 - Everything is under `/api/v1/`, on `127.0.0.1`. Send `Authorization: Bearer <token or key>`, except at the addresses for
-  nobody: `hello`, `proof`, `setup`, `session`, `link/look` and `link`.
+  nobody: `hello`, `setup`, `session`, `link/look` and `link`.
 - What is not a `GET` needs `Content-Type: application/json`, and an `Origin`, when sent, must be the panel's own.
 - A request that takes nothing may have an empty body or `{}`. A field that is not shown here is refused.
 - A field that is shown with a value and marked "may be left out" may also be `null`.
@@ -20,7 +20,7 @@ A refusal is a sentence as plain text, to show as it is, except where the page h
 
 | Status | When |
 |---|---|
-| 400 | The request is not what the address takes, or a name, password or number of days is not allowed |
+| 400 | The request is not what the address takes (a body is always one object), or a name, password or number of days is not allowed |
 | 401 | Nobody is known: sign in. At `session`, the name, password or code is wrong |
 | 403 | The role is not enough, or it is yourself. At `me/confirm` and `me/password`, a wrong password or code |
 | 403 `{"needs":"confirm"}` | Give the password again with `POST me/confirm`, then repeat |
@@ -28,8 +28,8 @@ A refusal is a sentence as plain text, to show as it is, except where the page h
 | 404 | No such address, or no person, key or stack with this number |
 | 409 | It does not fit what is there now, such as a name that is taken |
 | 410 | The link does not work any more |
-| 429 | Wait as many seconds as `Retry-After` says |
-| 503 | Too many at this moment (try again), or a stack that cannot be used |
+| 429 | Wait as many seconds as `Retry-After` says: too many wrong tries, too many requests of one person at once (8), or a stack that answers slowly |
+| 503 | With `Retry-After`: too many strangers at this moment, or who asks cannot be told now; try again, and keep the session. Without: a stack that cannot be used |
 
 ## Before signing in
 
@@ -40,18 +40,6 @@ yet, and the link of the terminal makes the first account.
 
 ```json answer
 { "mode": "people", "setup": true }
-```
-
-### `POST proof`
-
-Not for the page: `orcargo setup-link` and `orcargo reset-password` ask it, to know that the panel listens on the port.
-
-```json request
-{ "challenge": "32 random bytes, base64url" }
-```
-
-```json answer
-{ "proof": "HMAC-SHA-256 of the port and the challenge, base64url" }
 ```
 
 ### `POST setup`

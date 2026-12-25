@@ -11,8 +11,9 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use orcargo::lock;
 use orcargo::people::Moment;
 use orcargo::store::{self, Store};
 use serde_json::{json, Value};
@@ -189,8 +190,7 @@ fn what_the_program_says_holds_no_secret_and_links_are_not_shown_to_a_pipe() {
         &["reset-password", "ann"],
         &["reset-password", "ann", "--shut-out-others", "--yes"],
     ] {
-        let port = serving.port.to_string();
-        let done = data.output(&[args, &["--port", &port]].concat());
+        let done = data.output(args);
         let errors = String::from_utf8(done.stderr).unwrap();
         assert!(!done.status.success() && done.stdout.is_empty(), "{args:?}");
         assert!(errors.contains("in a terminal only"), "{errors}");
@@ -217,6 +217,47 @@ fn what_the_program_says_holds_no_secret_and_links_are_not_shown_to_a_pipe() {
             }
         }
     }
+}
+
+/// Waits for a program that should end by itself.
+fn ended(mut child: Child) -> Output {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > limit {
+            child.kill().unwrap();
+            panic!("it did not end: {:?}", child.wait_with_output().unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_second_panel_on_the_same_data_folder_is_refused_and_ends_no_session() {
+    let data = Data::new("second");
+    let serving = Serving::start(&data);
+    let mut store = Store::existing(&data.0).unwrap().unwrap();
+    let link = store::setup_link(&mut store, serving.port, |_| true, None, now()).unwrap();
+    let code = link.expose().split_once("#setup=").unwrap().1.to_owned();
+    let body = json!({ "code": code, "name": "ann", "password": PASSWORD }).to_string();
+    let token = field(&serving.ask("POST", "setup", None, &body), "token");
+
+    let second = data
+        .program(&["serve", "--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let done = ended(second);
+    let errors = String::from_utf8(done.stderr).unwrap();
+    assert!(!done.status.success() && done.stdout.is_empty());
+    assert!(errors.contains("already runs"), "{errors}");
+    assert_eq!(serving.ask("GET", "me", Some(&token), "").0, 200);
+
+    // The commands of the terminal find the panel by what it holds, not by asking the port.
+    assert_eq!(lock::panel_port(&data.0).unwrap(), Some(serving.port));
+    serving.end();
+    assert_eq!(lock::panel_port(&data.0).unwrap(), None);
 }
 
 #[test]
