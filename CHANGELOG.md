@@ -5,6 +5,8 @@ break something, and says so here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 - `web` now does things: start, stop and restart a service or the stack, read and follow logs, open a port, check, update and go
   back, with the questions of the terminal in the page. It also shows CPU, memory and the history.
 - A change that was started on the page goes on when the page or `mobydock web` stops. Everything done there is written down first and
