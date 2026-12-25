@@ -5,6 +5,15 @@ break something, and says so here.
 
 ## [Unreleased]
 
+- `web` now does things: start, stop and restart a service or the stack, read and follow logs, open a port, check, update and go
+  back, with the questions of the terminal in the page. It also shows CPU, memory and the history.
+- `web` takes several stacks: `mobydock web shop blog`. `--open` opens the browser.
+- **Breaking:** `web` wants an access key. It makes one at the first start and shows the link that holds it.
+- **Breaking:** `/status.json` is gone. Use `mobydock status --json`.
+- More secrets are hidden in messages and logs: the password inside an address such as `postgres://shop:password@db`, values with
+  escaped quotes, and the values of a `.env` beside the Compose file when no `env_file` is named.
+- `status --json` also has the `ports` of a service.
+
 ## [0.2.0] - 2026-12-25
 
 - `web`: the same as `status`, as a page in a browser, on phone and desktop. It listens on this machine only and changes nothing.
