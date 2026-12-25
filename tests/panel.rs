@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
 use orcargo::config::{self, Stack};
 use orcargo::job;
 use orcargo::machine::{Machine, Output, RunError};
@@ -267,7 +268,7 @@ fn a_log_is_in_order_and_without_secrets() {
         assert_eq!(texts, ["first", "second", "key is [hidden]"]);
         for other in ["other-app-1", "--help", ""] {
             let refused = page(&format!("stacks/0/logs?name={other}"), None).unwrap_err();
-            assert_eq!(refused.status, "404 Not Found", "{other}");
+            assert_eq!(refused.status, StatusCode::NOT_FOUND, "{other}");
         }
     });
 }
@@ -337,7 +338,7 @@ fn what_is_not_an_order_is_refused() {
             r#"{"do":"restart"}"#,
         ] {
             let refused = page("stacks/0/act", Some(order)).unwrap_err();
-            assert_eq!(refused.status, "400 Bad Request", "{order}");
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{order}");
         }
         for path in [
             "",
@@ -349,7 +350,7 @@ fn what_is_not_an_order_is_refused() {
         ] {
             assert_eq!(
                 page(path, None).unwrap_err().status,
-                "404 Not Found",
+                StatusCode::NOT_FOUND,
                 "{path}"
             );
         }
@@ -407,7 +408,7 @@ fn a_page_that_comes_later_can_answer_the_question() {
         let later: Page = &|path, body| ask(&panel, path, body);
         assert_eq!(job(later)["question"]["number"], 1);
         let busy = later("stacks/0/act", Some(r#"{"do":"stop_all"}"#)).unwrap_err();
-        assert_eq!(busy.status, "409 Conflict");
+        assert_eq!(busy.status, StatusCode::CONFLICT);
         later(
             "stacks/0/reply",
             Some(r#"{"job":1,"question":1,"yes":false}"#),
@@ -427,7 +428,7 @@ fn a_change_that_cannot_start_says_so_and_holds_nothing() {
     );
     for _ in 0..2 {
         let refused = ask(&panel, "stacks/0/act", Some(r#"{"do":"stop_all"}"#)).unwrap_err();
-        assert_eq!(refused.status, "503 Service Unavailable");
+        assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
     }
     let job = ask(&panel, "stacks/0/job", None).unwrap();
     assert_eq!((&job["id"], &job["running"]), (&2.into(), &false.into()));
@@ -442,7 +443,7 @@ fn an_update_asks_first_and_only_the_right_answer_counts() {
         assert_eq!(asked["question"]["number"], 1, "{asked}");
         // One change at a time, also while it waits.
         let busy = page("stacks/0/act", Some(r#"{"do":"stop_all"}"#)).unwrap_err();
-        assert_eq!(busy.status, "409 Conflict");
+        assert_eq!(busy.status, StatusCode::CONFLICT);
         for old in [
             r#"{"job":0,"question":1,"yes":true}"#,
             r#"{"job":1,"question":2,"yes":true}"#,

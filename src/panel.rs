@@ -5,6 +5,7 @@ use std::io;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -27,7 +28,7 @@ const LOG_LINES: u32 = 500;
 pub struct Ask<'a> {
     /// `GET` or `POST`.
     pub method: &'a str,
-    /// The path after `/api/`.
+    /// The path after `/api/v1/`.
     pub path: &'a str,
     /// The part after `?`, or nothing.
     pub query: &'a str,
@@ -35,18 +36,18 @@ pub struct Ask<'a> {
     pub body: &'a str,
 }
 
-/// Why there is no result: the status line, and a sentence for the page.
+/// Why there is no result: the status, and a sentence for the page.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Refusal {
     /// Such as `404 Not Found`.
-    pub status: &'static str,
+    pub status: StatusCode,
     /// What to show.
     pub message: String,
 }
 
 type Answer = Result<String, Refusal>;
 
-fn refuse(status: &'static str, message: impl Into<String>) -> Refusal {
+fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
     Refusal {
         status,
         message: message.into(),
@@ -54,11 +55,11 @@ fn refuse(status: &'static str, message: impl Into<String>) -> Refusal {
 }
 
 fn unknown() -> Refusal {
-    refuse("404 Not Found", "there is nothing here")
+    refuse(StatusCode::NOT_FOUND, "there is nothing here")
 }
 
 fn failed(message: impl Into<String>) -> Refusal {
-    refuse("502 Bad Gateway", message)
+    refuse(StatusCode::BAD_GATEWAY, message)
 }
 
 /// The files of the changes are not as they should be.
@@ -69,7 +70,7 @@ fn unreadable(error: io::Error) -> Refusal {
 
 fn text_of(value: &impl Serialize) -> Answer {
     serde_json::to_string(value)
-        .map_err(|error| refuse("500 Internal Server Error", error.to_string()))
+        .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 /// The answer to the question of a change. The numbers say which question the person saw.
@@ -277,7 +278,7 @@ impl<M: Machine + Sync> Site<M> {
 
     fn begin(&self, launch: &Launch, body: &str) -> Answer {
         let order: Order = serde_json::from_str(body)
-            .map_err(|_| refuse("400 Bad Request", "this is not something to do"))?;
+            .map_err(|_| refuse(StatusCode::BAD_REQUEST, "this is not something to do"))?;
         let jobs = self.jobs();
         let last = jobs
             .last()
@@ -285,7 +286,7 @@ impl<M: Machine + Sync> Site<M> {
             .map_err(unreadable)?;
         if last.running {
             return Err(refuse(
-                "409 Conflict",
+                StatusCode::CONFLICT,
                 format!("\"{}\" still runs", last.title),
             ));
         }
@@ -294,7 +295,7 @@ impl<M: Machine + Sync> Site<M> {
             jobs.begin(&order.title(), self.machine.now())
                 .map_err(|error| match error.kind() {
                     io::ErrorKind::AlreadyExists => {
-                        refuse("409 Conflict", "another page was faster; look again")
+                        refuse(StatusCode::CONFLICT, "another page was faster; look again")
                     }
                     _ => failed(format!("cannot write down what begins: {error}")),
                 })?;
@@ -303,15 +304,15 @@ impl<M: Machine + Sync> Site<M> {
             let problem = format!("cannot start it: {error}");
             // Without this line it counts as interrupted, which is true as well.
             drop(job::fail(&ours, self.machine.now(), &problem));
-            return Err(refuse("503 Service Unavailable", problem));
+            return Err(refuse(StatusCode::SERVICE_UNAVAILABLE, problem));
         }
         text_of(&json!({ "id": id }))
     }
 
     fn reply(&self, body: &str) -> Answer {
         let reply: Reply = serde_json::from_str(body)
-            .map_err(|_| refuse("400 Bad Request", "this is not an answer"))?;
-        let late = || refuse("409 Conflict", "nobody waits for this answer now");
+            .map_err(|_| refuse(StatusCode::BAD_REQUEST, "this is not an answer"))?;
+        let late = || refuse(StatusCode::CONFLICT, "nobody waits for this answer now");
         let jobs = self.jobs();
         let job = jobs.read(reply.job).map_err(|_| late())?;
         if job.question.map(|question| question.number) != Some(reply.question) {

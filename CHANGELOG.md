@@ -12,6 +12,10 @@ break something, and says so here.
   `~/.local/share/orcargo`. Looking at and updating a stack never needs it.
 - No program that Orcargo starts gets the variable `ORCARGO_SECRET`; it is kept for the passphrase of stored secrets.
 - Building from source now needs a C compiler.
+- `web` has a new server inside. The page works as before. Its addresses moved from `/api/` to `/api/v1/`; reload a page that
+  was open during the upgrade.
+- A change sent to `web` by a program needs `Content-Type: application/json`, and a browser's `Origin` must be the page's own.
+- Connections that are only opened no longer keep out who has the key.
 
 ## [0.4.0] - 2026-12-25
 

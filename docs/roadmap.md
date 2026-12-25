@@ -9,7 +9,7 @@
 | Lane | Files |
 |---|---|
 | `core` | `src/update.rs`, `src/act.rs`, `src/job.rs`, `src/history.rs`, `src/backup.rs`, `src/config.rs` |
-| `server` | `src/http/` (today `src/web.rs`, `src/panel.rs`), `src/main.rs` |
+| `server` | `src/http/`, `src/panel.rs`, `src/main.rs` |
 | `store` | `src/store/`, `src/people.rs`, `src/secret.rs` |
 | `page` | `webapp/src/` and the built files in `webapp/page/` |
 | `gateway` | `src/gateway.rs` |
@@ -55,7 +55,7 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 
 The rules for people, roles and keys, and the addresses of the API, are in [panel.md](panel.md).
 
-- [ ] **3.1** A new web server inside (`axum`), with the same answers as before under `/api/v1`. It listens on this machine
+- [x] **3.1** A new web server inside (`axum`), with the same answers as before under `/api/v1`. It listens on this machine
   only, and Orcargo holds no TLS code. `server`
   *Proof:* every test of the old server passes against the new one, the refused names and the request limit included.
 - [x] **3.2** A data folder and one SQLite file for what the panel owns. An update never needs it. `store`

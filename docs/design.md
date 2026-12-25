@@ -250,7 +250,15 @@ work: one page for the stacks of a machine, where a person sees a problem and do
 - **The key reaches the browser after a `#`,** which browsers do not send to a server; the page then takes it out of the address.
 - **Only the name `127.0.0.1`.** Another website can point its own name at that address, so a request for any other name is
   refused. So is `localhost`: it can also mean `::1`, where another program may listen and would get the key.
-- **At most 32 requests at a time,** so that a program that only opens connections cannot take what a running update needs.
+- **At most 32 requests at a time,** so that a program that only opens connections cannot take what a running update needs. At
+  most 24 of them may be callers without the key. When one more comes, the one of those that waited longest is closed: who has
+  the key still gets in.
+- **One request for each connection,** at most 16 KiB with its headers, sent within five seconds. An answer that nobody reads is
+  given up.
+- **One way in.** One place decides from the headers who asks, and one table says who may call which address. An address that
+  is not in the table is refused, and the body of who is not let in is never read.
+- **A change comes as JSON and from our own page.** `POST`, `PUT`, `PATCH` and `DELETE` need `Content-Type: application/json`,
+  and an `Origin`, when there is one, must be `http://` and the `Host`. No answer allows another website anything (no CORS).
 - **No free command.** The page sends one of a few orders. A name must belong to the stack, a version must look like one, and the
   steps come from `orcargo.yaml`, which the page cannot change.
 - **The page has no updater of its own.** `update` and `rollback` run the same code as in a terminal, under the same lock.
@@ -278,6 +286,8 @@ Builds and backups will run the same way.
 
 ### How the page is built
 
+- The server is in `src/http/`: `axum` for the routes, on `hyper`, on one thread of `tokio`. What runs Docker runs on threads of
+  its own, so a slow Docker holds up no other request. The addresses are under `/api/v1/`. There is no TLS code.
 - The built files are committed in `webapp/page/` and go inside the program, so a server needs one file and building it needs
   no Node.
 - **`webapp/` is a copy of `backbone-webapp`,** decided by the owner on 2026-12-25. That base is private, so the copy came

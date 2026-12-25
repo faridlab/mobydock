@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 // The page inside the `orcargo` program: three files with fixed names, which Rust reads in when it is compiled
-// (src/web.rs). They are committed, so building the program needs no Node. No service worker: the page is only
+// (src/http/). They are committed, so building the program needs no Node. No service worker: the page is only
 // worth something while the program behind it answers.
 export default defineConfig({
   root: path.resolve(import.meta.dirname, "src/orcargo"),

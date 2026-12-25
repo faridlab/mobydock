@@ -14,6 +14,13 @@ anyhow = "1"
 # Sealing stored secrets: Argon2id for a passphrase, XChaCha20-Poly1305 for the values (RustCrypto).
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+# The page's server: routes (axum), HTTP/1 on a socket of our own limits (hyper), on one thread (tokio).
+axum = { version = "0.8", default-features = false }
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 clap = { version = "4", features = ["derive"] }
 # Random keys, salts and nonces from the system.
 getrandom = "0.4"

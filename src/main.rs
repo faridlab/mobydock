@@ -12,6 +12,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
 use orcargo::history::{self, History};
+use orcargo::http;
 use orcargo::init;
 use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
@@ -21,7 +22,7 @@ use orcargo::store::{self, Store};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::Watcher;
-use orcargo::{check, config, job, lock, review, status, web};
+use orcargo::{check, config, job, lock, review, status};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -121,7 +122,7 @@ enum Command {
         #[arg(long)]
         open: bool,
         /// The port on 127.0.0.1
-        #[arg(long, default_value_t = web::PORT)]
+        #[arg(long, default_value_t = http::PORT)]
         port: u16,
     },
     /// The stacks of this machine: list them, add one, remove one
@@ -364,9 +365,9 @@ fn serve(
     let home = std::env::home_dir().context("this user has no home folder for the key")?;
     let folder = home.join(".config/orcargo");
     let file = folder.join("web.key");
-    let key = web::Key::of(&file)?;
+    let key = http::Key::of(&file)?;
     let listener =
-        web::listen(port).with_context(|| format!("cannot use port {port} on 127.0.0.1"))?;
+        http::listen(port).with_context(|| format!("cannot use port {port} on 127.0.0.1"))?;
     let port = listener
         .local_addr()
         .context("cannot read the port")?
@@ -391,7 +392,7 @@ fn serve(
             file.display()
         ))?;
     }
-    web::serve(&listener, &Panel::new(stacks, launcher()?), &key);
+    http::serve(listener, Panel::new(stacks, launcher()?), key).context("the page stopped")?;
     Ok(ExitCode::SUCCESS)
 }
 

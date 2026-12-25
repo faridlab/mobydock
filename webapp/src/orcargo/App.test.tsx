@@ -78,7 +78,10 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
-      const path = url.replace("api/", "").split("?")[0] ?? "";
+      // The server takes nothing else.
+      if (!url.startsWith("api/v1/")) throw new Error(`not the API: ${url}`);
+      if (init.body) expect(init.headers).toMatchObject({ "Content-Type": "application/json" });
+      const path = url.replace("api/v1/", "").split("?")[0] ?? "";
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
       if (body) posted.push({ path, body });
       const give = server[path];
