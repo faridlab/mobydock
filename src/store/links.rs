@@ -315,6 +315,24 @@ impl Change<'_> {
 }
 
 impl Store {
+    /// Whether a link with this code waits to be used, and whose it is (nobody's for the first
+    /// owner), for the server that must tell its holder from a stranger. It changes nothing, and
+    /// whether the link still works is judged when it is used.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn link_waits(
+        &self,
+        code: &LinkCode,
+        now: Moment,
+    ) -> Result<Option<Option<PersonId>>, StoreError> {
+        self.read_one(
+            "SELECT person FROM links WHERE hash = ?1 AND ends > ?2",
+            params![code.hash().0, now],
+            |row| row.get(0),
+        )
+    }
+
     /// Whether anybody is there yet; the page shows another sign-in when not.
     ///
     /// # Errors

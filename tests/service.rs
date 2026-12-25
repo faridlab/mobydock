@@ -309,6 +309,12 @@ fn install_writes_both_units_and_starts_the_socket_first() {
     }
     // What was shown is what was written.
     assert!(person.shown.contains(&socket) && person.shown.contains(&service));
+    // Nobody sees the panel's own terminal, so the way to the first account is told here.
+    assert!(
+        person.shown.contains("run `orcargo setup-link` as root."),
+        "{}",
+        person.shown
+    );
     assert_eq!(
         world.told(),
         [

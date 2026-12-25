@@ -615,7 +615,30 @@ pub fn install(
     person.show(&format!(
         "Installed: http://127.0.0.1:{port}, on this machine only."
     ));
+    person.show(&first_account(host, manager));
     Ok(())
+}
+
+/// What to do next: the panel has nobody to show its first link to.
+fn first_account(host: &Host, manager: Manager) -> String {
+    let folder = if host
+        .carried
+        .iter()
+        .any(|(name, _)| *name == FOLDER_VARIABLE)
+    {
+        format!(" and the same {FOLDER_VARIABLE}")
+    } else {
+        String::new()
+    };
+    let who = if manager == Manager::System {
+        "root"
+    } else {
+        "this user"
+    };
+    format!(
+        "Next, when nobody can sign in yet: run `orcargo setup-link` as {who}{folder}. It shows \
+         the link that makes the first account."
+    )
 }
 
 /// Makes the system read the files, and starts anew.

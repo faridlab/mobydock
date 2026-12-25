@@ -30,6 +30,14 @@ impl fmt::Debug for AppCode {
     }
 }
 
+#[cfg(test)]
+impl AppCode {
+    /// The digits, for a test that sends them in a request.
+    pub(crate) fn typed(&self) -> &str {
+        &self.0
+    }
+}
+
 /// What the panel and the app of a person share.
 pub struct AuthenticatorSecret(Secret);
 

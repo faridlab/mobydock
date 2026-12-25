@@ -10,7 +10,19 @@ break something, and says so here.
   panel restarts, and `serve` takes over that socket.
 - `orcargo serve` is one program for every stack of `orcargo stacks`: it serves the page on `127.0.0.1` and runs the alerts of
   every stack that sets `watch`. A stack added or removed counts within seconds. One that hangs or breaks does not stop the
-  others. **Nobody can sign in to its page yet**: accounts come next, so for now use it for the alerts.
+  others.
+- People can sign in to `serve`, with a password and, if they like or an owner requires it, an authenticator app. Roles are owner,
+  admin, operator and viewer; a viewer gets no text of programs. Programs use keys with a name, a role and an end.
+  `orcargo setup-link` shows the link that makes the first account, and `orcargo reset-password <name>` helps who is locked out.
+  See [people and keys](docs/guide/people.md).
+- The page of `serve` is now a panel: sign in, the stacks and which one is not well, what was done and by whom, what the alerts
+  see now, people and their roles, your account with its authenticator app, sessions and keys, and whether an authenticator app
+  is required. Each role sees only what it may do, and a viewer reads no logs. It works on a phone, and an address inside it
+  stays after a reload. `orcargo web` shows the same page with its key as before.
+- One `serve` for one data folder: a second one is refused. A person, with all their sessions and keys, has at most 8 requests
+  in work at a time, 4 of them by keys, and a flood from strangers does not keep out who is signed in or has a link.
+- `web` and `serve` let many connections wait without holding a place, so idle ones no longer keep out who has the key.
+- The page's history comes 50 changes at a time, and a change shows the newest 256 KiB of its lines.
 - `web` makes a new key at every start. Open the new link after a restart; `~/.config/orcargo/web.key` holds the current one.
 - A stack of the list that cannot be used is now shown on the page with why, not left out.
 - Every change writes down who asked for it: the name of your system user in a terminal, "web key" from the page. `history --json`

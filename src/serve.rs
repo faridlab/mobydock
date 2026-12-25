@@ -12,6 +12,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::accounts::Accounts;
 use crate::config::Stack;
 use crate::http::{self, Identity};
 use crate::lock;
@@ -38,8 +39,12 @@ pub struct Options {
     pub reread: Duration,
     /// How a change is started.
     pub launch: Launch,
+    /// The accounts, when people sign in here.
+    pub accounts: Option<Arc<Accounts>>,
     /// Who opened the port.
     pub port: Port,
+    /// What runs when it is told to stop, before its port closes.
+    pub stopping: Box<dyn FnOnce() + Send>,
 }
 
 /// Who opened the port that is served.
@@ -70,11 +75,16 @@ where
         data,
         reread,
         launch,
+        accounts,
         port,
+        stopping,
     } = options;
-    if port == Port::Own {
-        // Sessions of people start here once there are accounts: end every one of them, because
-        // another program could have held this port and read them (docs/panel.md).
+    // Before the first request is answered: another program could have held the port while this one
+    // was down, and received the sessions that browsers sent.
+    if let Some(accounts) = &accounts {
+        accounts
+            .start(port == Port::Own)
+            .map_err(io::Error::other)?;
     }
     let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
     let (stop, stopped) = mpsc::channel::<()>();
@@ -84,7 +94,7 @@ where
             .name("alerts".to_owned())
             .spawn(move || supervise(&data, &panel, &machine, reread, &stopped))?
     };
-    let result = http::serve_until_signal(listener, panel, identity);
+    let result = http::serve_until_signal(listener, panel, identity, accounts, stopping);
     drop(stop);
     // It ends every watcher before it ends itself. Its panic was written by the hook.
     drop(supervisor.join());

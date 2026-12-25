@@ -1,10 +1,12 @@
 //! One program at a time changes an environment, or watches it.
 
 use std::fs::{File, OpenOptions, Permissions, TryLockError};
+use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::fs::OFlags;
 use thiserror::Error;
 
 use crate::config::Stack;
@@ -79,5 +81,196 @@ pub fn hold(stack: &Stack, path: &Path, busy: &'static str) -> Result<File, Lock
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(LockError::Busy(busy)),
         Err(TryLockError::Error(source)) => Err(at(path)(source)),
+    }
+}
+
+/// The file that a running `serve` holds, with its port in it.
+const PANEL: &str = "serve.lock";
+
+/// The data folder held by one panel, until this is dropped or the program ends.
+#[derive(Debug)]
+pub struct PanelLock {
+    file: File,
+    path: PathBuf,
+}
+
+impl PanelLock {
+    /// Says that the panel no longer answers, while the folder stays held. Called before the port
+    /// closes, so that no command in the terminal sends anybody to what another program opens then.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn retire(&self) -> Result<(), LockError> {
+        self.file.set_len(0).map_err(|source| LockError::File {
+            path: self.path.clone(),
+            source,
+        })
+    }
+}
+
+/// Opens the file of the panel: never through a link, never waiting, and only a regular file.
+fn open_panel(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed();
+    let file = options.custom_flags(flags).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("this is not a regular file"));
+    }
+    Ok(file)
+}
+
+/// Holds the data folder for one panel, and writes the port for the commands in the terminal. The
+/// file is closed in every program that is started, so none of them keeps the lock.
+///
+/// The folder is one that only its owner can use, so nobody else can claim a port.
+///
+/// # Errors
+/// `Busy` when another panel holds it, or why the file cannot be used.
+pub fn panel(data: &Path, port: u16) -> Result<PanelLock, LockError> {
+    let path = data.join(PANEL);
+    let at = |source| LockError::File {
+        path: path.clone(),
+        source,
+    };
+    // Not emptied before it is ours: it holds the port of the panel that runs.
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false).mode(0o600);
+    let mut file = open_panel(&path, &mut options).map_err(at)?;
+    // A command that asks holds it for an instant.
+    let mut tries = 0;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::Error(source)) => return Err(at(source)),
+            Err(TryLockError::WouldBlock) if tries < 5 => tries += 1,
+            Err(TryLockError::WouldBlock) => {
+                return Err(LockError::Busy(
+                    "another `orcargo serve` already runs on this data folder",
+                ))
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    file.set_len(0).map_err(at)?;
+    file.write_all(format!("{port}\n").as_bytes()).map_err(at)?;
+    Ok(PanelLock { file, path })
+}
+
+/// The port of the panel that runs on this data folder; nothing when none does, or it is stopping.
+///
+/// # Errors
+/// When the file cannot be used, or a panel holds it and what it says is no port.
+pub fn panel_port(data: &Path) -> Result<Option<u16>, LockError> {
+    let path = data.join(PANEL);
+    let at = |source| LockError::File {
+        path: path.clone(),
+        source,
+    };
+    let mut last = None;
+    for _ in 0..10 {
+        let mut file = match open_panel(&path, OpenOptions::new().read(true)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(at(error)),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => return Ok(None),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(source)) => return Err(at(source)),
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text).map_err(at)?;
+        // A panel that just started may not have written yet, and the file still say what the one
+        // before it wrote. So it counts when it says the same a moment later, and is held.
+        if last.as_ref() == Some(&text) {
+            let port = text.strip_suffix('\n').and_then(|port| port.parse().ok());
+            if let Some(port) = port.filter(|port| *port != 0) {
+                return Ok(Some(port));
+            }
+        }
+        last = Some(text);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if last.is_some_and(|text| text.is_empty()) {
+        return Ok(None);
+    }
+    Err(at(io::Error::other(
+        "a panel holds it, and its port cannot be read",
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(test: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("orcargo-panel-lock-{test}-{}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn one_panel_for_a_data_folder_and_its_port_is_read_while_it_runs() {
+        let folder = Folder::new("one");
+        assert_eq!(panel_port(&folder.0).unwrap(), None);
+        let held = panel(&folder.0, 7410).unwrap();
+        assert_eq!(panel_port(&folder.0).unwrap(), Some(7410));
+        let second = panel(&folder.0, 8000).unwrap_err().to_string();
+        assert!(second.contains("already runs"), "{second}");
+        assert_eq!(panel_port(&folder.0).unwrap(), Some(7410));
+        drop(held);
+        // What is left in the file says nothing once nobody holds it.
+        assert_eq!(panel_port(&folder.0).unwrap(), None);
+        let next = panel(&folder.0, 80).unwrap();
+        assert_eq!(panel_port(&folder.0).unwrap(), Some(80));
+        // One that stops says so, and still holds the folder.
+        next.retire().unwrap();
+        assert_eq!(panel_port(&folder.0).unwrap(), None);
+        assert!(panel(&folder.0, 7410).is_err());
+    }
+
+    #[test]
+    fn the_file_of_the_panel_is_a_regular_file_that_says_a_port() {
+        let folder = Folder::new("odd");
+        let file = folder.0.join(PANEL);
+        let elsewhere = folder.0.join("elsewhere");
+        std::fs::write(&elsewhere, "keep").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert!(panel(&folder.0, 7410).is_err());
+        assert!(panel_port(&folder.0).is_err());
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(panel(&folder.0, 7410).is_err());
+        assert!(panel_port(&folder.0).is_err());
+        std::fs::remove_dir(&file).unwrap();
+        let held = panel(&folder.0, 0).unwrap();
+        assert!(panel_port(&folder.0).is_err());
+        drop(held);
+    }
+
+    #[test]
+    fn a_program_that_was_started_does_not_keep_the_lock() {
+        let folder = Folder::new("child");
+        let held = panel(&folder.0, 7410).unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("20")
+            .spawn()
+            .unwrap();
+        drop(held);
+        let free = panel_port(&folder.0);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(free.unwrap(), None);
     }
 }

@@ -283,6 +283,28 @@ impl Change<'_> {
         Ok(self.record(now, Some(&asker.asker()), What::ShutOut, &other.name)?)
     }
 
+    /// The one who asks, as the page shows them to themselves. Also for who has to set up an
+    /// authenticator app.
+    ///
+    /// # Errors
+    /// Why it is refused.
+    pub fn me(&self, by: SessionId, now: Moment) -> Result<(Person, bool), AccessError> {
+        let asker = self.session_of(by, now)?;
+        let me = self.person(asker.id)?.ok_or(AccessError::SignedOut)?;
+        let must_set_up = self.authenticator_required()? && !me.authenticator;
+        Ok((me, must_set_up))
+    }
+
+    /// The settings of the panel, for an admin or an owner: whether an authenticator app is
+    /// required, and what requiring one stops now.
+    ///
+    /// # Errors
+    /// Why it is refused.
+    pub fn settings(&self, by: SessionId, now: Moment) -> Result<(bool, Stopped), AccessError> {
+        let stopped = self.without_authenticator(by, now)?;
+        Ok((self.authenticator_required()?, stopped))
+    }
+
     /// What a required authenticator app would stop now, so that the page can say it before an owner
     /// switches it on. It changes nothing.
     ///
@@ -293,7 +315,7 @@ impl Change<'_> {
         by: SessionId,
         now: Moment,
     ) -> Result<Stopped, AccessError> {
-        if self.asker(by, now)?.role < Role::Owner {
+        if self.asker(by, now)?.role < Role::Admin {
             return Err(AccessError::NotAllowed);
         }
         self.stopped(now)
@@ -329,6 +351,10 @@ impl Change<'_> {
         now: Moment,
     ) -> Result<Stopped, AccessError> {
         let asker = self.important(by, Role::Owner, now)?;
+        // Who has none could then only set one up, also the one who switches it on.
+        if required && !self.has_authenticator(asker.id)? {
+            return Err(AccessError::OwnAuthenticatorFirst);
+        }
         self.run("UPDATE panel SET authenticator_required = ?1", [required])?;
         let about = if required { "on" } else { "off" };
         self.record(

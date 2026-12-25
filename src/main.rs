@@ -6,9 +6,11 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
+use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use orcargo::accounts::Accounts;
 use orcargo::asker::Asker;
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
@@ -18,11 +20,11 @@ use orcargo::inherited;
 use orcargo::init;
 use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
-use orcargo::people::Moment;
+use orcargo::people::{Moment, Name};
 use orcargo::report::{Outcome, Report};
 use orcargo::serve;
 use orcargo::stacks;
-use orcargo::store::{self, Store};
+use orcargo::store::{self, AccessError, Store};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::{self, Watcher};
@@ -136,6 +138,20 @@ enum Command {
         /// The port on 127.0.0.1
         #[arg(long, default_value_t = http::PORT)]
         port: u16,
+    },
+    /// Show the link that makes the first account of `serve`
+    SetupLink,
+    /// For who is locked out of `serve`: end their password, sessions and keys, and show the link with
+    /// which they choose a new password
+    ResetPassword {
+        /// The name they sign in with
+        name: String,
+        /// Make this name the only one who gets in: everybody is shut out and needs a new link
+        #[arg(long)]
+        shut_out_others: bool,
+        /// Do not ask before shutting everybody out
+        #[arg(long, short, requires = "shut_out_others")]
+        yes: bool,
     },
     /// Make `serve` start with the machine: install, look at, or remove its service
     Service {
@@ -467,6 +483,11 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
         let (listener, port) = listen(port)?;
         (listener, port, serve::Port::Own)
     };
+    // One panel for a data folder, held until this program ends. Taken before the database is
+    // opened, so that a second one, maybe newer, changes nothing in it.
+    Store::make_folder(&data)?;
+    let alone = Arc::new(lock::panel(&data, port)?);
+    Store::create(&data)?;
     // What a panic says may hold a value of a setting, so only its place is written.
     std::panic::set_hook(Box::new(|panic| {
         let place = panic
@@ -475,18 +496,165 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
             .unwrap_or_default();
         eprintln!("orcargo: a part broke off at {place}");
     }));
+    let accounts =
+        Arc::new(Accounts::open(&data, port, clock()).context("the panel cannot start")?);
+    // In one write: what reads only the first line, and goes away, must not end the panel.
     print(&format!(
-        "http://127.0.0.1:{port}, on this machine only, for the stacks of `orcargo stacks`.\n\
-         Nobody can sign in yet, so the page shows nothing. The alerts run.\n"
+        "http://127.0.0.1:{port}, on this machine only, for the stacks of `orcargo stacks`.\n{}",
+        greeting(&accounts)?
     ))?;
     let machine = |stack: &Stack| Local::new(stack.folder.clone());
     let options = serve::Options {
         data,
         reread: serve::REREAD,
         launch: launcher(true)?,
+        accounts: Some(accounts.clone()),
         port: from,
+        stopping: Box::new({
+            let alone = alone.clone();
+            move || {
+                if let Err(error) = alone.retire() {
+                    eprintln!("orcargo: {error}");
+                }
+            }
+        }),
     };
-    serve::run(listener, http::NoSignIn, options, machine).context("the panel stopped")?;
+    serve::run(listener, accounts, options, machine).context("the panel stopped")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+// People: the start of `serve`, and what is done about them in the terminal.
+
+/// The machine where nothing is about one stack. It runs what names the user of the terminal, so its
+/// folder must be one that is there.
+fn this_machine() -> Local {
+    Local::new(PathBuf::from("/"))
+}
+
+fn clock() -> impl Fn() -> u64 + Send + Sync {
+    let machine = this_machine();
+    move || machine.now()
+}
+
+/// While nobody has an account, the start shows the link that makes the first one, to a terminal
+/// only: a log may be read by others.
+fn greeting(accounts: &Accounts) -> anyhow::Result<String> {
+    if accounts.has_people()? {
+        return Ok(String::new());
+    }
+    if !std::io::stdout().is_terminal() {
+        return Ok(
+            "Nobody has an account yet. Make the first one with `orcargo setup-link` in a terminal.\n"
+                .to_owned(),
+        );
+    }
+    let by = Asker::at_terminal(&this_machine());
+    let link = accounts.first_link(by.as_ref())?;
+    Ok(link.map_or_else(String::new, |link| first_owner_text(link.expose())))
+}
+
+fn first_owner_text(link: &str) -> String {
+    format!(
+        "Open this link to make the first account, the owner's. It works once, for 30 minutes:\n\n  {link}\n\n"
+    )
+}
+
+/// A link lets its holder in, so it is shown in a terminal and nowhere else. Looked at before
+/// anything changes.
+fn only_to_a_terminal() -> anyhow::Result<()> {
+    if !std::io::stdout().is_terminal() {
+        bail!(
+            "this shows a link that lets its holder in, so it is shown in a terminal only; \
+             over SSH, use `ssh -t`. Nothing was changed"
+        );
+    }
+    Ok(())
+}
+
+/// The open store of the panel that runs on this data folder, and the port it listens on.
+fn store_of_panel(data: &Path) -> anyhow::Result<(Store, u16)> {
+    let stopped =
+        "the panel does not run on this data folder, so no link is made; start `orcargo serve`";
+    let store = Store::existing(data)?.context(stopped)?;
+    let port = lock::panel_port(data)?.context(stopped)?;
+    Ok((store, port))
+}
+
+/// `orcargo setup-link`.
+fn setup_link() -> anyhow::Result<ExitCode> {
+    only_to_a_terminal()?;
+    let data = store::data_folder_here()?;
+    let machine = this_machine();
+    let (mut store, port) = store_of_panel(&data)?;
+    let link = store::setup_link(
+        &mut store,
+        port,
+        |_| true,
+        Asker::at_terminal(&machine).as_ref(),
+        Moment(machine.now()),
+    )?;
+    print(&first_owner_text(link.expose()))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `orcargo reset-password`. With `take_back`, everybody else is shut out; `Some(true)` does not
+/// ask first.
+fn reset_password(name: &str, take_back: Option<bool>) -> anyhow::Result<ExitCode> {
+    only_to_a_terminal()?;
+    let name = Name::parse(name)?;
+    let data = store::data_folder_here()?;
+    let machine = this_machine();
+    let (mut store, port) = store_of_panel(&data)?;
+    let mut terminal = Terminal::new(take_back == Some(true), &machine);
+    if take_back.is_some()
+        && !terminal.agrees(&format!(
+            "Only {name} will get in, as an owner; everybody else needs a new link."
+        ))
+    {
+        print("Nothing was changed.\n")?;
+        return Ok(ExitCode::from(2));
+    }
+    let act = if take_back.is_some() {
+        store::take_back_panel
+    } else {
+        store::reset_password
+    };
+    let reset = act(
+        &mut store,
+        &name,
+        port,
+        |_| true,
+        terminal.asker.as_ref(),
+        Moment(machine.now()),
+    )
+    .map_err(|error| match error {
+        store::LinkError::Access(AccessError::NotFound) => {
+            anyhow::anyhow!("nobody has the name `{name}`")
+        }
+        error => error.into(),
+    })?;
+    let ended = if take_back.is_some() {
+        "Everybody is shut out: passwords, authenticator apps, sessions, keys and links are ended."
+            .to_owned()
+    } else {
+        format!("The password, authenticator app, sessions and keys of {name} are ended now.")
+    };
+    print(&format!(
+        "{ended}\nOpen this link to choose a new password. It works once, for 30 minutes:\n\n  {}\n\n",
+        reset.link.expose()
+    ))?;
+    if reset.no_owner_can_sign_in {
+        print(
+            "Until this link is used, no owner can sign in. If it gets lost, run this command again.\n",
+        )?;
+    }
+    if !reset.other_owners.is_empty() {
+        print(&format!(
+            "These owners can still sign in: {}. When one of them is not to be trusted, shut \
+             everybody else out with `orcargo reset-password {name} --shut-out-others`.\n",
+            reset.other_owners.join(", ")
+        ))?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -750,6 +918,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             port,
         } => web(&stacks, env.as_deref(), port, open),
         Command::Serve { port } => serve_all(port),
+        Command::SetupLink => setup_link(),
+        Command::ResetPassword {
+            name,
+            shut_out_others,
+            yes,
+        } => reset_password(&name, shut_out_others.then_some(yes)),
         Command::Service { action } => service_command::run(action),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
@@ -782,5 +956,10 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         assert_eq!(with_environment(&folder), (folder.as_path(), None));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_change_in_the_terminal_is_written_with_the_name_of_its_user() {
+        assert!(Asker::at_terminal(&this_machine()).is_some());
     }
 }

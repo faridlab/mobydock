@@ -8,15 +8,32 @@ orcargo serve                          # keeps running
 `serve` takes every stack of [the list](stacks.md):
 
 - it runs the [alerts](alerts.md) of each one that has a `watch` part, in place of one `orcargo watch` for each;
-- it serves the page on `127.0.0.1:7410` (`--port` takes another).
+- it serves the page on `127.0.0.1:7410` (`--port` takes another), for [people with an account](people.md).
 
 Run it as the same user as `orcargo stacks add`: each user has a list of their own. A stack you add or remove counts within seconds, and so does a change in an `orcargo.yaml`. A change of the bot or the chat in the
 env file needs a restart. A stack that hangs or cannot be read does not stop the others.
 
-**What does not work yet:**
+## The panel in the browser
 
-- **Nobody can sign in to the page of `serve`.** It refuses every question, and the page asks for a key that no key opens. Accounts
-  come next. To look at and change stacks now, run [`orcargo web`](browser.md) beside it, on another port.
+![The list of stacks of a panel: one stack with a stopped service first, then one where everything is good](../images/panel.png)
+
+Sign in with your name and password, and the code of your authenticator app when you set one up.
+[People and keys](people.md) says how the first account is made and who may do what.
+
+| Screen | What it shows and does |
+|---|---|
+| Stacks | Every stack of the list, and at a glance which one is not well. Open one for [all that the page can do with it](browser.md) |
+| Activity | What was done on the stacks and to the panel, newest first: who, what, when, and how it ended |
+| Problems | What the alerts see now, since when, how many messages wait, and whether a stack is watched at all. The menu has a mark when there are some |
+| People | Invite, change a role, reset, shut out, remove. For admins and owners |
+| Settings | Whether an authenticator app is required of everybody. For admins to read, for owners to change |
+| My account | Your password, authenticator app, the places where you are signed in, and your keys for programs |
+
+Taking a stack off the list is at the bottom of its page, for admins and owners. Nothing of the stack is touched. Adding one is
+done in a terminal only.
+
+**What could not be checked is never shown as good.** A stack that nobody watches says "Not known" or "Not watched" under
+Problems, and an answer that is old is marked as old.
 
 `Ctrl-C` or `SIGTERM` ends it. A stack that another `orcargo watch` watches already is left to that one.
 
@@ -24,6 +41,7 @@ env file needs a restart. A stack that hangs or cannot be read does not stop the
 
 ```sh
 orcargo service install   # shows the files it will write, and asks
+orcargo setup-link        # the first time: the link that makes the owner's account
 orcargo service status    # installed? running? which version, which port, where is the log
 orcargo service remove    # takes away what install made
 ```
@@ -45,6 +63,9 @@ Homebrew on Linux, is copied first, `sudo install -m 755 "$(command -v orcargo)"
 `docker` in an unusual folder, and for `ORCARGO_DATA`. On a Mac the group of the administrators (`admin`) may write too, as
 Homebrew leaves its folders so, and each administrator can use `sudo` anyway. `--print` shows the warning, and `status` tells
 when it became so later; such a program is then not started to ask for its version. Access lists beside the rights are not read.
+
+**Nobody sees the terminal of a service,** so make the first account with `orcargo setup-link`, as the same user as the service:
+`sudo orcargo setup-link` for the system service. When you installed with `ORCARGO_DATA`, give it here too.
 
 **Install as the user whose stacks it shows.** Each user has a list of their own: with `sudo` it is root's.
 

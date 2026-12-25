@@ -11,6 +11,9 @@ export interface Look<T> {
   again: () => void;
 }
 
+/** How often in a row "too many at once" is only waited out, before the page says so. */
+const QUIET = 3;
+
 /**
  * Asks now and every `every` milliseconds while the page is in view. One question at a time; asking `again` during
  * a question asks once more after it, so what is shown is never from before that click.
@@ -27,6 +30,10 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
   const busy = useRef(false);
   const more = useRef(false);
   const gone = useRef(false);
+  /** Until when the server asked not to be asked again. */
+  const held = useRef(0);
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const crowded = useRef(0);
 
   const run = useCallback(async () => {
     if (busy.current) {
@@ -42,9 +49,23 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
         if (gone.current) return;
         // Asked for again meanwhile: this answer may be from before a change.
         if (more.current) continue;
+        crowded.current = 0;
         setLook({ seen: { value, at: new Date() }, problem: null, status: null, looking: false });
       } catch (error) {
         if (gone.current) return;
+        if (error instanceof Refused && error.retryAfter) {
+          held.current = Date.now() + error.retryAfter * 1000;
+          clearTimeout(later.current);
+          // Asked again by itself when the time is over, when the page is in view.
+          later.current = setTimeout(() => {
+            if (!document.hidden) void run();
+          }, error.retryAfter * 1000);
+          more.current = false;
+          if (error.status === 429 && ++crowded.current <= QUIET) {
+            setLook((was) => ({ ...was, looking: false }));
+            continue;
+          }
+        }
         setLook((was) => ({
           seen: was.seen,
           problem: problemOf(error),
@@ -60,7 +81,7 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
     gone.current = false;
     busy.current = false;
     const inView = () => {
-      if (!document.hidden && !busy.current) void run();
+      if (!document.hidden && !busy.current && Date.now() >= held.current) void run();
     };
     void run();
     const timer = every === null ? undefined : setInterval(inView, every);
@@ -68,6 +89,7 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
     return () => {
       gone.current = true;
       clearInterval(timer);
+      clearTimeout(later.current);
       document.removeEventListener("visibilitychange", inView);
     };
   }, [run, every]);

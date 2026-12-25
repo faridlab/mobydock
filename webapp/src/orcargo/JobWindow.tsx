@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Callout } from "@/components/page/Callout";
-import { api, type Job, problemOf } from "./api";
+import { api, type Job, problemOf, Refused } from "./api";
 import s from "./page.module.css";
 import { Button, Lines, Window } from "./parts";
 
@@ -13,11 +13,14 @@ export const JOB_EVERY = 700;
  */
 export function JobWindow({
   stack,
+  environment,
   only,
   onClose,
   onEnd,
 }: {
   stack: number;
+  /** Names the folder of the stack that holds the whole output. */
+  environment: string;
   /** A change from before; the last one when left out. */
   only?: number;
   onClose: () => void;
@@ -25,6 +28,8 @@ export function JobWindow({
 }) {
   const [job, setJob] = useState<Job | null>(null);
   const [lines, setLines] = useState<string[]>([]);
+  /** How many lines come before the first one that is shown. */
+  const [missing, setMissing] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const [answered, setAnswered] = useState(0);
   const end = useRef(onEnd);
@@ -35,7 +40,14 @@ export function JobWindow({
     let timer: ReturnType<typeof setTimeout>;
     let after = 0;
     let id = -1;
+    let crowded = 0;
     const ask = async () => {
+      // Nothing is asked while nobody looks.
+      if (document.hidden) {
+        timer = setTimeout(ask, JOB_EVERY);
+        return;
+      }
+      let wait = JOB_EVERY;
       try {
         const now = await api.job(stack, after, only);
         if (gone) return;
@@ -44,23 +56,32 @@ export function JobWindow({
           id = now.id;
           after = 0;
           setLines([]);
+          setMissing(0);
           timer = setTimeout(ask, 0);
           return;
         }
         id = now.id;
         after = now.next;
+        crowded = 0;
         setProblem(null);
         setJob(now);
-        if (now.lines.length > 0) setLines((was) => [...was, ...now.lines]);
+        if (now.left_out) {
+          // More came than one answer holds: what is shown starts again with the newest, without a gap inside.
+          setMissing(now.next - now.lines.length);
+          setLines(now.lines);
+        } else if (now.lines.length > 0) setLines((was) => [...was, ...now.lines]);
         if (!now.running) {
           end.current();
           return;
         }
       } catch (error) {
         if (gone) return;
-        setProblem(problemOf(error));
+        if (error instanceof Refused && error.retryAfter) wait = error.retryAfter * 1000;
+        // "Too many at once" passes by itself; it is said only when it does not.
+        const passing = error instanceof Refused && error.status === 429 && ++crowded <= 3;
+        if (!passing) setProblem(problemOf(error));
       }
-      timer = setTimeout(ask, JOB_EVERY);
+      timer = setTimeout(ask, wait);
     };
     void ask();
     return () => {
@@ -98,6 +119,15 @@ export function JobWindow({
         ) : null
       }
     >
+      {missing > 0 && job ? (
+        <p className={s.quiet}>
+          The first {missing.toLocaleString("en")} {missing === 1 ? "line is" : "lines are"} not
+          shown here. The whole output is on the server, in the folder of the stack:{" "}
+          <code>
+            .orcargo/{environment}/jobs/{job.id}.jsonl
+          </code>
+        </p>
+      ) : null}
       <Lines label="What it does">
         <pre className={s.output}>{lines.join("\n").trim()}</pre>
         {job?.running && !question ? <p className={s.quiet}>Working…</p> : null}

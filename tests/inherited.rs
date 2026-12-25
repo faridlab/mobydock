@@ -7,17 +7,20 @@ use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::process::{Command, Stdio};
 
+fn data(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("orcargo-inherit-{}-{name}", std::process::id()))
+}
+
 /// Starts `serve` with `socket` as file number 3, told as systemd tells it. The shell keeps its
 /// process number when it becomes the program.
 fn serve(socket: &TcpListener, name: &str) -> std::process::Child {
-    let data = std::env::temp_dir().join(format!("orcargo-inherit-{}-{name}", std::process::id()));
     Command::new("sh")
         .args([
             "-c",
             "exec 3<&0 </dev/null; LISTEN_PID=$$ LISTEN_FDS=1 exec \"$0\" serve --port 1",
             env!("CARGO_BIN_EXE_orcargo"),
         ])
-        .env("ORCARGO_DATA", data)
+        .env("ORCARGO_DATA", data(name))
         .stdin(Stdio::from(OwnedFd::from(socket.try_clone().unwrap())))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -48,6 +51,7 @@ fn serve_answers_on_the_socket_it_was_handed() {
     stream.read_to_string(&mut answer).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
+    drop(std::fs::remove_dir_all(data("answers")));
     assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
 }
 

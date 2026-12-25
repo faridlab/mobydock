@@ -61,6 +61,9 @@ pub enum AccessError {
     /// An owner made it required, so nobody takes their own away.
     #[error("an authenticator app is required here")]
     AuthenticatorRequired,
+    /// An owner without an authenticator app of their own may not require one.
+    #[error("set up an authenticator app of your own first: requiring one would stop you too")]
+    OwnAuthenticatorFirst,
     /// A code came, and nothing is being set up.
     #[error("begin setting up the authenticator app first")]
     NotBegun,

@@ -143,6 +143,14 @@ impl Store {
         Self::connect(folder)
     }
 
+    /// Makes the data folder, private, and nothing in it.
+    ///
+    /// # Errors
+    /// When it cannot be made, or others could change it.
+    pub fn make_folder(folder: &Path) -> Result<(), StoreError> {
+        folder::make(folder)
+    }
+
     /// Opens the store when there is one, and makes nothing when there is none.
     ///
     /// # Errors

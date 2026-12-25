@@ -21,7 +21,7 @@ Today it checks, runs and updates stacks that already exist. The [roadmap](roadm
 | It connects with Metaphor, and other people can use it for free | It must run without Metaphor and know nothing about our products |
 | It watches production servers | Health, disk, memory, backups, certificates |
 | It also helps on a laptop | Preparing a deployment, and daily development |
-| The web page is built on `backbone-webapp` | The same React base as our other admin apps. The full copy in `webapp/` stays; the panel will use its sign-in, shell, menu, lists and forms |
+| The web page is built on `backbone-webapp` | The same React base as our other admin apps. The full copy in `webapp/` stays; the panel uses its colours, cards and chips, and has a small sign-in, menu, lists and forms of its own, as those of the base belong to another kind of server |
 | The name is Orcargo | Decided on 2026-12-25; it was Mobydock, and nothing of the old name is supported: nobody used it in production. "Moby Dock" is the whale of Docker, and a search for it finds only that. Orca and cargo: the logo is never a whale like Docker's |
 | The licence is Apache 2.0 | It was MIT until 0.3.0. It also covers patents, as companies ask for |
 | The first alerts go to Telegram | Email comes second |
@@ -307,7 +307,22 @@ Builds and backups will run the same way.
 - **One thread watches one stack** and sleeps between two looks. One that hangs holds only itself; one that panics is tried again
   half a minute later. What a panic says is not written, as it may hold a value of a setting.
 - **The page asks about one stack at most eight times at once,** so a stack whose programs hang cannot take every place.
-- **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with nobody until there are accounts.
+  With accounts it is four, and two of one person. Only what runs programs of the stack counts. The page asks those one
+  after the other from one tab: how it is and what it uses in one row, a log or a check beside them, so it never waits for them.
+- **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with its accounts (`src/accounts/`): a
+  bearer that starts with `orc_` is a key, anything else a session. Each request opens its own connection to the database, which
+  costs about a tenth of a millisecond.
+- **The entry decides once who may call an address** (`src/http/rules.rs`), also that whoever must set up an authenticator app
+  does nothing else. What is about one person, the store checks again inside its transaction.
+- **A connection is not work.** Up to 256 may wait to be read; the oldest makes room, and taking them never waits. A place of
+  the 32 is taken when a request is all here and it is known who asks, and held until its answer is written.
+- **What strangers ask takes none of those places,** and at most eight run at once, apart for `hello`, signing in and links, so
+  that strangers who make the panel compute passwords do not take the places of who is signed in. `hello` needs no place and no
+  database once there are people. A request with a link that waits or a known browser is looked up first (one read) and then
+  treated as of somebody signed in.
+- **One person holds at most 8 places, their keys at most 4 of them.**
+- **One panel for one data folder.** `serve` holds `serve.lock` and writes its port in it, which the terminal commands read.
+- **A finished change is read from its file once;** the activity keeps its summary as long as the file keeps size and time.
 - **It can take its port from the system** (`LISTEN_PID`, `LISTEN_FDS`), only a socket that listens on `127.0.0.1`. Which of the
   two opened the port is a value of its own (`serve::Port`), because sessions must end when the program opened it itself.
 - **`problems` reads what the watching program wrote down** and asks Docker nothing. It says `on`, `behind`, `paused` (a change
@@ -340,6 +355,17 @@ Builds and backups will run the same way.
   no Node.
 - **`webapp/` is a copy of `backbone-webapp`,** decided by the owner on 2026-12-25. That base is private, so the copy came
   without its history, and without product names and the parts made for one product. Check the same when taking over a newer base.
+- **One page, two doors.** It asks `hello` first: the page of `web` wants its key, the panel of `serve` a person
+  (`webapp/src/orcargo/Root.tsx`). One view of a stack serves both; for a viewer it offers nothing that changes something and
+  asks for no text of programs.
+- **The panel keeps two things in the browser,** the session and the token that says this browser signed in before. The code of
+  a link is taken out of the address at once and held in memory only. Where the person is stands after `#/`, so a reload stays
+  there.
+- **The server decides, the page follows.** A button that a role may not use is not shown, but the server refuses it all the
+  same. The page asks who it is every 15 seconds and after every refusal; `401` goes back to sign-in, and an act that needs the
+  password again is sent once more after it was given.
+- **It asks for little.** At most five requests are on the way at a time, nothing is asked while the tab is hidden, and a
+  `429` is waited out as told. A `503` keeps the session; signing in and a link are tried again by themselves for 15 seconds.
 - **The page uses only the look of the base:** its colours, card and chips, from `webapp/src/orcargo/`. The base expects the
   sign-in and list endpoints of a backbone service; nothing of that is in the built files.
 

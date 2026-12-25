@@ -405,6 +405,16 @@ impl Change<'_> {
         self.run("DELETE FROM sessions", []).map(drop)
     }
 
+    /// Forgets which confirmations were being checked: a program that was ended while it checked one
+    /// left it counted. Only for the one panel that runs, before it answers.
+    ///
+    /// # Errors
+    /// When it cannot be done.
+    pub fn forget_trying(&self) -> Result<(), StoreError> {
+        self.run("UPDATE sessions SET trying = 0 WHERE trying != 0", [])
+            .map(drop)
+    }
+
     /// Begins setting up an authenticator app: a new secret, shown this once. Nothing changes until
     /// [`Change::finish_authenticator`] gets a code of it.
     ///
@@ -589,6 +599,19 @@ impl Store {
             )?;
             Ok::<_, AccessError>(Ok(SignedIn::Session(start)))
         })?
+    }
+
+    /// The person of this name, when this browser signed in as them before, for the server that
+    /// must tell a known browser from a stranger. It changes nothing.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn known_browser(
+        &self,
+        name: &str,
+        device: &DeviceToken,
+    ) -> Result<Option<PersonId>, StoreError> {
+        self.knows(device.hash(), &Name::counted_as(name))
     }
 
     /// The person of this name, when this browser signed in as them before.

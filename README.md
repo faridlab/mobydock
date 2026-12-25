@@ -38,6 +38,10 @@ A `?` means Orcargo could not tell. It never shows that as good.
 
 ![The page of a stack: its services, the machine, and the buttons to update, stop and restart](docs/images/page.png)
 
+`orcargo serve` shows every stack of a machine to people who sign in, each with a role:
+
+![The list of stacks of a panel: one stack with a stopped service first, then one where everything is good](docs/images/panel.png)
+
 **It is young.** `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a real
 server. Rehearse with your own stack first.
 
@@ -106,7 +110,8 @@ migrate, how to start.
 | [Alerts](docs/guide/alerts.md) | `watch` with Telegram, as a service of the system |
 | [The list of stacks](docs/guide/stacks.md) | `stacks`, the data folder, what to back up |
 | [In a browser](docs/guide/browser.md) | What the page can do, its key, and using it on a server |
-| [One program for all stacks](docs/guide/serve.md) | `serve`: the alerts of every stack of the list, and what does not work yet |
+| [One program for all stacks](docs/guide/serve.md) | `serve`: the alerts and the panel for every stack of the list |
+| [People and keys](docs/guide/people.md) | Accounts, roles, keys for programs, and what to do when locked out |
 | [Good to know](docs/guide/good-to-know.md) | Exit codes, what is hidden in messages, override files |
 | [Design](docs/design.md) | How it is meant to work, and why |
 

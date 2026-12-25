@@ -16,7 +16,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
 - The page is `webapp/src/orcargo/`; the rest of `webapp/` is a copy of our React base. Rust reads the built files in
   `webapp/page/`, which are committed: run `scripts/page.sh` after a change and commit both.
-- `web` and `serve` listen on `127.0.0.1` only, and every answer except the page itself needs the key. A new address goes into the table in `src/http/rules.rs`. A new order from the page goes into
+- `web` and `serve` listen on `127.0.0.1` only, and every answer except the page itself needs a key or a session. A new address goes into the table in `src/http/rules.rs`, and into the table of expectations in `src/accounts/tests/every.rs`. A new order from the page goes into
   `Order` in `src/job.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
 - Text of another program in an answer of the API has the type `ProgramText` (`src/text.rs`), so a viewer does not get it.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`, Node and `pnpm`; `CARGO` may name a wrapper).
@@ -50,6 +50,7 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/http/entry.rs`, `rules.rs`, `key.rs` | The one way in: the name, the origin, who asks, and who may call what |
 | `src/http/api.rs`, `assets.rs` | The routes under `/api/v1/`; the files of the page |
 | `src/panel.rs` | What the page asks and orders |
+| `src/accounts/`, `tests/accounts.rs` | The accounts of `serve`: who asks, the addresses about people, activity. `docs/api.md` shows its shapes, held by a test |
 | `src/serve.rs` | `serve`: reading the list again, and one thread that watches each stack |
 | `src/inherited.rs` | The socket that the system hands `serve` |
 | `src/service/`, `src/service_command.rs` | `service`: the files of systemd and launchd, and its command line |

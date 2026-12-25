@@ -36,8 +36,9 @@ listenfd = "1"
 getrandom = "0.4"
 # The panel's one file. SQLite is built in, so the program stays one file; no statement cache.
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-# Who runs this program, and whether an inherited socket listens, without unsafe code of our own.
-rustix = { version = "1", default-features = false, features = ["std", "process", "net"] }
+# Who runs this program, whether an inherited socket listens, how many files it may open, and how a file
+# is opened, without unsafe code of our own.
+rustix = { version = "1", default-features = false, features = ["std", "process", "net", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3.1"
 serde_json = "1"
@@ -54,6 +55,13 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
 indexing_slicing = "warn"
+
+# Computing a password is slow on purpose. Without this it is many times slower again in tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 strip = true
