@@ -294,6 +294,8 @@ Builds and backups will run the same way.
   half a minute later. What a panic says is not written, as it may hold a value of a setting.
 - **The page asks about one stack at most eight times at once,** so a stack whose programs hang cannot take every place.
 - **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with nobody until there are accounts.
+- **It can take its port from the system** (`LISTEN_PID`, `LISTEN_FDS`), only a socket that listens on `127.0.0.1`. Which of the
+  two opened the port is a value of its own (`serve::Port`), because sessions must end when the program opened it itself.
 - **`problems` reads what the watching program wrote down** and asks Docker nothing. It says `on`, `behind`, `paused` (a change
   runs), `off` (nobody watches, so nothing is known) or `unset`. Only what is watched has problems in it.
 - **`SIGTERM` and `SIGINT` end it.** A change is a program of its own in its own process group and goes on. A message that was not
@@ -302,6 +304,17 @@ Builds and backups will run the same way.
   "an operator can read why", which is what a viewer gets.
 - **A change writes down who asked,** in the first line of its job file and in the history; an answer, who gave it. A key for
   programs answers only the questions of its own changes.
+
+### Starting with the machine
+
+`orcargo service` writes the files of systemd or launchd, marked as its own, and touches no other.
+
+- **A socket unit holds the port,** and the service restarts without a last try: systemd closes the socket of a service that it
+  gave up on. Five seconds between two starts keep a broken one cheap.
+- **`KillMode=process`** (launchd: `AbandonProcessGroup`) leaves a running change alone.
+- **No sandboxing settings.** The commands of a settings file run from the panel and must do what they do in a terminal: write
+  anywhere their user may, use `/tmp` together with Docker, and use `sudo`.
+- **The taking over of the socket is the `listenfd` crate,** which holds the unsafe code that turns a file number into a socket.
 
 ### How the page is built
 

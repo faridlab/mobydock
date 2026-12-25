@@ -1,6 +1,7 @@
 # Alerts
 
-For several stacks of one machine, [`orcargo serve`](serve.md) runs the alerts of all of them in one program.
+For several stacks of one machine, [`orcargo serve`](serve.md) runs the alerts of all of them in one program, and
+[`orcargo service install`](serve.md#start-it-with-the-machine) starts it with the machine.
 
 `orcargo watch` tells you when a service stops, is unhealthy or keeps restarting; when the application, the disk, the
 backup or the last update is not good; and when a certificate ends within two weeks. One message when a problem starts,

@@ -265,7 +265,7 @@ fn install_writes_both_units_and_starts_the_socket_first() {
         "KillMode=process",
         "Restart=always",
         "StartLimitIntervalSec=0",
-        "Environment=\"PATH=/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin\"",
+        "Environment=\"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"",
         "WantedBy=multi-user.target",
     ] {
         assert!(service.lines().any(|one| one == line), "{line}\n{service}");
@@ -346,6 +346,19 @@ fn nothing_is_changed_without_a_yes_or_when_something_stands_in_the_way() {
     let error = install(&host, &world, 7410).err().unwrap();
     assert!(matches!(error, ServiceError::NoDocker), "{error}");
     unchanged(&world);
+}
+
+#[test]
+fn a_docker_in_an_unusual_folder_comes_first_in_the_path() {
+    let (mut host, world) = (host(System::Linux, 0), World::new());
+    world.put("/opt/docker/bin/docker", "");
+    host.path.insert(0, "/opt/docker/bin".into());
+    install(&host, &world, 7410).unwrap();
+    let service = world.file(SERVICE).unwrap();
+    assert!(
+        service.contains("PATH=/opt/docker/bin:/usr/local/sbin:"),
+        "{service}"
+    );
 }
 
 #[test]
@@ -450,7 +463,7 @@ fn a_mac_gets_an_agent_of_the_user() {
     let agent = world.file(AGENT).unwrap();
     for part in [
         "<string>/usr/local/bin/orcargo</string>",
-        "<string>/usr/bin:/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin</string>",
+        "<string>/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin</string>",
         "<key>ORCARGO_DATA</key>",
         "<key>AbandonProcessGroup</key>",
         "<string>/home/ann/Library/Logs/orcargo.log</string>",

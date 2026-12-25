@@ -18,7 +18,7 @@ use files::{Contents, LABEL, MARK, SERVICE, SOCKET};
 
 /// How long the system's own programs may take.
 const ANSWER: Duration = Duration::from_secs(60);
-/// Where a program is looked for on any system, after the folder of `docker`.
+/// Where a program is looked for on any system.
 const FOLDERS: [&str; 6] = [
     "/usr/local/sbin",
     "/usr/local/bin",
@@ -83,7 +83,7 @@ pub enum ServiceError {
         "`docker` is not in any folder of PATH; install it, or run this with a PATH that has it"
     )]
     NoDocker,
-    /// A path that a unit cannot hold.
+    /// A path or a value that a file of the system cannot hold.
     #[error(
         "{0} has a character that a file of the system cannot hold, such as a quote, `$` or `\\`"
     )]
@@ -308,14 +308,14 @@ fn wanted(
     docker: Option<&Path>,
 ) -> Result<Vec<File>, ServiceError> {
     let manager = Manager::of(host);
-    let mut folders: Vec<String> = Vec::new();
     let mac = (host.system == System::Mac).then_some("/opt/homebrew/bin");
-    let standard = mac.into_iter().chain(FOLDERS).map(Path::new);
-    for folder in docker.into_iter().chain(standard) {
-        let folder = folder.to_str().ok_or(ServiceError::Unwritable("PATH"))?;
-        // A `:` would make two folders of one.
-        if !folders.iter().any(|known| known == folder) && !folder.contains(':') {
-            folders.push(folder.to_owned());
+    let mut folders: Vec<&str> = mac.into_iter().chain(FOLDERS).collect();
+    // A usual folder keeps its place; another one comes first, so its `docker` is the one that runs.
+    if let Some(docker) = docker {
+        let docker = docker.to_str().filter(|folder| !folder.contains(':'));
+        let docker = docker.ok_or(ServiceError::Unwritable("PATH"))?;
+        if !folders.contains(&docker) {
+            folders.insert(0, docker);
         }
     }
     let mut variables = vec![("PATH", folders.join(":"))];
@@ -468,9 +468,10 @@ fn start(host: &Host, machine: &dyn Files, manager: Manager) -> Result<(), Servi
         if runs(host, machine, manager) {
             command(machine, "launchctl", &["bootout", &target])?;
         }
-        let file = manager.paths(host).remove(0);
-        let file = file
-            .to_str()
+        let paths = manager.paths(host);
+        let file = paths
+            .first()
+            .and_then(|file| file.to_str())
             .ok_or(ServiceError::Unwritable("the home folder"))?;
         let domain = format!("gui/{}", host.user);
         // launchd may still be ending the old one.

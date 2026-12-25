@@ -16,6 +16,7 @@ ready, how the stack is doing, and brings it safely to another version.
 | `orcargo deploy <version>` | From a laptop: send the files of a version, and update or install on the server | Yes |
 | `orcargo watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
 | `orcargo stacks` | The stacks of this machine: list, add and remove them | The list only |
+| `orcargo service` | Make `orcargo serve` start with the machine, with systemd or launchd | The service only |
 | `orcargo web` | A page in your browser: see, start, stop, update and go back, and read logs | Yes, when you click |
 
 ```text

@@ -5,6 +5,9 @@ break something, and says so here.
 
 ## [Unreleased]
 
+- `orcargo service install`, `status` and `remove`: `orcargo serve` starts with the machine, with systemd (as a system service
+  for root, as a user service otherwise) or as a `LaunchAgent` on a Mac. With systemd the system holds the port, also while the
+  panel restarts, and `serve` takes over that socket.
 - `orcargo serve` is one program for every stack of `orcargo stacks`: it serves the page on `127.0.0.1` and runs the alerts of
   every stack that sets `watch`. A stack added or removed counts within seconds. One that hangs or breaks does not stop the
   others. **Nobody can sign in to its page yet**: accounts come next, so for now use it for the alerts.
