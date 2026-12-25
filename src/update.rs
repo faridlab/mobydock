@@ -91,7 +91,10 @@ struct Change<'a> {
     person: &'a mut dyn Person,
     settings: Settings,
     setting: &'a str,
-    before: u64,
+    /// When the first attempt began that is not finished or taken back yet.
+    first: u64,
+    /// The moment before the database could change; absent while it cannot have changed.
+    before: Option<u64>,
 }
 
 impl<'a> Change<'a> {
@@ -115,7 +118,8 @@ impl<'a> Change<'a> {
             person,
             settings,
             setting,
-            before: machine.now(),
+            first: machine.now(),
+            before: None,
         };
         Ok((change, steps))
     }
@@ -148,7 +152,8 @@ impl<'a> Change<'a> {
     /// Runs the steps and stops at the first failure.
     fn steps(&mut self, lines: &[String], version: &Version) -> Result<(), String> {
         let version = version.to_string();
-        let before = utc(self.before);
+        let update = self.first.to_string();
+        let before = self.before.map(utc).unwrap_or_default();
         for line in lines {
             let shown = self.settings.hide(line);
             self.person.show(&format!("\n> {shown}"));
@@ -156,7 +161,11 @@ impl<'a> Change<'a> {
             let (settings, person) = (&self.settings, &mut *self.person);
             let result = self.machine.step(
                 line,
-                &[("MOBYDOCK_VERSION", &version), ("MOBYDOCK_BEFORE", &before)],
+                &[
+                    ("MOBYDOCK_VERSION", &version),
+                    ("MOBYDOCK_UPDATE", &update),
+                    ("MOBYDOCK_BEFORE", &before),
+                ],
                 &mut |text| {
                     let text = probe::clean(settings, text);
                     person.show(&format!("  {text}"));
@@ -248,14 +257,14 @@ impl<'a> Change<'a> {
             .or_else(|| (!runs).then(|| format!("no service runs version {version}")))
     }
 
-    /// There must be a backup from after the moment to go back to. When an update is tried again after
-    /// a failed migration, that is the first backup: a new one would hold the changed database.
+    /// There must be a backup made during this update. When an update is tried again after a failed
+    /// migration, that is the first backup: a new one would hold the changed database.
     fn fresh_backup(&mut self) -> Result<(), String> {
         let Some(backup) = &self.stack.settings.backup else {
             return Ok(());
         };
         let made = status::backup_time(backup, self.machine, &self.settings)?;
-        if made < self.before {
+        if made < self.first {
             return Err(format!(
                 "the steps before the migration made no new backup; the last one is from {}",
                 utc(made)
@@ -283,16 +292,16 @@ pub fn update(
     // After a failure the env file can name a version that never worked. The last one that did, and
     // what is known about the database, come from the unfinished attempt.
     let open = history.attempts.last().filter(|last| !last.settled());
-    let (from, database_touched) = match open {
+    let from = match open {
         Some(last) => {
             change.before = last.before;
             let good = match last.kind {
                 Kind::Update => &last.from,
                 Kind::Rollback => &last.to,
             };
-            (good.clone(), last.database_touched)
+            good.clone()
         }
-        None => (written, false),
+        None => written,
     };
     if open.is_none() && from == *to {
         return Err(UpdateError::Same(from));
@@ -308,7 +317,7 @@ pub fn update(
             .person
             .show("No `backup` is set, so Mobydock cannot check that a backup is made before the migration.");
     }
-    if database_touched {
+    if change.before.is_some() {
         change.person.show(
             "An earlier attempt may have changed the database, so the old version will not start by itself after a failure.",
         );
@@ -322,16 +331,19 @@ pub fn update(
     }
 
     let started = machine.now();
-    if !database_touched {
-        change.before = started;
-    }
+    // The backup of an earlier attempt counts only while that attempt may have changed the database;
+    // otherwise the old version ran on, and a new backup holds more.
+    change.first = match (open, change.before) {
+        (Some(last), Some(_)) => last.first,
+        _ => started,
+    };
     change.write(&Event::Started {
         time: started,
         kind: Kind::Update,
         from: from.clone(),
         to: to.clone(),
+        first: change.first,
         before: change.before,
-        database_touched,
     })?;
 
     let prepared = change
@@ -340,15 +352,15 @@ pub fn update(
         .and_then(|()| change.steps(&steps.before_migrate, to))
         .and_then(|()| change.fresh_backup());
     if let Err(reason) = prepared {
-        if database_touched {
+        if change.before.is_some() {
             return Err(stuck(&change, &from, &reason)?);
         }
         return Err(restore(&mut change, &from, reason)?);
     }
 
-    change.write(&Event::DatabaseTouched {
-        time: machine.now(),
-    })?;
+    let now = machine.now();
+    change.write(&Event::DatabaseTouched { time: now })?;
+    change.before = change.before.or(Some(now));
     let result = change
         .steps(&steps.migrate, to)
         .and_then(|()| change.steps(&steps.after_migrate, to))
@@ -403,14 +415,14 @@ fn restore(
 /// Records the failure and explains the choices. It changes nothing more.
 fn stuck(change: &Change, from: &Version, reason: &str) -> Result<UpdateError, HistoryError> {
     change.finish(Ending::Failed, reason)?;
+    let moment = change.before.map(utc).unwrap_or_default();
     Ok(UpdateError::Failed(format!(
         "{reason}\n\n\
          The database may have changed, so Mobydock does not go back by itself. Choose:\n  \
          1. Fix the cause and run the update again, to this version or a newer one.\n  \
          2. mobydock rollback --database keep      {from} starts on the database as it is now.\n  \
-         3. mobydock rollback --database restore   The database goes back to {} first;\n     \
-         everything written since then is lost.",
-        utc(change.before)
+         3. mobydock rollback --database restore   The database goes back to {moment} first;\n     \
+         everything written since then is lost."
     )))
 }
 
@@ -448,14 +460,15 @@ pub fn rollback(
         // An unfinished rollback goes on to where it was going.
         (Kind::Rollback, _) => (last.from.clone(), last.to.clone()),
     };
+    change.first = last.first;
     change.before = last.before;
-    let moment = utc(last.before);
+    let moment = last.before.map(utc).unwrap_or_default();
 
     change.person.show(&format!(
         "\n{}, {}: back from {from} to {to}.",
         stack.name, stack.environment
     ));
-    let database = match (last.database_touched, database) {
+    let database = match (last.before.is_some(), database) {
         (false, Some(Database::Restore)) => {
             return Err(nothing(
                 "the update never reached the database, so there is nothing to put back; run `mobydock rollback`",
@@ -496,8 +509,8 @@ pub fn rollback(
         kind: Kind::Rollback,
         from,
         to: to.clone(),
+        first: change.first,
         before: change.before,
-        database_touched: last.database_touched,
     })?;
     let steps: &[String] = if database == Database::Restore {
         restore

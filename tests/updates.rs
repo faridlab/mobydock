@@ -311,10 +311,11 @@ fn going_back_after_a_migration_needs_a_choice_about_the_database() {
     assert_eq!(*server.running.borrow(), "1.1");
 
     go_back(&server, Some(Database::Restore)).unwrap();
+    // Three steps of a minute came first: what was written while they ran is not lost.
     assert!(
         server
             .did()
-            .ends_with("stop, restore, to 2027-01-15 08:00:00+00, up"),
+            .ends_with("stop, restore, to 2027-01-15 08:03:00+00, up"),
         "{}",
         server.did()
     );
@@ -335,7 +336,7 @@ fn a_retry_remembers_the_last_good_version_and_the_touched_database() {
     assert_eq!(*server.running.borrow(), "");
     let last = server.history().attempts.pop().unwrap();
     assert_eq!(last.from.to_string(), "1.0");
-    assert_eq!(last.before, START);
+    assert_eq!((last.first, last.before), (START, Some(START + 180)));
 
     *server.breaks.borrow_mut() = "nothing";
     go_back(&server, Some(Database::Keep)).unwrap();
@@ -358,7 +359,7 @@ fn a_retry_after_a_failed_migration_accepts_the_first_backup() {
 fn an_interrupted_update_can_be_run_again_or_taken_back() {
     let interrupted = || {
         let server = Server::new();
-        let line = r#"{"event":"started","time":1,"kind":"update","from":"1.0","to":"1.1","before":1,"database_touched":false}"#;
+        let line = r#"{"event":"started","time":1,"kind":"update","from":"1.0","to":"1.1","first":1,"before":null}"#;
         server
             .append(
                 Path::new("/srv/shop/.mobydock/production/history.jsonl"),
