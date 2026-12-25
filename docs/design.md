@@ -21,7 +21,7 @@ Today it checks, runs and updates stacks that already exist. The [roadmap](roadm
 | It connects with Metaphor, and other people can use it for free | It must run without Metaphor and know nothing about our products |
 | It watches production servers | Health, disk, memory, backups, certificates |
 | It also helps on a laptop | Preparing a deployment, and daily development |
-| The web page is built on `backbone-webapp` | The same React base as our other admin apps. The full copy in `webapp/` stays; the panel will use its sign-in, shell, menu, lists and forms |
+| The web page is built on `backbone-webapp` | The same React base as our other admin apps. The full copy in `webapp/` stays; the panel uses its colours, cards and chips, and has a small sign-in, menu, lists and forms of its own, as those of the base belong to another kind of server |
 | The name is Orcargo | Decided on 2026-12-25; it was Mobydock, and nothing of the old name is supported: nobody used it in production. "Moby Dock" is the whale of Docker, and a search for it finds only that. Orca and cargo: the logo is never a whale like Docker's |
 | The licence is Apache 2.0 | It was MIT until 0.3.0. It also covers patents, as companies ask for |
 | The first alerts go to Telegram | Email comes second |
@@ -347,6 +347,17 @@ Builds and backups will run the same way.
   no Node.
 - **`webapp/` is a copy of `backbone-webapp`,** decided by the owner on 2026-12-25. That base is private, so the copy came
   without its history, and without product names and the parts made for one product. Check the same when taking over a newer base.
+- **One page, two doors.** It asks `hello` first: the page of `web` wants its key, the panel of `serve` a person
+  (`webapp/src/orcargo/Root.tsx`). One view of a stack serves both; for a viewer it offers nothing that changes something and
+  asks for no text of programs.
+- **The panel keeps two things in the browser,** the session and the token that says this browser signed in before. The code of
+  a link is taken out of the address at once and held in memory only. Where the person is stands after `#/`, so a reload stays
+  there.
+- **The server decides, the page follows.** A button that a role may not use is not shown, but the server refuses it all the
+  same. The page asks who it is every 15 seconds and after every refusal; `401` goes back to sign-in, and an act that needs the
+  password again is sent once more after it was given.
+- **It asks for little.** At most five requests are on the way at a time, nothing is asked while the tab is hidden, and a
+  `429` is waited out as told. A `503` keeps the session; signing in and a link are tried again by themselves for 15 seconds.
 - **The page uses only the look of the base:** its colours, card and chips, from `webapp/src/orcargo/`. The base expects the
   sign-in and list endpoints of a backbone service; nothing of that is in the built files.
 

@@ -11,7 +11,8 @@ orcargo web shop:production blog:dev --open            # each with its own envir
 
 Without folders, in a place with no `orcargo.yaml`, the page shows [the list of stacks](stacks.md).
 
-One page for daily work with your stacks, on phone and desktop:
+One page for daily work with your stacks, on phone and desktop. [`orcargo serve`](serve.md) shows the same for a stack, to
+people who sign in, and only what their role may do; the key below is for `web`.
 
 | On the page | What it does |
 |---|---|

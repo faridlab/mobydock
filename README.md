@@ -106,7 +106,7 @@ migrate, how to start.
 | [Alerts](docs/guide/alerts.md) | `watch` with Telegram, as a service of the system |
 | [The list of stacks](docs/guide/stacks.md) | `stacks`, the data folder, what to back up |
 | [In a browser](docs/guide/browser.md) | What the page can do, its key, and using it on a server |
-| [One program for all stacks](docs/guide/serve.md) | `serve`: the alerts and the page for every stack of the list, and what does not work yet |
+| [One program for all stacks](docs/guide/serve.md) | `serve`: the alerts and the panel for every stack of the list |
 | [People and keys](docs/guide/people.md) | Accounts, roles, keys for programs, and what to do when locked out |
 | [Good to know](docs/guide/good-to-know.md) | Exit codes, what is hidden in messages, override files |
 | [Design](docs/design.md) | How it is meant to work, and why |

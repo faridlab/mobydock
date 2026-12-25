@@ -14,7 +14,11 @@ break something, and says so here.
 - People can sign in to `serve`, with a password and, if they like or an owner requires it, an authenticator app. Roles are owner,
   admin, operator and viewer; a viewer gets no text of programs. Programs use keys with a name, a role and an end.
   `orcargo setup-link` shows the link that makes the first account, and `orcargo reset-password <name>` helps who is locked out.
-  See [people and keys](docs/guide/people.md). **The page does not sign in yet**: this works through the API.
+  See [people and keys](docs/guide/people.md).
+- The page of `serve` is now a panel: sign in, the stacks and which one is not well, what was done and by whom, what the alerts
+  see now, people and their roles, your account with its authenticator app, sessions and keys, and whether an authenticator app
+  is required. Each role sees only what it may do, and a viewer reads no logs. It works on a phone, and an address inside it
+  stays after a reload. `orcargo web` shows the same page with its key as before.
 - `web` makes a new key at every start. Open the new link after a restart; `~/.config/orcargo/web.key` holds the current one.
 - A stack of the list that cannot be used is now shown on the page with why, not left out.
 - Every change writes down who asked for it: the name of your system user in a terminal, "web key" from the page. `history --json`

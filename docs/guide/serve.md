@@ -13,9 +13,25 @@ orcargo serve                          # keeps running
 Run it as the same user as `orcargo stacks add`: each user has a list of their own. A stack you add or remove counts within seconds, and so does a change in an `orcargo.yaml`. A change of the bot or the chat in the
 env file needs a restart. A stack that hangs or cannot be read does not stop the others.
 
-**What does not work yet:** the page itself has no sign-in, accounts or people's list. Until it has, accounts and
-[keys for programs](people.md) work through the API, and [`orcargo web`](browser.md) beside it, on another port, is the page for
-one person.
+## The panel in the browser
+
+Sign in with your name and password, and the code of your authenticator app when you set one up.
+[People and keys](people.md) says how the first account is made and who may do what.
+
+| Screen | What it shows and does |
+|---|---|
+| Stacks | Every stack of the list, and at a glance which one is not well. Open one for [all that the page can do with it](browser.md) |
+| Activity | What was done on the stacks and to the panel, newest first: who, what, when, and how it ended |
+| Problems | What the alerts see now, since when, how many messages wait, and whether a stack is watched at all. The menu has a mark when there are some |
+| People | Invite, change a role, reset, shut out, remove. For admins and owners |
+| Settings | Whether an authenticator app is required of everybody. For admins to read, for owners to change |
+| My account | Your password, authenticator app, the places where you are signed in, and your keys for programs |
+
+Taking a stack off the list is on its line under Stacks, for admins and owners. Nothing of the stack is touched. Adding one is
+done in a terminal only.
+
+**What could not be checked is never shown as good.** A stack that nobody watches says "Not known" or "Not watched" under
+Problems, and an answer that is old is marked as old.
 
 `Ctrl-C` or `SIGTERM` ends it. A stack that another `orcargo watch` watches already is left to that one.
 

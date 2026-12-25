@@ -72,14 +72,14 @@ The rules for people, roles and keys, and the addresses of the API, are in [pane
 - [x] **3.7** The first start prints a link with a one-time code; it makes the owner's account. Sign-in with a password and an
   authenticator app. `orcargo reset-password` helps who is locked out. `store`
   *Proof:* wrong passwords get slower answers; a session ends at sign-out, and when the password changes.
-  Through the API; signing in on the page comes with 3.9.
+  On the page since 3.9.
 - [x] **3.8** Roles: owner, admin, operator, viewer. Keys for the terminal and for CI, each with a name, a role and an end. `store`
   *Proof:* one test tries every address with every role and every kind of key.
   Managing people on the page is 3.10.
-- [ ] **3.9** The page becomes the panel: sign-in, menu, and lists of stacks, changes and activity, from the React base. `page`
+- [x] **3.9** The page becomes the panel: sign-in, menu, and lists of stacks, changes and activity, from the React base. `page`
   *Proof:* a walk in the browser as a viewer shows no button that changes something, and the server refuses a hand-made request.
-- [ ] **3.10** People: invite with a link, change a role, remove. `page`
-- [ ] **3.11** The page shows the problems the alerts see, since when, and which messages wait. `page`
+- [x] **3.10** People: invite with a link, change a role, remove. `page`
+- [x] **3.11** The page shows the problems the alerts see, since when, and which messages wait. `page`
 
 ## 0.6.0: addresses
 

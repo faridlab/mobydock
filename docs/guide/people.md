@@ -2,8 +2,6 @@
 
 `orcargo serve` lets in people with an account, and programs with a key. (`orcargo web` has neither: it has one key, for you.)
 
-The page does not sign in yet. Everything here works through the API, which [api.md](../api.md) describes.
-
 ## The first account
 
 ```sh
@@ -11,24 +9,12 @@ orcargo serve          # in a terminal, it shows the link while there is nobody
 orcargo setup-link     # or, beside a panel that runs already, such as a service
 ```
 
-The link works once, for 30 minutes. What follows `#setup=` is its code. Run the command as the panel's user, with the same
-`ORCARGO_DATA`, and with `--port` when the panel does not listen on 7410. A link is shown in a terminal only, never in a pipe or a
-log; over SSH use `ssh -t`.
+Open the link in your browser and choose a name and a password of 12 characters or more. It works once, for 30 minutes. Run the
+command as the panel's user, with the same `ORCARGO_DATA`, and with `--port` when the panel does not listen on 7410. A link is
+shown in a terminal only, never in a pipe or a log; over SSH use `ssh -t`.
 
-Until the page does it, send the code yourself. Put the request in a file that only you can read, so that the password is in no
-history of your shell, and remove the file afterwards:
-
-```sh
-curl -H 'Content-Type: application/json' -d @setup.json http://127.0.0.1:7410/api/v1/setup
-# setup.json: {"code": "...", "name": "ann", "password": "at least 12 characters"}
-```
-
-The answer holds the session `token`. Send it as a header from a file, so that it is not on the command line:
-
-```sh
-curl -H @session.header http://127.0.0.1:7410/api/v1/me
-# session.header: Authorization: Bearer <token>
-```
+After that you sign in on the page. After a few wrong tries the next one has to wait, and the page counts the seconds down.
+Programs can do the same through the API, which [api.md](../api.md) describes.
 
 ## Roles
 
@@ -39,12 +25,27 @@ curl -H @session.header http://127.0.0.1:7410/api/v1/me
 | Take a stack off the list; manage viewers and operators | | | yes | yes |
 | Manage admins and owners; require an authenticator app | | | | yes |
 
-Admins invite somebody with `POST people`, and give them the code of the link, which works once, for 3 days. The person chooses a
-password with `POST link`.
+**Invite somebody** on the People screen: give a name and a role, copy the link and send it to them yourself. It is shown once
+and works once, for 3 days; with it they choose a password. On the same screen you change a role, which counts from their next
+request on, or:
+
+- **Reset link:** for who forgot their password. It works once, for 30 minutes. Nothing changes until it is used.
+- **Shut out:** for an account in wrong hands. Password, authenticator app, sessions and keys end at once; a reset link lets the
+  real person back in.
+- **Remove:** the account is gone. What it did stays in the activity.
+
+You are offered only what your role may do, and nothing about yourself. Before an act that matters the page asks for your
+password again, when you last gave it more than ten minutes ago.
+
+## Your authenticator app
+
+On **My account**, scan the picture with the app, or type the letters into it, then type the code that the app shows. From then
+on signing in asks for a code. An owner can require one of everybody on **Settings**, which says first how many people and keys
+that stops; who has none can then only set one up.
 
 ## Keys for programs
 
-A signed-in person makes a key with `POST keys`: a name, a role (at most operator, and their own) and how many days it works (90
+Make a key on **My account**: a name, a role (at most operator, and your own) and how many days it works (90
 unless said, at most 365). It is shown once, starts with `orc_`, and reaches the stacks and the activity only. It ends with its
 person: when they are removed, shut out or reset, or their role falls below that of the key.
 
