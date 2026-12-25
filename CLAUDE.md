@@ -1,12 +1,14 @@
 # Mobydock
 
-A command that checks and shows Docker Compose stacks. Read `docs/design.md` before changing what it does.
+A command that checks, shows and updates Docker Compose stacks. Read `docs/design.md` before changing what it does.
 
 ## Rules
 
 - **This repository is public.** No product names, addresses, clients or real settings in code, tests, docs or commits.
 - Never print the value of a setting. A message of another program goes through `probe::message_of`.
-- `check` and `status` change nothing. Something that could not be checked is `Unknown`, never `Ok`.
+- `check`, `status` and `history` change nothing. Only `src/update.rs` changes a stack; read "Rules the updater keeps" in
+  the design first, and rehearse a change to it on a throwaway stack.
+- Something that could not be checked is `Unknown`, never `Ok`.
 - Everything that touches the machine goes through the `Machine` trait, so tests need no Docker.
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`; `CARGO` may name a wrapper).
@@ -19,8 +21,11 @@ A command that checks and shows Docker Compose stacks. Read `docs/design.md` bef
 | `src/settings.rs` | The env file: comparing, and hiding values |
 | `src/compose.rs` | Reading what Docker Compose answers |
 | `src/probe.rs` | Questions both commands ask |
-| `src/check.rs`, `src/status.rs` | The two commands |
-| `tests/reports.rs` | Both commands against a written-down machine |
+| `src/check.rs`, `src/status.rs` | The commands that look |
+| `src/update.rs` | `update` and `rollback` |
+| `src/history.rs` | What was updated, as events in a file |
+| `src/version.rs` | The version in the env file |
+| `tests/reports.rs`, `tests/updates.rs` | The commands against a pretend machine |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->
 ## Rust rules (NS01 to NS12)
