@@ -519,8 +519,14 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
 
 // People: the start of `serve`, and what is done about them in the terminal.
 
+/// The machine where nothing is about one stack. It runs what names the user of the terminal, so its
+/// folder must be one that is there.
+fn this_machine() -> Local {
+    Local::new(PathBuf::from("/"))
+}
+
 fn clock() -> impl Fn() -> u64 + Send + Sync {
-    let machine = Local::new(PathBuf::new());
+    let machine = this_machine();
     move || machine.now()
 }
 
@@ -540,7 +546,7 @@ fn greeting(accounts: &Accounts, port: u16) -> anyhow::Result<String> {
             "Nobody has an account yet. Make the first one with `orcargo setup-link{option}` in a terminal.\n"
         ));
     }
-    let by = Asker::at_terminal(&Local::new(PathBuf::new()));
+    let by = Asker::at_terminal(&this_machine());
     let link = accounts.first_link(by.as_ref())?;
     Ok(link.map_or_else(String::new, |link| first_owner_text(link.expose())))
 }
@@ -572,7 +578,7 @@ fn store_of_panel(data: &Path, port: u16) -> anyhow::Result<Store> {
 fn setup_link(port: u16) -> anyhow::Result<ExitCode> {
     only_to_a_terminal()?;
     let data = store::data_folder_here()?;
-    let machine = Local::new(PathBuf::new());
+    let machine = this_machine();
     let link = store::setup_link(
         &mut store_of_panel(&data, port)?,
         port,
@@ -590,7 +596,7 @@ fn reset_password(name: &str, port: u16, take_back: Option<bool>) -> anyhow::Res
     only_to_a_terminal()?;
     let name = Name::parse(name)?;
     let data = store::data_folder_here()?;
-    let machine = Local::new(PathBuf::new());
+    let machine = this_machine();
     let mut store = store_of_panel(&data, port)?;
     let mut terminal = Terminal::new(take_back == Some(true), &machine);
     if take_back.is_some()
@@ -949,5 +955,10 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         assert_eq!(with_environment(&folder), (folder.as_path(), None));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_change_in_the_terminal_is_written_with_the_name_of_its_user() {
+        assert!(Asker::at_terminal(&this_machine()).is_some());
     }
 }
