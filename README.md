@@ -16,6 +16,7 @@ ready, how the stack is doing, and brings it safely to another version.
 | `orcargo deploy <version>` | From a laptop: send the files of a version, and update or install on the server | Yes |
 | `orcargo watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
 | `orcargo stacks` | The stacks of this machine: list, add and remove them | The list only |
+| `orcargo service` | Make `orcargo serve` start with the machine, with systemd or launchd | The service only |
 | `orcargo web` | A page in your browser: see, start, stop, update and go back, and read logs | Yes, when you click |
 
 ```text
@@ -72,6 +73,13 @@ cargo install --git https://github.com/faridlab/orcargo
 Building also needs a C compiler, for the SQLite that goes into the program.
 
 It needs `docker` with the Compose plugin, `sh`, `df`, and `curl` for a health address. It runs on Linux and macOS.
+
+What `orcargo serve` costs while it waits:
+
+| | Memory | Of one processor core |
+|---|---|---|
+| No watched stack (started by systemd; 6 minutes on 64-bit ARM Linux in a container) | 3.9 MB | 0.013% |
+| Two watched stacks | 4.6 to 6.7 MB | 0.06%; 0.85% with the `docker` commands it starts |
 
 ## Start
 

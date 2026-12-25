@@ -24,6 +24,15 @@ use super::{Identity, Until, MOST, PATIENCE, STRANGERS};
 /// goes on after its browser left still counts.
 pub(crate) type Place = Arc<OwnedSemaphorePermit>;
 
+/// What the server knows of one connection while its request is not answered.
+#[derive(Default)]
+pub(crate) struct Marks {
+    /// Its bearer is being looked up.
+    pub(crate) asked: AtomicBool,
+    /// It is somebody we know.
+    pub(crate) let_in: AtomicBool,
+}
+
 /// How long requests that are being answered may take when the server is told to stop.
 const LAST: Duration = Duration::from_secs(5);
 
@@ -48,7 +57,7 @@ pub(crate) fn run(
         let stop = until.signals()?;
         let places = Arc::new(Semaphore::new(MOST));
         // The connections of callers we do not know (yet), the one that waited longest first.
-        let mut strangers: VecDeque<(JoinHandle<()>, Arc<AtomicBool>)> = VecDeque::new();
+        let mut strangers: VecDeque<(JoinHandle<()>, Arc<Marks>)> = VecDeque::new();
         let accept = async {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
@@ -56,13 +65,18 @@ pub(crate) fn run(
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                strangers.retain(|(task, let_in)| {
-                    !task.is_finished() && !let_in.load(Ordering::Relaxed)
+                strangers.retain(|(task, marks)| {
+                    !task.is_finished() && !marks.let_in.load(Ordering::Relaxed)
                 });
                 // Who comes now may be the one with the key, and we cannot know before we read. So a new
                 // connection is not turned away: the stranger that waited longest makes room.
+                // One whose bearer is being looked up is left alone: it may be somebody we know, and the
+                // answer is a moment away.
                 if strangers.len() >= STRANGERS || places.available_permits() == 0 {
-                    if let Some((oldest, _)) = strangers.pop_front() {
+                    let waiting = strangers
+                        .iter()
+                        .position(|(_, marks)| !marks.asked.load(Ordering::Relaxed));
+                    if let Some((oldest, _)) = waiting.and_then(|at| strangers.remove(at)) {
                         oldest.abort();
                         // Its file handle and place are free when it has ended.
                         drop(oldest.await);
@@ -72,15 +86,15 @@ pub(crate) fn run(
                 let Ok(place) = places.clone().try_acquire_owned() else {
                     continue;
                 };
-                let let_in = Arc::new(AtomicBool::new(false));
+                let marks = Arc::new(Marks::default());
                 // A panic in a task ends that task, and with it that connection only.
                 let task = tokio::spawn(connection(
                     stream,
                     entry.clone(),
                     Arc::new(place),
-                    let_in.clone(),
+                    marks.clone(),
                 ));
-                strangers.push_back((task, let_in));
+                strangers.push_back((task, marks));
             }
         };
         tokio::select! {
@@ -95,7 +109,7 @@ pub(crate) fn run(
 }
 
 /// Reads one request, answers it and closes.
-async fn connection(stream: TcpStream, entry: Arc<Entry>, place: Place, let_in: Arc<AtomicBool>) {
+async fn connection(stream: TcpStream, entry: Arc<Entry>, place: Place, marks: Arc<Marks>) {
     let spoken = Spoken::default();
     let whole = Arc::new(Notify::new());
     let service = {
@@ -103,8 +117,8 @@ async fn connection(stream: TcpStream, entry: Arc<Entry>, place: Place, let_in: 
         service_fn(move |request| {
             spoken.allow();
             let (entry, place, whole) = (entry.clone(), place.clone(), whole.clone());
-            let let_in = let_in.clone();
-            async move { entry.answer(request, place, &whole, let_in).await }
+            let marks = marks.clone();
+            async move { entry.answer(request, place, &whole, &marks).await }
         })
     };
     let mut connection = pin!(hyper::server::conn::http1::Builder::new()

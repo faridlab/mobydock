@@ -5,7 +5,7 @@
 //! the router. All of that is decided from the headers; the body of who is not let in is never read.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use tower::ServiceExt as _;
 
 use super::rules::{self, Access, Denied, Endpoint};
-use super::server::Place;
+use super::server::{Marks, Place};
 use super::{assets, Identity, LARGEST};
 use crate::asker::Caller;
 
@@ -66,7 +66,7 @@ impl Entry {
     }
 
     /// Answers a request. `whole` is told when there is nothing more to wait for from the client, and
-    /// `let_in` is set when it is somebody we know.
+    /// `marks` says whether it is somebody we know.
     ///
     /// An error closes the connection without an answer: the request was too large, broke off, or is
     /// not one at all.
@@ -75,7 +75,7 @@ impl Entry {
         request: Request<Incoming>,
         place: Place,
         whole: &Notify,
-        let_in: Arc<AtomicBool>,
+        marks: &Marks,
     ) -> io::Result<Response<Body>> {
         // Said to be too large: there is nothing to wait for.
         if request.body().size_hint().lower() > LARGEST as u64 {
@@ -85,14 +85,10 @@ impl Entry {
             whole.notify_one();
         }
         let (mut parts, body) = request.into_parts();
-        let (endpoint, caller) = match self.admit(&parts).await {
+        let (endpoint, caller) = match self.admit(&parts, marks).await {
             Ok(admitted) => admitted,
             Err(refusal) => return Ok(protected(refusal)),
         };
-        // Who asks an address for nobody stays a stranger to the server, whatever they send.
-        if caller.is_some() {
-            let_in.store(true, Ordering::Relaxed);
-        }
         let body = Limited::new(body, LARGEST)
             .collect()
             .await
@@ -114,7 +110,11 @@ impl Entry {
 
     /// What may go on to the router, and who asks for it: nobody, at an address for nobody. Everybody
     /// else gets their whole answer here: a file of the page, or why not.
-    async fn admit(&self, request: &Parts) -> Result<(Endpoint, Option<Caller>), Response<Body>> {
+    async fn admit(
+        &self,
+        request: &Parts,
+        marks: &Marks,
+    ) -> Result<(Endpoint, Option<Caller>), Response<Body>> {
         let Parts {
             method,
             uri,
@@ -148,7 +148,13 @@ impl Entry {
         if let Some((Access::Nobody, endpoint)) = found {
             return Ok((endpoint, None));
         }
-        let Some(caller) = self.who(headers).await else {
+        marks.asked.store(true, Ordering::Relaxed);
+        let caller = self.who(headers).await;
+        marks.asked.store(false, Ordering::Relaxed);
+        if caller.is_some() {
+            marks.let_in.store(true, Ordering::Relaxed);
+        }
+        let Some(caller) = caller else {
             return Err(refused(StatusCode::UNAUTHORIZED));
         };
         let Some((Access::Known(rule), endpoint)) = found else {

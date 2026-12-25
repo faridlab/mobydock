@@ -3,16 +3,18 @@
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Barrier;
+use std::sync::{mpsc, Arc, Barrier};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::{send, Folder, Member, World, OTHER, PASSWORD, T};
-use crate::accounts::{answers, Accounts, PortFrom};
+use crate::accounts::{answers, Accounts};
 use crate::asker::Asker;
 use crate::asker::Role::{Admin, Operator, Viewer};
 use crate::job::Jobs;
 use crate::people::Gate;
+use crate::{serve, store};
 
 const WRONG: &str = "not the password at all";
 
@@ -146,31 +148,71 @@ fn an_owner_without_an_authenticator_cannot_require_one() {
     );
 }
 
+/// The whole `serve`, on a new socket over the data folder of the world. It goes on until the tests
+/// end.
+fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let number = listener.local_addr().unwrap().port();
+    let data = world.folder.data();
+    let accounts = Arc::new(Accounts::with_gate(&data, number, Gate::cheap(), || T).unwrap());
+    let options = serve::Options {
+        data,
+        reread: Duration::from_secs(1),
+        launch: Box::new(|_, _, _, _| unreachable!()),
+        port,
+        accounts: Some(accounts.clone()),
+    };
+    let (ended, end) = mpsc::channel();
+    std::thread::spawn(move || {
+        let done = serve::run(listener, accounts, options, |_| super::Pretend);
+        drop(ended.send(done.map_err(|error| error.to_string())));
+    });
+    // A start that fails ends at once; one that serves answers, and does not end.
+    for _ in 0..100 {
+        if let Ok(done) = end.recv_timeout(Duration::from_millis(20)) {
+            return Err(done.expect_err("the panel ended by itself"));
+        }
+        if answers(&world.folder.data(), number) {
+            return Ok(number);
+        }
+    }
+    panic!("the panel neither served nor ended");
+}
+
 #[test]
-fn sessions_end_at_a_start_that_opened_its_own_port() {
+fn a_panel_that_opened_its_own_port_ends_every_session_before_it_answers() {
     let world = World::empty();
     let ann = world.owner("ann");
-    let data = world.folder.data();
-    let now = || T;
-    let open = |from| {
-        drop(Accounts::with_gate(&data, 1, from, Gate::cheap(), now).unwrap());
-    };
-    open(PortFrom::System);
-    assert_eq!(status(&world, &ann), 200);
-    open(PortFrom::Itself);
-    assert_eq!(status(&world, &ann), 401);
+    let asked = |port| send(port, "GET", "me", Some(&ann.token), "").status;
+    let held = serve_again(&world, serve::Port::System).unwrap();
+    assert_eq!(asked(held), 200);
+    let own = serve_again(&world, serve::Port::Own).unwrap();
+    assert_eq!(asked(own), 401);
+}
+
+#[test]
+fn a_panel_that_cannot_end_the_sessions_does_not_start() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let database = rusqlite::Connection::open(world.folder.data().join(store::DATABASE)).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER kept BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'no'); END;",
+        )
+        .unwrap();
+    serve_again(&world, serve::Port::Own).unwrap_err();
+    // The system held the port: nothing has to be ended, so it serves.
+    let held = serve_again(&world, serve::Port::System).unwrap();
+    assert_eq!(send(held, "GET", "me", Some(&ann.token), "").status, 200);
 }
 
 #[test]
 fn accounts_whose_secrets_cannot_be_opened_do_not_open() {
     let folder = Folder::new();
     let data = folder.data();
-    drop(Accounts::open(&data, 1, PortFrom::Itself, || T).unwrap());
+    drop(Accounts::open(&data, 1, || T).unwrap());
     std::fs::remove_file(data.join("secret.key")).unwrap();
-    let error = Accounts::open(&data, 1, PortFrom::Itself, || T)
-        .err()
-        .unwrap()
-        .to_string();
+    let error = Accounts::open(&data, 1, || T).err().unwrap().to_string();
     assert!(error.contains("is gone"), "{error}");
 }
 
@@ -365,7 +407,7 @@ fn a_flood_of_strangers_leaves_who_is_signed_in_served() {
             .collect();
         // Ends the flood also when an assertion below fails, or the test would never end.
         let _end = End(over);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
         let body = json!({ "password": PASSWORD }).to_string();
         for _ in 0..20 {
             assert_eq!(status(&world, &ann), 200);

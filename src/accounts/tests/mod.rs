@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{Accounts, PortFrom};
+use super::Accounts;
 use crate::asker::Role;
 use crate::config::{self, Stack};
 use crate::http::{self, Identity};
@@ -263,8 +263,7 @@ impl World {
             &folder,
             |port| {
                 let now = move || theirs.load(Ordering::SeqCst);
-                let accounts =
-                    Accounts::with_gate(&data, port, PortFrom::Itself, gate, now).unwrap();
+                let accounts = Accounts::with_gate(&data, port, gate, now).unwrap();
                 Some(Arc::new(accounts))
             },
             |accounts| Box::new(accounts.unwrap().clone()),

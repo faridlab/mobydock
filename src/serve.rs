@@ -41,6 +41,18 @@ pub struct Options {
     pub launch: Launch,
     /// The accounts, when people sign in here.
     pub accounts: Option<Arc<Accounts>>,
+    /// Who opened the port.
+    pub port: Port,
+}
+
+/// Who opened the port that is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Port {
+    /// The system did, and keeps it while this program is down.
+    System,
+    /// This program did. While it was down, another one could have held the port and received what a
+    /// browser sent.
+    Own,
 }
 
 /// Serves the page on a socket that already listens, and watches the stacks, until the program gets
@@ -62,7 +74,13 @@ where
         reread,
         launch,
         accounts,
+        port,
     } = options;
+    // Before the first request is answered: another program could have held the port while this one
+    // was down, and received the sessions that browsers sent.
+    if let (Port::Own, Some(accounts)) = (port, &accounts) {
+        accounts.end_sessions().map_err(io::Error::other)?;
+    }
     let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
     let (stop, stopped) = mpsc::channel::<()>();
     let supervisor = {

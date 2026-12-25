@@ -27,16 +27,6 @@ use crate::store::{self, AccessError, ShownLink, Store, StoreError, VaultError};
 /// than a millisecond; more than this are used only while requests come all at once.
 const KEPT_OPEN: usize = 8;
 
-/// Where the port of `serve` came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PortFrom {
-    /// The system holds it, also while the panel is down.
-    System,
-    /// The program opened it itself. While it was down another program could have had the port and
-    /// taken what a browser sent, so every session ends at the start.
-    Itself,
-}
-
 /// Why the accounts cannot be used, so the panel does not start.
 #[derive(Debug, Error)]
 pub enum StartError {
@@ -72,24 +62,19 @@ impl Accounts {
     pub fn open(
         data: &Path,
         port: u16,
-        from: PortFrom,
         clock: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> Result<Self, StartError> {
-        Self::with_gate(data, port, from, Gate::default(), clock)
+        Self::with_gate(data, port, Gate::default(), clock)
     }
 
     fn with_gate(
         data: &Path,
         port: u16,
-        from: PortFrom,
         gate: Gate,
         clock: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> Result<Self, StartError> {
         let mut store = Store::create(data)?;
         let vault = store.vault()?;
-        if from == PortFrom::Itself {
-            store.change(|change| change.end_all_sessions())?;
-        }
         Ok(Self {
             data: data.to_owned(),
             proof: proof::Prover::fresh(data, port)?,
@@ -98,6 +83,18 @@ impl Accounts {
             vault,
             clock: Box::new(clock),
         })
+    }
+
+    /// Ends every session, so that everybody signs in again.
+    ///
+    /// # Errors
+    /// When it cannot be done; the panel must then not start.
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method itself fits one lifetime of `Change` only"
+    )]
+    pub(crate) fn end_sessions(&self) -> Result<(), StoreError> {
+        self.with(|store| store.change(|change| change.end_all_sessions()))
     }
 
     fn now(&self) -> Moment {
@@ -146,9 +143,10 @@ impl Accounts {
             match store::setup_link(store, port, |_| true, by, now) {
                 Ok(link) => Ok(Some(link)),
                 // Made just now by somebody else.
-                Err(store::LinkError::Access(AccessError::NotFirst)) => Ok(None),
+                Err(
+                    store::LinkError::Access(AccessError::NotFirst) | store::LinkError::NoPanel(_),
+                ) => Ok(None),
                 Err(store::LinkError::Access(error)) => Err(error),
-                Err(store::LinkError::NoPanel(_)) => Ok(None),
             }
         })
     }
