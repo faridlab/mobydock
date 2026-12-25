@@ -48,6 +48,8 @@ their documentation, never code. We read them; we did not run them.
 
 | Command | What it does | Changes anything? | Stage |
 |---|---|---|---|
+| `orcargo init` | Writes a first `orcargo.yaml` from the Compose files of a folder | Adds that file | |
+| `orcargo config` | Is the settings file itself right? `--schema` describes it for editors | No | |
 | `orcargo check` | Is this machine and its settings ready? Tools, disk, memory, ports, missing settings, a valid Compose file | No | 1 |
 | `orcargo status` | Version, state and health of every service, disk, last backup | No | 1 |
 | `orcargo update <version>` | Runs the update steps in order and stops at the first failure | Yes | 2 |
@@ -72,6 +74,14 @@ The update steps come in three parts, because what may happen after a failure de
 
 `metaphor.deploy.yaml` stays. It says how an image gets from the laptop to the registry and the server. `orcargo.yaml`
 says how the server checks and updates itself. The web page can never edit it.
+
+`orcargo init` asks Docker Compose about each file and takes only the names of services from the answer, so no value of a
+setting can reach the settings file. What a Compose file cannot tell is left as commented examples with `<...>` in place
+of a command: nothing that init writes runs a command. It never writes over an `orcargo.yaml`.
+
+`orcargo config` reads the settings file and nothing else, so it works in an editor's task or a repository's checks. A
+mistake in the file is a finding (exit code 1); a file that cannot be read is exit code 2. The schema in `schema/` is
+written by hand, and a test fails when it and the types know different settings.
 
 ## How an update works
 

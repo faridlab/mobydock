@@ -11,6 +11,9 @@ use crate::units::{Bytes, Length};
 /// The name of the settings file.
 pub const FILE_NAME: &str = "orcargo.yaml";
 
+/// The JSON schema of the settings file, for editors. A test keeps it the same as the types below.
+pub const SCHEMA: &str = include_str!("../schema/orcargo.schema.json");
+
 /// Why the settings file cannot be used.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -86,6 +89,15 @@ pub struct Config {
     environments: BTreeMap<String, Environment>,
 }
 
+impl Config {
+    /// Every environment of the file with its name, in the order of the names.
+    pub fn environments(&self) -> impl Iterator<Item = (&str, &Environment)> {
+        self.environments
+            .iter()
+            .map(|(name, environment)| (name.as_str(), environment))
+    }
+}
+
 /// One place the stack runs, such as `dev` or `production`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,6 +169,77 @@ pub struct TelegramConfig {
     pub token_setting: String,
     /// The name of the setting with the number of the chat.
     pub chat_setting: String,
+}
+
+impl Environment {
+    /// An environment that only names its files, as a file with nothing else set would.
+    #[must_use]
+    pub fn of(compose_file: PathBuf, env_file: Option<PathBuf>) -> Self {
+        Self {
+            compose_file,
+            env_file,
+            finishes: Vec::new(),
+            check: CheckConfig::default(),
+            health: HealthConfig::default(),
+            backup: None,
+            version_setting: None,
+            confirm: yes(),
+            update: None,
+            rollback: RollbackConfig::default(),
+            watch: None,
+            install: Vec::new(),
+            server: None,
+        }
+    }
+
+    /// The rules that hold between settings, which reading the file alone does not check.
+    ///
+    /// # Errors
+    /// The first rule that does not hold; `name` is the name of this environment.
+    pub fn verify(&self, name: &str) -> Result<(), ConfigError> {
+        let environment = || name.to_owned();
+        if let Some(url) = &self.health.url {
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                return Err(ConfigError::HealthUrl(environment()));
+            }
+        }
+        if self.update.is_some() || !self.install.is_empty() {
+            let reason = if self.version_setting.is_none() {
+                Some("`version_setting` is missing")
+            } else if self.env_file.is_none() {
+                Some("`env_file` is missing, and the version is kept there")
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                return Err(ConfigError::Update {
+                    environment: environment(),
+                    reason,
+                });
+            }
+        }
+        if let Some(server) = &self.server {
+            if !server.folder.starts_with('/') || server.folder.trim_end_matches('/').is_empty() {
+                return Err(ConfigError::ServerFolder(environment()));
+            }
+        }
+        if let Some(watch) = &self.watch {
+            let reason = if self.env_file.is_none() {
+                Some("`env_file` is missing, and the bot and the chat are named there")
+            } else if watch.every.0 < std::time::Duration::from_secs(10) {
+                Some("`every` must be at least 10s")
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                return Err(ConfigError::Watch {
+                    environment: environment(),
+                    reason,
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 fn one_minute() -> Length {
@@ -304,7 +387,15 @@ pub fn load(path: &Path, environment: Option<&str>) -> Result<Stack, ConfigError
         path: path.to_path_buf(),
         source,
     })?;
-    let config: Config = serde_saphyr::from_str(&text).map_err(|source| ConfigError::Parse {
+    pick(parse(&text, path)?, path, environment)
+}
+
+/// Reads the text of a settings file. The rules between settings are [`Environment::verify`].
+///
+/// # Errors
+/// When the text is not a settings file of the version this tool reads; `path` names it in the message.
+pub fn parse(text: &str, path: &Path) -> Result<Config, ConfigError> {
+    let config: Config = serde_saphyr::from_str(text).map_err(|source| ConfigError::Parse {
         path: path.to_path_buf(),
         source: Box::new(source),
     })?;
@@ -314,7 +405,7 @@ pub fn load(path: &Path, environment: Option<&str>) -> Result<Stack, ConfigError
             found: config.version,
         });
     }
-    pick(config, path, environment)
+    Ok(config)
 }
 
 fn pick(config: Config, file: &Path, asked: Option<&str>) -> Result<Stack, ConfigError> {
@@ -339,46 +430,7 @@ fn pick(config: Config, file: &Path, asked: Option<&str>) -> Result<Stack, Confi
             .ok_or(ConfigError::ChooseEnvironment(known))?,
         None => return Err(ConfigError::ChooseEnvironment(known)),
     };
-    if let Some(url) = &settings.health.url {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Err(ConfigError::HealthUrl(environment));
-        }
-    }
-    if settings.update.is_some() || !settings.install.is_empty() {
-        let reason = if settings.version_setting.is_none() {
-            Some("`version_setting` is missing")
-        } else if settings.env_file.is_none() {
-            Some("`env_file` is missing, and the version is kept there")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Err(ConfigError::Update {
-                environment,
-                reason,
-            });
-        }
-    }
-    if let Some(server) = &settings.server {
-        if !server.folder.starts_with('/') || server.folder.trim_end_matches('/').is_empty() {
-            return Err(ConfigError::ServerFolder(environment));
-        }
-    }
-    if let Some(watch) = &settings.watch {
-        let reason = if settings.env_file.is_none() {
-            Some("`env_file` is missing, and the bot and the chat are named there")
-        } else if watch.every.0 < std::time::Duration::from_secs(10) {
-            Some("`every` must be at least 10s")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            return Err(ConfigError::Watch {
-                environment,
-                reason,
-            });
-        }
-    }
+    settings.verify(&environment)?;
     Ok(Stack {
         name: config.name,
         environment,

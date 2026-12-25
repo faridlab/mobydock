@@ -92,6 +92,18 @@ pub trait Machine {
     /// When the file cannot be written.
     fn replace(&self, path: &Path, text: &str) -> std::io::Result<()>;
 
+    /// Writes a new file, and never over anything that has its name already, a broken link included.
+    ///
+    /// # Errors
+    /// `AlreadyExists` when the name is taken, or why the file cannot be written.
+    fn create(&self, path: &Path, text: &str) -> std::io::Result<()>;
+
+    /// The names of the files in a folder, in order. A name that is not UTF-8 is left out.
+    ///
+    /// # Errors
+    /// When the folder cannot be read.
+    fn list(&self, folder: &Path) -> std::io::Result<Vec<String>>;
+
     /// Adds a line to a file that only its owner may read, and waits until it is on the disk.
     ///
     /// # Errors
@@ -304,6 +316,33 @@ impl Machine for Local {
         std::fs::rename(&new, &path)
     }
 
+    fn create(&self, path: &Path, text: &str) -> std::io::Result<()> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let written = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all());
+        if written.is_err() {
+            // Half a file would stand in the way of the next try.
+            std::fs::remove_file(path)?;
+        }
+        written
+    }
+
+    fn list(&self, folder: &Path) -> std::io::Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            if !entry.path().is_file() {
+                continue;
+            }
+            if let Ok(name) = entry.file_name().into_string() {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
     fn append(&self, path: &Path, line: &str) -> std::io::Result<()> {
         let mut file = OpenOptions::new()
             .append(true)
@@ -427,6 +466,23 @@ mod tests {
             .step("sleep 5 & echo done", &[], &mut |_| {})
             .unwrap());
         assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn a_new_file_never_takes_the_place_of_another() {
+        let folder = std::env::temp_dir().join(format!("orcargo-create-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        let machine = Local::new(folder.clone());
+        machine.create(&folder.join("new"), "one").unwrap();
+        let error = machine.create(&folder.join("new"), "two").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        std::os::unix::fs::symlink(folder.join("nowhere"), folder.join("link")).unwrap();
+        let error = machine.create(&folder.join("link"), "two").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(!folder.join("nowhere").exists());
+        assert_eq!(std::fs::read_to_string(folder.join("new")).unwrap(), "one");
+        assert_eq!(machine.list(&folder).unwrap(), ["new"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

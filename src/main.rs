@@ -12,13 +12,14 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use orcargo::config::Stack;
 use orcargo::deploy::{DeployError, Plan, Server};
 use orcargo::history::{self, History};
+use orcargo::init;
 use orcargo::machine::{Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
 use orcargo::report::{Outcome, Report};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::Watcher;
-use orcargo::{check, config, job, lock, status, web};
+use orcargo::{check, config, job, lock, review, status, web};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -33,6 +34,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write a first settings file from the Compose files of a folder
+    Init {
+        /// The folder with the Compose files
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Is the settings file itself right? Needs no Docker and no env file. Changes nothing
+    Config {
+        #[command(flatten)]
+        options: Look,
+        /// Show the JSON schema of the settings file, for editors
+        #[arg(long, conflicts_with_all = ["env", "file", "json"])]
+        schema: bool,
+    },
     /// Is this machine ready for the stack? Changes nothing
     Check(Look),
     /// How is the stack now? Changes nothing
@@ -155,13 +170,17 @@ struct Act {
     yes: bool,
 }
 
-fn open(place: &Place) -> anyhow::Result<(Stack, Local)> {
+/// The settings file that is meant, as a full path.
+fn settings_path(place: &Place) -> anyhow::Result<PathBuf> {
     let path = match &place.file {
         Some(path) => path.clone(),
         None => config::find(&std::env::current_dir().context("cannot read the current folder")?)?,
     };
-    let path =
-        std::path::absolute(&path).with_context(|| format!("cannot use {}", path.display()))?;
+    std::path::absolute(&path).with_context(|| format!("cannot use {}", path.display()))
+}
+
+fn open(place: &Place) -> anyhow::Result<(Stack, Local)> {
+    let path = settings_path(place)?;
     let stack = config::load(&path, place.env.as_deref())?;
     let machine = Local::new(stack.folder.clone());
     Ok((stack, machine))
@@ -436,17 +455,46 @@ fn look(
     command: impl FnOnce(&Stack, &Local) -> Report,
 ) -> anyhow::Result<ExitCode> {
     let (stack, machine) = open(&options.place)?;
-    let report = command(&stack, &machine);
-    if options.json {
-        print(&(serde_json::to_string_pretty(&report)? + "\n"))?;
+    show(&command(&stack, &machine), options.json)
+}
+
+fn show(report: &Report, json: bool) -> anyhow::Result<ExitCode> {
+    if json {
+        print(&(serde_json::to_string_pretty(report)? + "\n"))?;
     } else {
         print(&report.text())?;
     }
     Ok(ExitCode::from(u8::from(report.outcome == Outcome::Fail)))
 }
 
+fn start(folder: &Path) -> anyhow::Result<ExitCode> {
+    let folder = folder
+        .canonicalize()
+        .with_context(|| format!("cannot use {}", folder.display()))?;
+    let written = init::run(&folder, &Local::new(folder.clone()))?;
+    print(&written.text())?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Looks at the settings file alone: no Docker, and no env file.
+fn review_settings(options: &Look, schema: bool) -> anyhow::Result<ExitCode> {
+    if schema {
+        print(config::SCHEMA)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let path = settings_path(&options.place)?;
+    let machine = Local::new(PathBuf::new());
+    let text = machine
+        .read(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let report = review::run(&path, &text, options.place.env.as_deref())?;
+    show(&report, options.json)
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
+        Command::Init { folder } => start(&folder),
+        Command::Config { options, schema } => review_settings(&options, schema),
         Command::Check(options) => look(&options, |stack, machine| check::run(stack, machine)),
         Command::Status(options) => look(&options, |stack, machine| status::run(stack, machine)),
         Command::History(options) => {

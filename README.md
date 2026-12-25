@@ -5,6 +5,8 @@ ready, how the stack is doing, and brings it safely to another version.
 
 | Command | What it does | Changes anything? |
 |---|---|---|
+| `orcargo init` | Write a first `orcargo.yaml` from the Compose files of a folder | Adds that one file |
+| `orcargo config` | Is the settings file itself right? Needs no Docker and no env file | No |
 | `orcargo check` | Is this machine ready? Docker, memory, disk, ports, the Compose file, and settings still missing | No |
 | `orcargo status` | How is the stack now? Every service, the disk, the application, the last backup, the certificate and the last update | No |
 | `orcargo history` | Which version ran when, and how each update ended | No |
@@ -61,7 +63,33 @@ It needs `docker` with the Compose plugin, `sh`, `df`, and `curl` for a health a
 
 ## Set it up
 
-Put an `orcargo.yaml` beside your Compose file. Only `version`, `name` and one environment with a `compose_file` are
+```sh
+orcargo init      # writes orcargo.yaml from the Compose files of this folder
+orcargo config    # is the file itself right?
+orcargo check     # is this machine ready?
+```
+
+`init` makes one environment of `compose.yaml` (named `default`) and one of each file such as `compose.dev.yaml` (named
+`dev`), each taken alone: it does not merge files. It never writes over an `orcargo.yaml`, and copies no value of a
+setting into it. A Compose file cannot tell how to back up, migrate, update or go back, so those are commented examples
+for you to fill in.
+
+`config` looks at every environment in the file, or with `--env` at one, and says where a mistake is. It does not look
+whether the files and commands that the settings name are there; `check` does. It exits with 1 for a mistake in the file,
+and takes `--json`.
+
+For completion and checks in your editor, save the schema and name it in the first line of `orcargo.yaml`, which editors
+with the YAML language server read:
+
+```sh
+orcargo config --schema > orcargo.schema.json
+```
+
+```yaml
+# yaml-language-server: $schema=./orcargo.schema.json
+```
+
+Or write the file yourself: put an `orcargo.yaml` beside your Compose file. Only `version`, `name` and one environment with a `compose_file` are
 required. Every path and command starts from the folder of this file.
 
 ```yaml

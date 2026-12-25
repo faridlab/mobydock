@@ -9,6 +9,10 @@ break something, and says so here.
   the folder `.mobydock` (the history) to `.orcargo`, and `MOBYDOCK_` to `ORCARGO_` in your steps. Do it while no update runs. The page
   makes a new key.
 - The licence is now Apache 2.0.
+- `init` writes a first `orcargo.yaml` from the Compose files of a folder. It never writes over one, and copies no value of
+  a setting into it.
+- `config` checks the settings file alone, without Docker or the env file, and `config --schema` prints a JSON schema for
+  editors.
 
 ## [0.3.0] - 2026-12-25
 

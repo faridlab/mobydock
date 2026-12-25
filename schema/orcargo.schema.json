@@ -1,0 +1,152 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "orcargo.yaml",
+  "description": "The settings file of Orcargo. `orcargo config` checks it completely.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "environments"],
+  "properties": {
+    "version": { "description": "The version of this file format.", "type": "integer", "const": 1 },
+    "name": { "description": "The name of the stack, shown in reports.", "type": "string" },
+    "environments": {
+      "description": "The places the stack runs, such as `dev` or `production`.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/definitions/environment" }
+    }
+  },
+  "definitions": {
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["compose_file"],
+      "properties": {
+        "compose_file": { "description": "The Compose file, relative to this file.", "type": "string" },
+        "env_file": { "description": "The file with the settings of the stack.", "type": "string" },
+        "finishes": { "description": "Services that do their work and stop.", "$ref": "#/definitions/lines" },
+        "check": { "$ref": "#/definitions/check" },
+        "health": { "$ref": "#/definitions/health" },
+        "backup": { "$ref": "#/definitions/backup" },
+        "version_setting": { "description": "The setting in the env file that holds the version.", "type": "string" },
+        "confirm": { "description": "Whether to ask before every change.", "type": "boolean", "default": true },
+        "update": { "$ref": "#/definitions/update" },
+        "rollback": { "$ref": "#/definitions/rollback" },
+        "watch": { "$ref": "#/definitions/watch" },
+        "install": { "description": "The steps of the first start on a new server.", "$ref": "#/definitions/lines" },
+        "server": { "$ref": "#/definitions/server" }
+      },
+      "dependencies": {
+        "update": ["version_setting", "env_file"],
+        "watch": ["env_file"]
+      },
+      "if": { "required": ["install"], "properties": { "install": { "minItems": 1 } } },
+      "then": { "required": ["version_setting", "env_file"] }
+    },
+    "check": {
+      "description": "What `check` looks at besides the basics.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "settings_example": { "description": "An example of the env file.", "type": "string" },
+        "min_free_disk": { "description": "The least free disk space.", "$ref": "#/definitions/size" },
+        "min_memory": { "description": "The least memory of the machine Docker runs on.", "$ref": "#/definitions/size" },
+        "commands": { "description": "Commands that must succeed, and only read.", "$ref": "#/definitions/lines" }
+      }
+    },
+    "health": {
+      "description": "How to ask the application whether it is healthy.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "description": "An address that answers with a success code.", "type": "string", "pattern": "^https?://" },
+        "command": { "description": "A command that succeeds while the application works.", "type": "string" },
+        "wait": { "description": "How long a new version may take to become healthy.", "$ref": "#/definitions/length" },
+        "certificate": { "$ref": "#/definitions/certificate" }
+      }
+    },
+    "certificate": {
+      "description": "The certificate to look at, when `url` is not the public address.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address_setting"],
+      "properties": {
+        "address_setting": { "description": "The setting in the env file that holds the address.", "type": "string" }
+      }
+    },
+    "backup": {
+      "description": "How to learn when the last backup was made.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_age", "last_backup_command"],
+      "properties": {
+        "max_age": { "description": "The oldest the last backup may be.", "$ref": "#/definitions/length" },
+        "last_backup_command": {
+          "description": "A command that prints the time of the last backup in seconds since 1970.",
+          "type": "string"
+        }
+      }
+    },
+    "update": {
+      "description": "The steps of an update.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before_migrate", "after_migrate"],
+      "properties": {
+        "before_migrate": { "description": "Fetch, stop, back up.", "$ref": "#/definitions/lines" },
+        "migrate": { "description": "Change the database.", "$ref": "#/definitions/lines" },
+        "after_migrate": { "description": "Start the new version.", "$ref": "#/definitions/lines" }
+      }
+    },
+    "rollback": {
+      "description": "The steps of going back.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "restore_database": { "description": "Put the database back.", "$ref": "#/definitions/lines" },
+        "start": { "description": "Start the old version.", "$ref": "#/definitions/lines" }
+      }
+    },
+    "watch": {
+      "description": "How to watch, and whom to tell.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["telegram"],
+      "properties": {
+        "every": { "description": "The time between two looks, at least 10s.", "$ref": "#/definitions/length" },
+        "telegram": { "$ref": "#/definitions/telegram" }
+      }
+    },
+    "telegram": {
+      "description": "The names of the settings in the env file that hold the bot and the chat.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token_setting", "chat_setting"],
+      "properties": {
+        "token_setting": { "description": "The name of the setting with the token of the bot.", "type": "string" },
+        "chat_setting": { "description": "The name of the setting with the number of the chat.", "type": "string" }
+      }
+    },
+    "server": {
+      "description": "Where `deploy` finds the server.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["folder"],
+      "properties": {
+        "address": { "description": "`user@host`, or a name from `~/.ssh/config`.", "type": "string" },
+        "folder": { "description": "The folder on the server, as a full path.", "type": "string", "pattern": "^/.*[^/]" },
+        "tag_prefix": { "description": "What stands before the version in a git tag.", "type": "string" }
+      }
+    },
+    "lines": { "type": "array", "items": { "type": "string" } },
+    "size": {
+      "description": "A size, such as 500MB or 10GB.",
+      "type": "string",
+      "pattern": "^\\s*[0-9]+\\s*([Mm][Bb]|[Gg][Bb]|[Tt][Bb])\\s*$"
+    },
+    "length": {
+      "description": "A length of time, such as 90s, 30m, 26h or 7d.",
+      "type": "string",
+      "pattern": "^\\s*[0-9]+\\s*([Ss]|[Mm]|[Hh]|[Dd])\\s*$"
+    }
+  }
+}
