@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ABOUT_ONE_STACK, AT_ONCE, request, sendWith } from "../api";
+import { AT_ONCE, request, sendWith } from "../api";
 import { Root } from "../Root";
 import { arrived, forgetArrival, takeCode } from "./arrival";
 import { ME_EVERY } from "./Panel";
@@ -567,32 +567,32 @@ describe("many things to ask", () => {
     vi.stubGlobal("fetch", vi.fn(slow));
     await Promise.all(Array.from({ length: 20 }, () => request("me", "GET", "s1")));
     expect(most).toBe(AT_ONCE);
-    most = 0;
-    await Promise.all(
-      ["status", "usage", "history", "job", "jobs"].map((what) =>
-        request(`stacks/3/${what}`, "GET", "s1"),
-      ),
-    );
-    expect(most).toBe(ABOUT_ONE_STACK);
   });
 
-  it("sends an order before the questions that wait", async () => {
+  it("asks what runs programs of a stack in two rows, so a log does not wait for what is used", async () => {
     const sent: string[] = [];
+    const done: (() => void)[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
         sent.push(url.replace("api/v1/stacks/3/", ""));
-        await new Promise((done) => setTimeout(done, 5));
+        await new Promise<void>((go) => done.push(go));
         return new Response("{}");
       }),
     );
-    await Promise.all([
-      ...["status", "usage", "history", "jobs"].map((what) =>
-        request(`stacks/3/${what}`, "GET", "s1"),
-      ),
-      request("stacks/3/act", "POST", "s1", {}),
-    ]);
-    expect(sent).toEqual(["status", "usage", "act", "history", "jobs"]);
+    const all = ["status", "usage", "history", "logs?name=a", "check"].map((what) =>
+      request(`stacks/3/${what}`, "GET", "s1"),
+    );
+    await waitFor(() => expect(sent).toHaveLength(3));
+    // How it is comes first; one of each row, and what reads only files beside them.
+    expect([...sent].sort()).toEqual(["history", "logs?name=a", "status"]);
+    while (sent.length < 5 || done.length > 0) {
+      done.shift()?.();
+      await new Promise((go) => setTimeout(go, 1));
+    }
+    await Promise.all(all);
+    expect(sent.indexOf("usage")).toBeGreaterThan(sent.indexOf("status"));
+    expect(sent.indexOf("check")).toBeGreaterThan(sent.indexOf("logs?name=a"));
   });
 });
 
@@ -1088,5 +1088,69 @@ describe("a panel under load", () => {
     await act(() => new Promise((done) => setTimeout(done, 50)));
     expect(asked.filter((one) => one.what.includes("stacks/3")).length).toBe(before);
     expect(screen.queryByRole("link", { name: "shop dev" })).toBeNull();
+  });
+});
+
+describe("answers that come in parts", () => {
+  const by = { kind: "person", id: 2, name: "olga" };
+  const attempt = (number: number) => ({
+    kind: "update",
+    from: `1.${number - 1}`,
+    to: `1.${number}`,
+    started: number * 100,
+    before: null,
+    finished: number * 100 + 5,
+    ending: "succeeded",
+    message: "",
+    by,
+  });
+  const order = (number: number) => ({
+    id: number,
+    title: `Update to 1.${number}`,
+    started: number * 100 - 1,
+    finished: number * 100 + 6,
+    running: false,
+    problem: null,
+    by,
+  });
+
+  it("loads older changes when asked, each once and joined with its order", async () => {
+    server["GET stacks/3/history"] = { attempts: [attempt(3), attempt(4)], next: 2 };
+    server["GET stacks/3/jobs"] = [order(4), order(3), order(2)];
+    await signedIn("operator", "#/stacks/3");
+    await screen.findByText("Update from 1.3 to 1.4");
+    // The order of a change that is not read yet waits for it.
+    expect(screen.queryByText("Update to 1.2")).toBeNull();
+    server["GET stacks/3/history"] = { attempts: [attempt(1), attempt(2)], next: null };
+    click("Show older changes");
+    await screen.findByText("Update from 1.1 to 1.2");
+    expect(screen.queryByText("Update to 1.2")).toBeNull();
+    expect(screen.getAllByText(/^Update from/)).toHaveLength(4);
+    expect(button(/^Output of Update from 1.1 to 1.2/)).toBeTruthy();
+    none("Show older changes");
+    // A new change pushes one out of the newest ones: it stays shown.
+    server["GET stacks/3/history"] = { attempts: [attempt(4), attempt(5)], next: 3 };
+    click("Look again");
+    await screen.findByText("Update from 1.4 to 1.5");
+    expect(screen.getAllByText(/^Update from/)).toHaveLength(5);
+  });
+
+  it("says how many lines of an output are not shown, and where all of it is", async () => {
+    server["GET stacks/3/job"] = {
+      id: 7,
+      title: "Update to 2.0",
+      started: 100,
+      finished: 101,
+      running: false,
+      question: null,
+      lines: ["the last line"],
+      next: 1201,
+      left_out: 1200,
+      problem: null,
+    };
+    await signedIn("operator", "#/stacks/3/change/7");
+    await screen.findByText("the last line");
+    expect(screen.getByText(/The first 1,200 lines are not shown here/)).toBeTruthy();
+    expect(screen.getByText(".orcargo/dev/jobs/7.jsonl")).toBeTruthy();
   });
 });

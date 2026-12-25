@@ -20,8 +20,8 @@ people who sign in, and only what their role may do; the key below is for `web`.
 | Log | The last 500 lines of a service, followed while the window is open; show only the lines with some words |
 | `:8080` | Opens the port a service has on this machine |
 | Check | The same as `orcargo check` |
-| Update, Go back | The same as `orcargo update` and `rollback`: every line they print, and their questions, in the page |
-| Activity | Which version ran when and how each update ended, also from a terminal, and what was ordered from the page: who did it, how it ended and what it showed |
+| Update, Go back | The same as `orcargo update` and `rollback`: every line they print, and their questions, in the page. Of a very long output it shows the newest part and says where all of it is |
+| Activity | Which version ran when and how each update ended, also from a terminal, and what was ordered from the page: who did it, how it ended and what it showed. The newest 50 changes of version, and older ones when asked |
 
 It asks before it stops, updates or goes back. While an update is unfinished it starts nothing by hand: the database may be
 halfway. One change at a time runs on a stack, whether it comes from the page or a terminal.

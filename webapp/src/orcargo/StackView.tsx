@@ -6,6 +6,7 @@ import { Card } from "@/components/page/Card";
 import {
   type Attempt,
   api,
+  type History,
   type Job,
   type JobHead,
   type Order,
@@ -82,11 +83,14 @@ export function StackView({
 
   const report = status.seen?.value;
   const services = report?.services ?? [];
-  const attempts = history.seen?.value.attempts ?? [];
+  const { attempts, more, loadingMore, moreProblem, loadMore } = useChanges(
+    number,
+    history.seen?.value,
+  );
   const last = attempts.at(-1);
   const unfinished =
     last !== undefined && last.ending !== "succeeded" && last.ending !== "restored";
-  const changes = changesOf(attempts, activity.seen?.value ?? []);
+  const changes = changesOf(attempts, activity.seen?.value ?? [], more);
   const running = job.seen?.value.running ?? false;
   const old = status.problem !== null;
   // What was seen before a change ended says nothing about now.
@@ -287,6 +291,20 @@ export function StackView({
           ) : activity.seen && history.seen ? (
             <p className={s.empty}>Nothing was done yet.</p>
           ) : null}
+          {moreProblem ? (
+            <p className={s.empty} role="alert">
+              {moreProblem}
+            </p>
+          ) : null}
+          {more ? (
+            <div className={s.note}>
+              <div className={s.actions}>
+                <Button onClick={() => void loadMore()} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : "Show older changes"}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {stack.can_update ? null : (
             <p className={s.empty}>
               Updates are not set up for this environment. Add `update` and `version_setting` to
@@ -300,6 +318,7 @@ export function StackView({
         <JobWindow
           key={open.only}
           stack={number}
+          environment={stack.environment}
           only={open.only}
           onClose={() => {
             setOpen(null);
@@ -464,7 +483,59 @@ type Change = { at: number } & (
  * Both lists as one, newest first. An update that a page ordered is in both; it is shown once, as the change of
  * version, with the output of the order.
  */
-function changesOf(attempts: Attempt[], jobs: JobHead[]): Change[] {
+/** The same change in two answers, also when it has ended in between. */
+const keyOf = (one: Attempt) => `${one.started} ${one.kind} ${one.from} ${one.to}`;
+
+/**
+ * The changes of version that are shown: the newest ones, which are looked at again and again, and the older
+ * ones that were asked for. What moves out of the newest ones while the older are shown stays among these.
+ */
+function useChanges(number: number, newest: History | undefined) {
+  const [older, setOlder] = useState<History | null>(null);
+  const [loadingMore, setLoading] = useState(false);
+  const [moreProblem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!newest) return;
+    setOlder((was) => {
+      if (!was) return was;
+      const known = new Set(was.attempts.map(keyOf));
+      // Nothing in common: more happened than one answer holds, so the older ones are asked for anew.
+      if (!newest.attempts.some((one) => known.has(keyOf(one)))) return null;
+      return { next: was.next, attempts: merged(was.attempts, newest.attempts) };
+    });
+  }, [newest]);
+
+  const attempts = older
+    ? merged(older.attempts, newest?.attempts ?? [])
+    : (newest?.attempts ?? []);
+  const next = older ? older.next : newest?.next;
+  const loadMore = async () => {
+    if (next == null || !newest) return;
+    setLoading(true);
+    setProblem(null);
+    try {
+      const page = await api.history(number, next);
+      setOlder({ next: page.next, attempts: merged(page.attempts, attempts) });
+    } catch (error) {
+      setProblem(problemOf(error));
+    }
+    setLoading(false);
+  };
+  return { attempts, more: next != null, loadingMore, moreProblem, loadMore };
+}
+
+/** Both, oldest first, each change once and as the later list has it. */
+function merged(first: Attempt[], later: Attempt[]): Attempt[] {
+  const all = new Map([...first, ...later].map((one) => [keyOf(one), one]));
+  return [...all.values()].sort((a, b) => a.started - b.started);
+}
+
+/**
+ * The two lists as one. While older changes of version are not read, the orders from before the oldest one that
+ * is read wait for them: one of those may be the order of a change that is not read yet.
+ */
+function changesOf(attempts: Attempt[], jobs: JobHead[], more: boolean): Change[] {
   const orders = [...jobs];
   const changes: Change[] = attempts.map((attempt) => {
     const found = orders.findIndex(
@@ -476,7 +547,10 @@ function changesOf(attempts: Attempt[], jobs: JobHead[]): Change[] {
     const job = found < 0 ? undefined : orders.splice(found, 1)[0]?.id;
     return { at: attempt.started, attempt, job };
   });
-  changes.push(...orders.map((order) => ({ at: order.started, order })));
+  const from = more ? (attempts[0]?.started ?? 0) : 0;
+  changes.push(
+    ...orders.filter((one) => one.started >= from).map((order) => ({ at: order.started, order })),
+  );
   return changes.sort((a, b) => b.at - a.at);
 }
 

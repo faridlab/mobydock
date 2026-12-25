@@ -55,7 +55,15 @@ export interface JobHead {
   by?: Asker | null;
 }
 
+/** Changes of version, oldest first; `next` is what to ask with for the older ones, when there are some. */
+export interface History {
+  attempts: Attempt[];
+  next?: number | null;
+}
+
 export interface Job extends JobHead {
+  /** How many lines before the ones given are not in the answer. */
+  left_out?: number;
   question: { number: number; text: string } | null;
   /** The lines from the number asked for on. */
   lines: string[];
@@ -94,9 +102,6 @@ export type Method = "GET" | "POST" | "PATCH" | "DELETE";
  * tab, and a few are left for the others.
  */
 export const AT_ONCE = 5;
-/** The same about one stack. The server takes four of those, so a second tab has room. */
-export const ABOUT_ONE_STACK = 2;
-
 /** Lets `most` through at a time, and the others in the order in which they came; `first` goes ahead. */
 function gate(most: number) {
   let underWay = 0;
@@ -120,27 +125,36 @@ function gate(most: number) {
 }
 
 const page = gate(AT_ONCE);
-const stacks = new Map<string, ReturnType<typeof gate>>();
+const lanes = new Map<string, ReturnType<typeof gate>>();
 
-function gateOf(stack: string) {
-  const found = stacks.get(stack) ?? gate(ABOUT_ONE_STACK);
-  stacks.set(stack, found);
-  return found;
+/**
+ * What runs programs of a stack: the server takes two of those of one person at a time. Each tab asks them in two
+ * rows, one request at a time in each: what the page asks by itself (how it is, then what it uses), and what a
+ * person opened (a log or a check), which so never waits for the other.
+ */
+function laneOf(path: string) {
+  const found = /^stacks\/(\d+)\/(status|usage|check|logs)\b/.exec(path);
+  if (!found) return null;
+  const [, stack, what] = found;
+  const opened = what === "check" || what === "logs";
+  const name = `${stack} ${opened ? "opened" : "looks"}`;
+  const lane = lanes.get(name) ?? gate(1);
+  lanes.set(name, lane);
+  return { lane, opened };
 }
 
 /** One request. Without a bearer it is for one of the addresses that are for nobody. */
 export async function request(path: string, method: Method, bearer: string | null, body?: unknown) {
-  const number = /^stacks\/(\d+)/.exec(path)?.[1];
-  const stack = number === undefined ? null : gateOf(number);
-  // What a person ordered does not wait behind what the page asks by itself.
-  const first = method !== "GET";
-  await stack?.enter(first);
+  const row = laneOf(path);
+  // What a person ordered or opened does not wait behind what the page asks by itself.
+  const first = method !== "GET" || row?.opened === true;
+  await row?.lane.enter(false);
   await page.enter(first);
   try {
     return await sendOne(path, method, bearer, body);
   } finally {
     page.leave();
-    stack?.leave();
+    row?.lane.leave();
   }
 }
 
@@ -231,7 +245,8 @@ export const api = {
   status: (stack: number) => ask<Report>(`stacks/${stack}/status`),
   check: (stack: number) => ask<Report>(`stacks/${stack}/check`),
   usage: (stack: number) => ask<Usage[]>(`stacks/${stack}/usage`),
-  history: (stack: number) => ask<{ attempts: Attempt[] }>(`stacks/${stack}/history`),
+  history: (stack: number, before?: number) =>
+    ask<History>(`stacks/${stack}/history${before === undefined ? "" : `?before=${before}`}`),
   logs: (stack: number, name: string) => ask<LogLine[]>(`stacks/${stack}/logs?name=${name}`),
   jobs: (stack: number) => ask<JobHead[]>(`stacks/${stack}/jobs`),
   /** One change, or the last one without an `id`. */
