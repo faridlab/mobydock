@@ -267,15 +267,20 @@ pub(crate) fn answer<M: Machine + Sync>(
         ) => {
             let by = session(request.caller)?;
             // Before anything is looked at: who may not, or has to give the password, learns nothing.
-            accounts.change(|change, now| change.may_change_addresses(by, now))?;
+            let when = accounts.change(|change, now| {
+                change.may_change_addresses(by, now)?;
+                Ok(now)
+            })?;
+            // Asked again where the change is kept: the role or the session can go while Docker is looked at.
+            let still = |change: &Change<'_>| change.may_change_addresses(by, when);
             let book = panel.addresses()?;
             let asker = &request.caller.ok_or_else(unknown)?.asker;
             match endpoint {
-                Endpoint::AddAddress => book.add(asker, request.body),
-                Endpoint::GiveName => book.give(asker, request.body),
+                Endpoint::AddAddress => book.add(asker, request.body, &still),
+                Endpoint::GiveName => book.give(asker, request.body, &still),
                 Endpoint::RemoveAddress(number) => {
                     nothing(request.body)?;
-                    book.remove(asker, number)
+                    book.remove(asker, number, &still)
                 }
                 _ => Err(unknown()),
             }
@@ -342,7 +347,7 @@ fn session(caller: Option<&Caller>) -> Result<SessionId, Refusal> {
         .ok_or_else(|| refuse(StatusCode::FORBIDDEN, "sign in as a person for this"))
 }
 
-fn refusal(error: &AccessError) -> Refusal {
+pub(crate) fn refusal(error: &AccessError) -> Refusal {
     use AccessError as E;
     let status = match error {
         E::Store(_) | E::Seal(_) => {

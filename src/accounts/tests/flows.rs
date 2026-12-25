@@ -182,7 +182,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
     };
     let (ended, end) = mpsc::channel();
     std::thread::spawn(move || {
-        let done = serve::run(listener, accounts, options, |_| super::Pretend);
+        let done = serve::run(listener, accounts, options, |_| super::Pretend::default());
         drop(ended.send(done.map_err(|error| error.to_string())));
     });
     // A start that fails ends at once; one that serves answers, and does not end.
@@ -550,4 +550,61 @@ fn who_may_only_look_reads_no_text_of_programs_about_the_gateway() {
     // The look is shared; what each reads of it is not.
     let seen = world.ok("GET", "addresses", &owner, &Value::Null);
     assert_eq!(seen["gateway"]["refused"], "marker of caddy");
+}
+
+#[test]
+fn a_right_that_goes_while_a_change_of_an_address_is_under_way_stops_it() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let stack = world.stack_with_addresses();
+    let kept = world.added_address(stack, "kept.localhost");
+    world.free_name(stack, "free.localhost");
+    let port = world.server.port;
+    let changes: [(&str, String, String); 3] = [
+        (
+            "POST",
+            "addresses".to_owned(),
+            json!({ "stack": stack, "name": "new.localhost", "service": "web", "port": 8080 })
+                .to_string(),
+        ),
+        ("DELETE", format!("addresses/{kept}"), String::new()),
+        (
+            "POST",
+            "addresses/give".to_owned(),
+            json!({ "stack": stack, "name": "free.localhost" }).to_string(),
+        ),
+    ];
+    let before = world.ok("GET", "addresses", &owner, &Value::Null);
+    let written = world.ok("GET", "activity", &owner, &Value::Null);
+
+    let mut number = 0;
+    for (method, path, body) in &changes {
+        for signs_out in [false, true] {
+            number += 1;
+            let admin = world.add(&owner, &format!("bob{number}"), Admin);
+            let (by, gone) = (owner.token.clone(), admin.clone());
+            *world.folder.1.lock().unwrap() = Some(Box::new(move || {
+                let reply = if signs_out {
+                    send(port, "DELETE", "session", Some(&gone.token), "")
+                } else {
+                    let path = format!("people/{}", gone.id);
+                    send(port, "PATCH", &path, Some(&by), r#"{"role":"viewer"}"#)
+                };
+                assert_eq!(reply.status, 200, "{}", reply.body);
+            }));
+            let reply = world.send(method, path, Some(&admin.token), body);
+            let expected = if signs_out { 401 } else { 403 };
+            assert_eq!(reply.status, expected, "{method} {path}: {}", reply.body);
+        }
+    }
+
+    let after = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(after["addresses"], before["addresses"]);
+    let now = world.ok("GET", "activity", &owner, &Value::Null);
+    let about_names = |all: &Value| {
+        all.to_string().matches("_address").count()
+            + all.to_string().matches("address_").count()
+            + all.to_string().matches("name_given").count()
+    };
+    assert_eq!(about_names(&now), about_names(&written), "{now}");
 }

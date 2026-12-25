@@ -32,10 +32,10 @@ use crate::config::Stack;
 use crate::lock::{self, LockError};
 use crate::machine::Machine;
 use crate::stacks::{self, ListError, Listed};
-use crate::store::{Added, Number, Store, StoreError};
+use crate::store::{AccessError, Added, Number, Store, StoreError};
 pub use commands::{
     add, findings, forget_added, give, install, keep_added, keep_given, leave_stack, remove,
-    remove_address, New,
+    remove_address, New, Still,
 };
 pub use follow::follow;
 use name::Name;
@@ -60,6 +60,9 @@ pub enum GatewayError {
     /// The store cannot be used.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// Whoever asks for a change may not make it.
+    #[error(transparent)]
+    Access(#[from] AccessError),
     /// The list cannot be used.
     #[error(transparent)]
     List(#[from] ListError),

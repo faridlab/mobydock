@@ -355,6 +355,7 @@ Takes the stack off the list. Nothing of the stack is touched.
 
 The names under which visitors reach the stacks of the list; [addresses.md](addresses.md) has the rules. A change is only kept
 by the panel; `serve` applies it within seconds. `orcargo web` answers the two that look, and only when it shows the list.
+An address of a settings file has no `id` to look at again: `GET addresses` looks at all of them.
 
 ### `GET addresses`
 

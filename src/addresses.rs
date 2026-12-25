@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::asker::Asker;
 use crate::config::Stack;
 use crate::gateway::name::Name;
-use crate::gateway::{self, file, GatewayError, New, Projects, Status};
+use crate::gateway::{self, file, GatewayError, New, Projects, Status, Still};
 use crate::machine::Machine;
 use crate::panel::{object, refuse, text_of, Refusal, Turn};
 use crate::people::Moment;
@@ -40,23 +40,24 @@ pub trait AddressBook: Send + Sync {
     /// When no added address has this number, or nothing can be looked at.
     fn look(&self, number: i64, person: Option<i64>) -> Answer;
 
-    /// Keeps a new address, from `{"stack", "name", "service", "port"}`.
+    /// Keeps a new address, from `{"stack", "name", "service", "port"}`. As `remove` and `give`, it asks `still` in the
+    /// transaction that keeps the change.
     ///
     /// # Errors
     /// Why it was not added.
-    fn add(&self, by: &Asker, body: &str) -> Answer;
+    fn add(&self, by: &Asker, body: &str, still: Still<'_>) -> Answer;
 
     /// Takes an added address away.
     ///
     /// # Errors
     /// Why it was not removed.
-    fn remove(&self, by: &Asker, number: i64) -> Answer;
+    fn remove(&self, by: &Asker, number: i64, still: Still<'_>) -> Answer;
 
     /// Gives a free name to a stack that waits for it, from `{"stack", "name"}`.
     ///
     /// # Errors
     /// Why it was not given.
-    fn give(&self, by: &Asker, body: &str) -> Answer;
+    fn give(&self, by: &Asker, body: &str, still: Still<'_>) -> Answer;
 }
 
 #[derive(Deserialize)]
@@ -166,7 +167,7 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
         self.answer(person, true)
     }
 
-    fn add(&self, by: &Asker, body: &str) -> Answer {
+    fn add(&self, by: &Asker, body: &str, still: Still<'_>) -> Answer {
         let wanted: Wanted = read(body)?;
         let name = name(&wanted.name)?;
         let stack = wanted.stack.to_string();
@@ -178,8 +179,15 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
         };
         let number = {
             let mut looked = self.looked();
-            gateway::keep_added(&self.data, &mut looked.projects, &new, Some(by), self.now())
-                .map_err(|error| refusal(&error))?
+            gateway::keep_added(
+                &self.data,
+                &mut looked.projects,
+                &new,
+                Some(by),
+                self.now(),
+                still,
+            )
+            .map_err(|error| refusal(&error))?
         };
         self.changed(
             Some(number),
@@ -189,9 +197,9 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
         )
     }
 
-    fn remove(&self, by: &Asker, number: i64) -> Answer {
+    fn remove(&self, by: &Asker, number: i64, still: Still<'_>) -> Answer {
         let name = self.added(number)?;
-        gateway::forget_added(&self.data, &name, Some(by), self.now())
+        gateway::forget_added(&self.data, &name, Some(by), self.now(), still)
             .map_err(|error| refusal(&error))?;
         self.changed(
             None,
@@ -200,7 +208,7 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
         )
     }
 
-    fn give(&self, by: &Asker, body: &str) -> Answer {
+    fn give(&self, by: &Asker, body: &str, still: Still<'_>) -> Answer {
         let gift: Gift = read(body)?;
         let name = name(&gift.name)?;
         {
@@ -212,6 +220,7 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
                 &Number(gift.stack).0.to_string(),
                 Some(by),
                 self.now(),
+                still,
             )
             .map_err(|error| refusal(&error))?;
         }
@@ -261,6 +270,7 @@ fn name(written: &str) -> Result<Name, Refusal> {
 /// who may only look.
 fn refusal(error: &GatewayError) -> Refusal {
     let status = match error {
+        GatewayError::Access(error) => return crate::accounts::refusal(error),
         GatewayError::Address(_) => StatusCode::CONFLICT,
         GatewayError::List(ListError::Unknown(_)) => StatusCode::NOT_FOUND,
         _ => StatusCode::BAD_GATEWAY,

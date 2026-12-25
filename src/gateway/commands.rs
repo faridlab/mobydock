@@ -15,7 +15,7 @@ use crate::machine::Machine;
 use crate::people::Moment;
 use crate::report::{Finding, Outcome};
 use crate::stacks::{self, ListError};
-use crate::store::{Number, Store, What};
+use crate::store::{AccessError, Change, Number, Store, What};
 use crate::update::Person;
 
 /// The container, volume and network of our name, when they are ours to use.
@@ -272,6 +272,10 @@ fn about<M: Machine + Send + 'static>(
     Ok((store, number, gathered))
 }
 
+/// Whether whoever asks for a change still may make it. It is asked in the transaction that keeps the change, so a right that was
+/// taken away while Docker was looked at counts. Whoever is at a terminal owns the data folder, and always may.
+pub type Still<'a> = &'a dyn Fn(&Change<'_>) -> Result<(), AccessError>;
+
 /// Keeps an address that is not in a settings file, and applies it.
 ///
 /// # Errors
@@ -284,7 +288,7 @@ pub fn add<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
-    keep_added(data, projects, new, by, now)?;
+    keep_added(data, projects, new, by, now, &|_| Ok(()))?;
     apply(data, host, projects, Round::Now)
 }
 
@@ -299,6 +303,7 @@ pub fn keep_added<M: Machine + Send + 'static>(
     new: &New<'_>,
     by: Option<&Asker>,
     now: Moment,
+    still: Still<'_>,
 ) -> Result<i64, GatewayError> {
     if Store::existing(data)?.is_none() {
         return Err(ListError::Unknown(new.stack.to_owned()).into());
@@ -307,6 +312,7 @@ pub fn keep_added<M: Machine + Send + 'static>(
     let (mut store, number, gathered) = about(data, projects, new.stack)?;
     refuse(&gathered, number, new)?;
     store.change(|change| {
+        still(change)?;
         let added = change.add_address(new.name, number, new.service, new.port)?;
         let Some(added) = added else {
             return Err(GatewayError::Address(format!(
@@ -398,7 +404,7 @@ pub fn remove_address<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
-    forget_added(data, name, by, now)?;
+    forget_added(data, name, by, now, &|_| Ok(()))?;
     apply(data, host, projects, Round::Now)
 }
 
@@ -411,6 +417,7 @@ pub fn forget_added(
     name: &Name,
     by: Option<&Asker>,
     now: Moment,
+    still: Still<'_>,
 ) -> Result<(), GatewayError> {
     let none = || {
         GatewayError::Address(format!(
@@ -426,6 +433,7 @@ pub fn forget_added(
         return Err(none());
     }
     store.change(|change| {
+        still(change)?;
         change.remove_address(name)?;
         change.record(now, by, What::AddressRemoved, name.as_str())?;
         Ok(())
@@ -445,7 +453,7 @@ pub fn give<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
-    keep_given(data, projects, name, stack, by, now)?;
+    keep_given(data, projects, name, stack, by, now, &|_| Ok(()))?;
     apply(data, host, projects, Round::Now)
 }
 
@@ -461,6 +469,7 @@ pub fn keep_given<M: Machine + Send + 'static>(
     stack: &str,
     by: Option<&Asker>,
     now: Moment,
+    still: Still<'_>,
 ) -> Result<(), GatewayError> {
     if Store::existing(data)?.is_none() {
         return Err(ListError::Unknown(stack.to_owned()).into());
@@ -489,6 +498,7 @@ pub fn keep_given<M: Machine + Send + 'static>(
         one.port = claim.claim.port;
     }
     store.change(|change| {
+        still(change)?;
         change.hold_names(&held)?;
         change.record(now, by, What::NameGiven, name.as_str())?;
         Ok(())

@@ -17,7 +17,7 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -39,8 +39,12 @@ const T: u64 = 1_800_000_000;
 const PASSWORD: &str = "correct horse battery";
 const OTHER: &str = "another long password";
 
+/// What happens once, the next time a machine is asked for the time.
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 /// A machine on which every program says nothing and succeeds.
-struct Pretend;
+#[derive(Default)]
+struct Pretend(Meanwhile);
 
 impl Machine for Pretend {
     fn run(&self, _: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
@@ -95,12 +99,16 @@ impl Machine for Pretend {
         false
     }
     fn now(&self) -> u64 {
+        let act = self.0.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
+        }
         T
     }
 }
 
 /// A folder of one test, with a stack in it.
-struct Folder(PathBuf);
+struct Folder(PathBuf, Meanwhile);
 
 impl Folder {
     fn new() -> Self {
@@ -115,7 +123,7 @@ impl Folder {
              env_file: .env\n",
         )
         .unwrap();
-        Self(path)
+        Self(path, Meanwhile::default())
     }
 
     fn data(&self) -> PathBuf {
@@ -127,8 +135,12 @@ impl Folder {
     }
 
     fn panel(&self) -> Arc<Panel<Pretend>> {
-        let panel = Panel::new(vec![(self.stack(), Pretend)], Box::new(|_, _, _, _| Ok(())));
-        let addresses = Addresses::new(self.data(), Pretend, |_| Pretend);
+        let panel = Panel::new(
+            vec![(self.stack(), Pretend::default())],
+            Box::new(|_, _, _, _| Ok(())),
+        );
+        let addresses =
+            Addresses::new(self.data(), Pretend(self.1.clone()), |_| Pretend::default());
         Arc::new(panel.with_addresses(Box::new(addresses)))
     }
 }
