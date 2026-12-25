@@ -26,6 +26,9 @@ struct Server {
     backup: Cell<u64>,
     clock: Cell<u64>,
     in_shell: Cell<bool>,
+    /// Nothing was ever started here.
+    empty: Cell<bool>,
+    volumes: Cell<&'static str>,
 }
 
 impl Server {
@@ -42,6 +45,8 @@ impl Server {
             backup: Cell::new(START - 3_600),
             clock: Cell::new(START),
             in_shell: Cell::new(false),
+            empty: Cell::new(false),
+            volumes: Cell::new(""),
         }
     }
 
@@ -53,6 +58,7 @@ impl Server {
 
     fn up(&self) {
         self.done.borrow_mut().push("up".to_owned());
+        self.empty.set(false);
         *self.running.borrow_mut() = self.written_version();
     }
 
@@ -79,7 +85,15 @@ impl Machine for Server {
         if line.contains("docker info") {
             good(r#"{"ServerVersion":"27","MemTotal":1,"DockerRootDir":"/"}"#.to_owned())
         } else if line.contains("config --format") {
-            good(r#"{"services":{"app":{}}}"#.to_owned())
+            good(r#"{"name":"shop","services":{"app":{}}}"#.to_owned())
+        } else if line.contains("volume ls") {
+            assert!(
+                line.ends_with("label=com.docker.compose.project=shop"),
+                "{line}"
+            );
+            good(self.volumes.get().to_owned())
+        } else if line.contains("ps -a") && self.empty.get() {
+            good(String::new())
         } else if line.contains("ps -a") {
             let (state, health) = match running.as_str() {
                 "" => ("exited", ""),
@@ -217,6 +231,7 @@ environments:
       migrate: [migrate]
       after_migrate: [start]
     rollback: {restore_database: [stop, restore]}
+    install: [database, migrate, start]
 ",
     )
     .unwrap();
@@ -466,4 +481,71 @@ fn neither_the_screen_nor_the_history_holds_the_value_of_a_setting() {
         all.contains("[hidden]") && !all.contains("topsecret"),
         "{all}"
     );
+}
+
+fn install(server: &Server, version: &str) -> Result<(), UpdateError> {
+    update::install(&stack(), server, &mut yes(), &version.parse().unwrap())
+}
+
+fn new_server() -> Server {
+    let server = Server::new();
+    server.empty.set(true);
+    server.running.borrow_mut().clear();
+    server
+}
+
+#[test]
+fn a_first_start_runs_its_steps_and_can_be_updated_later() {
+    let server = new_server();
+    install(&server, "1.0").unwrap();
+    assert_eq!(server.did(), "database, migrate, up");
+    assert_eq!(last_ending(&server), Some(Ending::Succeeded));
+    let error = go_back(&server, None).unwrap_err().to_string();
+    assert!(error.contains("no version to go back to"), "{error}");
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(*server.running.borrow(), "1.1");
+}
+
+#[test]
+fn a_first_start_never_runs_on_what_exists() {
+    let running = Server::new();
+    let stopped = new_server();
+    stopped.volumes.set("shop_database\n");
+    let updated = Server::new();
+    update_to(&updated, "1.1").unwrap();
+    updated.empty.set(true);
+    updated.done.borrow_mut().clear();
+    for server in [&running, &stopped, &updated] {
+        let error = install(server, "1.0").unwrap_err();
+        assert!(matches!(error, UpdateError::Exists(_)), "{error}");
+        assert_eq!(server.did(), "");
+    }
+}
+
+#[test]
+fn a_first_start_that_failed_can_be_tried_again_but_not_updated() {
+    let server = new_server();
+    *server.breaks.borrow_mut() = "migrate";
+    assert!(matches!(
+        install(&server, "1.0").unwrap_err(),
+        UpdateError::Failed(_)
+    ));
+    server.volumes.set("shop_database\n");
+    assert!(matches!(
+        update_to(&server, "1.1").unwrap_err(),
+        UpdateError::Nothing
+    ));
+    *server.breaks.borrow_mut() = "nothing";
+    install(&server, "1.0").unwrap();
+    assert_eq!(*server.running.borrow(), "1.0");
+}
+
+#[test]
+fn an_update_needs_something_that_runs() {
+    let server = new_server();
+    assert!(matches!(
+        update_to(&server, "1.1").unwrap_err(),
+        UpdateError::Nothing
+    ));
+    assert_eq!(server.did(), "");
 }

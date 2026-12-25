@@ -6,6 +6,7 @@
 pub mod check;
 pub mod compose;
 pub mod config;
+pub mod deploy;
 pub mod history;
 pub mod machine;
 pub mod probe;

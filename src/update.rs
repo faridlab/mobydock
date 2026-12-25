@@ -1,4 +1,4 @@
-//! `mobydock update` and `mobydock rollback`: the only commands that change something.
+//! `mobydock install`, `update` and `rollback`: the only commands that change a stack.
 //!
 //! One rule decides everything after a failure: while the database cannot have changed, the old
 //! version starts again by itself; once it may have changed, only a person decides.
@@ -28,6 +28,17 @@ pub enum UpdateError {
     /// The settings file has no update steps.
     #[error("no `update` steps are set for this environment")]
     NotSet,
+    /// The settings file has no steps for a first start.
+    #[error("no `install` steps are set for this environment")]
+    NoInstall,
+    /// A first start would run on a stack that exists.
+    #[error(
+        "this stack exists already ({0}); a first start could harm its data. Use `mobydock update`"
+    )]
+    Exists(String),
+    /// An update needs something that runs.
+    #[error("nothing was ever started here; use `mobydock install`, or `mobydock deploy --first`, for the first start")]
+    Nothing,
     /// The version cannot be used or found.
     #[error(transparent)]
     Version(#[from] VersionError),
@@ -102,17 +113,15 @@ impl<'a> Change<'a> {
         stack: &'a Stack,
         machine: &'a dyn Machine,
         person: &'a mut dyn Person,
-    ) -> Result<(Self, &'a UpdateConfig), UpdateError> {
-        let (Some(steps), Some(setting)) =
-            (&stack.settings.update, &stack.settings.version_setting)
-        else {
+    ) -> Result<Self, UpdateError> {
+        let Some(setting) = &stack.settings.version_setting else {
             return Err(UpdateError::NotSet);
         };
         if machine.has_variable(setting) {
             return Err(UpdateError::Shell(setting.clone()));
         }
         let settings = probe::settings(stack, machine).map_err(UpdateError::Settings)?;
-        let change = Self {
+        Ok(Self {
             stack,
             machine,
             person,
@@ -120,8 +129,7 @@ impl<'a> Change<'a> {
             setting,
             first: machine.now(),
             before: None,
-        };
-        Ok((change, steps))
+        })
     }
 
     fn write(&self, event: &Event) -> Result<(), HistoryError> {
@@ -286,9 +294,18 @@ pub fn update(
     person: &mut dyn Person,
     to: &Version,
 ) -> Result<(), UpdateError> {
-    let (mut change, steps) = Change::new(stack, machine, person)?;
+    let steps: &UpdateConfig = stack.settings.update.as_ref().ok_or(UpdateError::NotSet)?;
+    let mut change = Change::new(stack, machine, person)?;
     let written = version::current(&change.settings, change.setting)?;
     let history = History::read(stack, machine)?;
+    let started = match history.attempts.last() {
+        Some(last) => last.kind != Kind::Install || last.settled(),
+        // Docker that does not answer is a finding of the check below.
+        None => compose::containers(stack, machine).map_or(true, |found| !found.is_empty()),
+    };
+    if !started {
+        return Err(UpdateError::Nothing);
+    }
     // After a failure the env file can name a version that never worked. The last one that did, and
     // what is known about the database, come from the unfinished attempt.
     let open = history.attempts.last().filter(|last| !last.settled());
@@ -297,7 +314,7 @@ pub fn update(
             change.before = last.before;
             let good = match last.kind {
                 Kind::Update => &last.from,
-                Kind::Rollback => &last.to,
+                Kind::Rollback | Kind::Install => &last.to,
             };
             good.clone()
         }
@@ -373,6 +390,79 @@ pub fn update(
     Ok(())
 }
 
+/// Starts a stack for the first time.
+///
+/// # Errors
+/// Why nothing was started, or what failed.
+pub fn install(
+    stack: &Stack,
+    machine: &dyn Machine,
+    person: &mut dyn Person,
+    version: &Version,
+) -> Result<(), UpdateError> {
+    let steps = &stack.settings.install;
+    if steps.is_empty() {
+        return Err(UpdateError::NoInstall);
+    }
+    let mut change = Change::new(stack, machine, person)?;
+    let history = History::read(stack, machine)?;
+    // Only a first start that did not finish may be tried again on what it left behind.
+    match history.attempts.last() {
+        Some(last) if last.kind == Kind::Install && !last.settled() => {}
+        Some(last) => return Err(UpdateError::Exists(last.sentence())),
+        None => {
+            let found = existing(stack, machine).map_err(|error| {
+                let error = message_of(&change.settings, &error);
+                UpdateError::Failed(format!("cannot see whether the stack exists: {error}"))
+            })?;
+            if let Some(found) = found {
+                return Err(UpdateError::Exists(found));
+            }
+        }
+    }
+    ready(&check::run(stack, machine), change.person)?;
+    change.person.show(&format!(
+        "\n{}, {}: first start of {version}.",
+        stack.name, stack.environment
+    ));
+    if stack.settings.confirm && !change.person.agrees("Go on?") {
+        return Err(UpdateError::Refused);
+    }
+    let now = machine.now();
+    change.write(&Event::Started {
+        time: now,
+        kind: Kind::Install,
+        from: version.clone(),
+        to: version.clone(),
+        first: now,
+        before: None,
+    })?;
+    let result = change
+        .set_version(version)
+        .map_err(|error| error.to_string())
+        .and_then(|()| change.steps(steps, version))
+        .and_then(|()| change.wait_until_healthy(version));
+    if let Err(reason) = result {
+        change.finish(Ending::Failed, &reason)?;
+        return Err(UpdateError::Failed(format!(
+            "{reason}\n\nThe first start did not finish. Fix the cause and run it again."
+        )));
+    }
+    change.finish(Ending::Succeeded, "")?;
+    change.person.show(&format!("\n{version} runs."));
+    Ok(())
+}
+
+/// A container or a volume that a stack left on this machine.
+fn existing(stack: &Stack, machine: &dyn Machine) -> Result<Option<String>, String> {
+    if let Some(container) = compose::containers(stack, machine)?.first() {
+        return Ok(Some(format!("container {}", container.name)));
+    }
+    let project = compose::project(stack, machine)?;
+    let volumes = compose::volumes(machine, &project.name)?;
+    Ok(volumes.first().map(|name| format!("volume {name}")))
+}
+
 fn ready(report: &Report, person: &mut dyn Person) -> Result<(), UpdateError> {
     person.show(report.text().trim_end());
     if report.outcome == Outcome::Fail {
@@ -436,7 +526,10 @@ pub fn rollback(
     person: &mut dyn Person,
     database: Option<Database>,
 ) -> Result<(), UpdateError> {
-    let (mut change, _) = Change::new(stack, machine, person)?;
+    if stack.settings.update.is_none() {
+        return Err(UpdateError::NotSet);
+    }
+    let mut change = Change::new(stack, machine, person)?;
     let history = History::read(stack, machine)?;
     let nothing = |text: &str| UpdateError::NothingBefore(text.to_owned());
     let last = history
@@ -455,6 +548,11 @@ pub fn rollback(
                 "the last change already went back to {}; use `mobydock update <version>` for another one",
                 last.to
             )));
+        }
+        (Kind::Install, _) => {
+            return Err(nothing(
+                "only the first start happened here, so there is no version to go back to",
+            ));
         }
         (Kind::Update, _) => (last.to.clone(), last.from.clone()),
         // An unfinished rollback goes on to where it was going.

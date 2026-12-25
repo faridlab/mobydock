@@ -64,6 +64,26 @@ impl Container {
     }
 }
 
+/// The volumes that belong to a project, also when nothing runs.
+///
+/// # Errors
+/// Why Docker did not say.
+pub fn volumes(machine: &dyn Machine, project: &str) -> Result<Vec<String>, String> {
+    let filter = format!("label=com.docker.compose.project={project}");
+    let output = machine
+        .run(
+            "docker",
+            &["volume", "ls", "-q", "--filter", &filter],
+            LIMIT,
+        )
+        .map_err(|error| error.to_string())?;
+    if output.success {
+        Ok(output.stdout.lines().map(ToOwned::to_owned).collect())
+    } else {
+        Err(output.stderr)
+    }
+}
+
 /// How often Docker restarted each container since it was made. A container that is gone by now is
 /// left out.
 #[must_use]
@@ -91,6 +111,9 @@ pub fn restarts(machine: &dyn Machine, containers: &[&str]) -> Vec<(String, u64)
 /// values of the settings are dropped at once.
 #[derive(Debug, Deserialize)]
 pub struct Project {
+    /// The name that Compose gives to everything of the stack.
+    #[serde(default)]
+    pub name: String,
     /// The services that take part, without those of a profile that is off.
     #[serde(default)]
     pub services: BTreeMap<String, ServiceSpec>,
