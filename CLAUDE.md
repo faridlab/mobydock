@@ -17,8 +17,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - `web` listens on `127.0.0.1` only, and every answer except the page itself needs the key. A new order from the page goes into
   `Order` in `src/job.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`, Node and `pnpm`; `CARGO` may name a wrapper).
-- A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, then run `scripts/release.sh`. It builds and
-  prints the command that publishes; the owner decides about that one.
+- A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, and ask the owner. Then push the tag:
+  GitHub builds a draft (`.github/workflows/release.yml`). The owner publishes it, and its `orcargo.rb` goes into the Homebrew tap.
 
 ## Where things are
 
