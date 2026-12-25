@@ -4,10 +4,11 @@ use std::sync::Barrier;
 
 use rusqlite::params;
 
+use super::sign_in::Counter;
 use super::tests::Scratch;
 use super::*;
 use crate::people::{
-    code_at, ApiKey, AppCode, Busy, DeviceToken, Gate, KeyName, LinkCode, Moment, Name,
+    code_at, ApiKey, AppCode, Busy, Caller, DeviceToken, Gate, KeyName, LinkCode, Moment, Name,
     NewPassword, Password, PersonId, Role, SessionId, SessionToken,
 };
 use crate::secret::Vault;
@@ -114,7 +115,7 @@ impl World {
         code: &LinkCode,
         chosen: &str,
         now: Moment,
-    ) -> Result<String, AccessError> {
+    ) -> Result<SessionStart, AccessError> {
         self.store
             .use_link(&self.gate, code, &new_password(chosen), now)
     }
@@ -166,6 +167,34 @@ impl World {
             code,
             now,
         )
+    }
+
+    fn change_password(
+        &mut self,
+        by: &Member,
+        old: &str,
+        new: &str,
+        code: Option<&AppCode>,
+        now: Moment,
+    ) -> Result<PasswordChange, AccessError> {
+        self.store.change_password(
+            &self.gate,
+            &self.vault,
+            by.session,
+            &password(old),
+            &new_password(new),
+            code,
+            now,
+        )
+    }
+
+    fn terminal_reset(&mut self, who: &str) -> ResetLink {
+        self.change(|change| change.reset_link(&terminal(), &name(who), T))
+            .unwrap()
+    }
+
+    fn link_works(&mut self, code: &LinkCode) -> bool {
+        self.change(|change| change.look(code, T)).is_ok()
     }
 
     fn works(&mut self, member: &Member, now: Moment) -> bool {
@@ -268,7 +297,7 @@ fn each_role_may_manage_only_those_that_the_table_says() {
             let who = name(&format!("new-{number}"));
             check(world.change(|c| c.invite(by.session, &who, target, T).map(drop)));
             check(world.change(|c| c.new_link(by.session, other.id, T).map(drop)));
-            check(world.change(|c| c.sign_out_person(by.session, other.id, T)));
+            check(world.change(|c| c.shut_out(by.session, other.id, T)));
             // A role that may not be given is refused, also about somebody who may be managed.
             for new in Role::ALL {
                 let both = allowed && actor.manages(new);
@@ -544,12 +573,13 @@ fn nothing_changes_until_a_link_is_used_and_then_all_of_it() {
     let signed = world.sign_in("bob", PASSWORD, Some(&code), None, T.after(30));
     assert!(matches!(signed, Ok(SignedIn::Session(_))));
 
-    assert_eq!(world.use_link(&link, OTHER, T).unwrap(), "bob");
+    let start = world.use_link(&link, OTHER, T).unwrap();
     assert!(!world.works(&bob, T));
     assert!(!world.key_works(&key, T));
     let old = world.sign_in("bob", PASSWORD, None, None, T);
     assert!(matches!(refused(old), AccessError::Wrong));
-    // Without a code: the authenticator app is gone.
+    // It signs in, and without a code: the authenticator app is gone.
+    assert_eq!(world.member(start, T).id, bob.id);
     world.enter("bob", OTHER, T);
     assert_eq!(world.number("SELECT count(*) FROM links"), 0);
     assert_eq!(world.count_of(What::LinkUsed), 2);
@@ -622,8 +652,10 @@ fn the_terminal_shows_a_link_only_when_the_panel_answers_on_the_port() {
     ));
     let silent = reset_password(&mut world.store, &name("ann"), 7000, |_| false, &by, T);
     assert!(matches!(silent, Err(LinkError::NoPanel(_))));
-    let link = reset_password(&mut world.store, &name("ann"), 7000, |_| true, &by, T).unwrap();
-    let code = link
+    let reset = reset_password(&mut world.store, &name("ann"), 7000, |_| true, &by, T).unwrap();
+    assert!(reset.no_owner_can_sign_in);
+    let code = reset
+        .link
         .expose()
         .strip_prefix("http://127.0.0.1:7000/#link=")
         .unwrap();
@@ -686,7 +718,7 @@ fn a_name_that_nobody_has_is_treated_as_one_that_somebody_has() {
 #[test]
 fn a_try_is_counted_before_it_is_checked_so_tries_together_do_not_pass() {
     let (world, _) = World::new("together-tries");
-    let data = world.scratch.data();
+    let (data, vault) = (world.scratch.data(), &world.vault);
     let barrier = Barrier::new(12);
     let results: Vec<_> = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..12)
@@ -694,7 +726,7 @@ fn a_try_is_counted_before_it_is_checked_so_tries_together_do_not_pass() {
                 let (data, barrier) = (&data, &barrier);
                 scope.spawn(move || {
                     let mut store = Store::create(data).unwrap();
-                    let (gate, vault) = (Gate::cheap(), Vault::random().unwrap());
+                    let gate = Gate::cheap();
                     let given = password(WRONG);
                     let ask = SignIn {
                         name: "ann",
@@ -703,7 +735,7 @@ fn a_try_is_counted_before_it_is_checked_so_tries_together_do_not_pass() {
                         device: None,
                     };
                     barrier.wait();
-                    store.sign_in(&gate, &vault, ask, T).unwrap_err()
+                    store.sign_in(&gate, vault, ask, T).unwrap_err()
                 })
             })
             .collect();
@@ -758,30 +790,49 @@ fn a_stranger_slows_down_only_strangers() {
 }
 
 #[test]
-fn counts_of_names_expire_and_there_is_a_most_of_them() {
-    let (mut world, _) = World::new("counts");
+fn a_flood_of_other_names_never_takes_away_the_count_of_one() {
+    let (mut world, _) = World::new("flood");
     for _ in 0..5 {
         world.refusal("ann", T);
     }
-    world.refusal("x1", T.after(1));
-    world.refusal("x2", T.after(2));
+    let vault = &world.vault;
     world
-        .change(|c| Ok(c.forget_old_tries(2, "x2", T.after(2))?))
+        .store
+        .change(|change| {
+            for number in 0..10_001 {
+                let bucket = change.bucket(vault, &format!("x{number}"))?;
+                for _ in 0..5 {
+                    change.count(Counter::Name(bucket), T)?.ok();
+                }
+            }
+            Ok::<_, AccessError>(())
+        })
         .unwrap();
-    // The smallest count goes first, whether somebody has the name or not.
-    let kept: Vec<String> = world
-        .change(|c| Ok(c.many("SELECT name FROM tries ORDER BY name", [], |r| r.get(0))?))
-        .unwrap();
-    assert_eq!(kept, ["ann", "x2"]);
-    world.refusal("y", T.after(DAY + 2));
-    assert_eq!(world.number("SELECT count(*) FROM tries"), 1);
+    let waits = world.sign_in("ann", PASSWORD, None, None, T);
+    assert!(matches!(refused(waits), AccessError::Wait(1)));
+    assert!(world.number("SELECT count(*) FROM tries") <= 65_536);
+}
+
+#[test]
+fn what_was_typed_as_a_name_is_not_kept_and_counts_expire() {
+    let (mut world, _) = World::new("typed");
+    for _ in 0..5 {
+        world.refusal("a-password-typed-as-name", T);
+    }
+    assert!(!world.holds(b"a-password-typed-as-name"));
+    // Folded: capitals and spaces around it make no other count.
+    let folded = world.sign_in(" A-Password-Typed-As-Name ", WRONG, None, None, T);
+    assert!(matches!(refused(folded), AccessError::Wait(1)));
+    let later = world.sign_in("a-password-typed-as-name", WRONG, None, None, T.after(DAY));
+    assert!(matches!(refused(later), AccessError::Wrong));
+    assert_eq!(world.number("SELECT wrong FROM tries"), 1);
 }
 
 #[test]
 fn when_too_many_sign_in_the_next_one_is_told_busy_and_is_not_counted() {
     let (mut world, _) = World::new("busy");
     let gate = Gate::cheap();
-    let places: Vec<_> = (0..6).map(|_| gate.enter().unwrap()).collect();
+    let places: Vec<_> = (0..6).map(|_| gate.enter(Caller::Known).unwrap()).collect();
     let given = password(PASSWORD);
     let ask = SignIn {
         name: "ann",
@@ -907,14 +958,7 @@ fn an_owner_can_require_an_authenticator_and_then_who_has_none_can_only_set_it_u
         }),
         world.change(|c| c.sign_out_others(bob.session, T)),
         world
-            .store
-            .change_password(
-                &world.gate,
-                bob.session,
-                &password(PASSWORD),
-                &new_password(OTHER),
-                T,
-            )
+            .change_password(&bob, PASSWORD, OTHER, None, T)
             .map(drop),
     ] {
         assert!(matches!(refused(result), AccessError::NeedsAuthenticator));
@@ -979,17 +1023,8 @@ fn a_session_ends_at_sign_out_at_removal_and_when_the_password_changes() {
     world.change(|c| c.sign_out(second.session, T)).unwrap();
     assert!(!world.works(&second, T));
 
-    let kept = world
-        .store
-        .change_password(
-            &world.gate,
-            ann.session,
-            &password(PASSWORD),
-            &new_password(OTHER),
-            T,
-        )
-        .unwrap();
-    assert_eq!(kept, []);
+    let changed = world.change_password(&ann, PASSWORD, OTHER, None, T);
+    assert_eq!(changed.unwrap(), PasswordChange::Changed(Vec::new()));
     assert!(world.works(&ann, T), "the one that changed it stays");
     assert!(!world.works(&third, T));
     world.enter("ann", OTHER, T);
@@ -999,14 +1034,14 @@ fn a_session_ends_at_sign_out_at_removal_and_when_the_password_changes() {
 
     let bob = world.add(&ann, "bob", Role::Viewer);
     world
-        .change(|c| c.sign_out_person(ann.session, bob.id, T))
+        .change(|c| c.shut_out(ann.session, bob.id, T))
         .unwrap();
     assert!(!world.works(&bob, T));
-    let bob = world.enter("bob", PASSWORD, T);
+    let cas = world.add(&ann, "cas", Role::Viewer);
     world
-        .change(|c| c.remove_person(ann.session, bob.id, T))
+        .change(|c| c.remove_person(ann.session, cas.id, T))
         .unwrap();
-    assert!(!world.works(&bob, T));
+    assert!(!world.works(&cas, T));
 
     world.change(|c| Ok(c.end_all_sessions()?)).unwrap();
     assert!(!world.works(&ann, T));
@@ -1073,13 +1108,7 @@ fn five_wrong_confirmations_end_the_session() {
     }
     assert!(world.works(&ann, T));
     // The old password of a change is the same question.
-    let fifth = world.store.change_password(
-        &world.gate,
-        ann.session,
-        &password(WRONG),
-        &new_password(OTHER),
-        T,
-    );
+    let fifth = world.change_password(&ann, WRONG, OTHER, None, T);
     assert!(matches!(refused(fifth), AccessError::Wrong));
     assert!(!world.works(&ann, T));
     assert!(world.works(&other, T));
@@ -1140,17 +1169,8 @@ fn a_key_never_outlives_its_person() {
     let see = world.key(&bob, Role::Viewer);
     let run = world.key(&bob, Role::Operator);
     // A change of the password shows the keys, and they stay.
-    let shown = world
-        .store
-        .change_password(
-            &world.gate,
-            bob.session,
-            &password(PASSWORD),
-            &new_password(OTHER),
-            T,
-        )
-        .unwrap();
-    assert_eq!(shown.len(), 2);
+    let changed = world.change_password(&bob, PASSWORD, OTHER, None, T);
+    assert!(matches!(changed, Ok(PasswordChange::Changed(keys)) if keys.len() == 2));
     assert!(world.key_works(&run, T));
     // A lower role ends the keys above it.
     world
@@ -1233,4 +1253,414 @@ fn wrong_tries_go_into_the_activity_after_the_fifth() {
         .collect();
     // What was typed for a name that nobody has is not kept: it can be a password.
     assert_eq!(tries, ["ann", "a name nobody has"]);
+}
+
+// A recovery that a thief cannot undo.
+
+#[test]
+fn a_change_of_the_password_ends_no_link() {
+    let (mut world, ann) = World::new("keeps-links");
+    let bob = world.add(&ann, "bob", Role::Admin);
+    let page = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    world
+        .change_password(&bob, PASSWORD, OTHER, None, T)
+        .unwrap();
+    assert!(world.link_works(&page));
+}
+
+#[test]
+fn a_link_of_the_page_never_ends_or_replaces_one_of_the_terminal() {
+    let (mut world, ann) = World::new("terminal-stays");
+    let bob = world.add(&ann, "bob", Role::Admin);
+    let terminal_link = world.terminal_reset("bob").code;
+    let first = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    let second = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    assert!(!world.link_works(&first), "the page replaces its own");
+    assert!(world.link_works(&terminal_link));
+    world.use_link(&second, OTHER, T).unwrap();
+    assert!(!world.link_works(&second));
+    assert!(world.link_works(&terminal_link), "using one of the page");
+    // Another one of the terminal does replace it, and using it ends all.
+    let newer = world.terminal_reset("bob").code;
+    assert!(!world.link_works(&terminal_link));
+    let page = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    world.use_link(&newer, OTHER, T).unwrap();
+    assert!(!world.link_works(&newer) && !world.link_works(&page));
+    // Removing the person ends it.
+    let last = world.terminal_reset("bob").code;
+    world
+        .change(|c| c.remove_person(ann.session, bob.id, T))
+        .unwrap();
+    assert!(!world.link_works(&last));
+}
+
+/// An admin with everything that lets somebody in: sessions, a key, an authenticator app, and an
+/// invitation they made.
+fn with_everything(world: &mut World, ann: &Member) -> (Member, ApiKey, LinkCode) {
+    let bob = world.add(ann, "bob", Role::Admin);
+    let invited = world.invite(&bob, "cas", Role::Viewer);
+    let key = world.key(&bob, Role::Operator);
+    world.authenticator(&bob, T);
+    (bob, key, invited.code)
+}
+
+/// Nothing of what `with_everything` gave lets anybody in.
+fn all_ended(world: &mut World, bob: &Member, key: &ApiKey, invitation: &LinkCode) {
+    assert!(!world.works(bob, T), "session");
+    assert!(!world.key_works(key, T), "key");
+    assert!(!world.link_works(invitation), "invitation");
+    let old = world.sign_in("bob", PASSWORD, None, Some(&bob.device), T);
+    assert!(matches!(refused(old), AccessError::Wrong), "password");
+    assert_eq!(
+        world.number(
+            "SELECT count(*) FROM devices d JOIN people p ON p.number = d.person
+             WHERE p.name = 'bob'"
+        ),
+        0
+    );
+    assert_eq!(
+        world.number("SELECT authenticator IS NULL FROM people WHERE name = 'bob'"),
+        1
+    );
+}
+
+#[test]
+fn a_reset_in_the_terminal_takes_effect_at_once() {
+    let (mut world, ann) = World::new("at-once");
+    let (bob, key, invitation) = with_everything(&mut world, &ann);
+    let reset = world.terminal_reset("bob");
+    assert!(!reset.no_owner_can_sign_in);
+    all_ended(&mut world, &bob, &key, &invitation);
+    let look = world.change(|c| c.look(&reset.code, T)).unwrap();
+    assert_eq!(look.kind, LinkKind::Reset);
+    let start = world.use_link(&reset.code, OTHER, T).unwrap();
+    assert_eq!(world.member(start, T).id, bob.id);
+}
+
+#[test]
+fn after_a_reset_of_the_only_owner_setup_stays_closed() {
+    let (mut world, ann) = World::new("no-owner");
+    let bob = world.add(&ann, "bob", Role::Admin);
+    let cas = world.add(&ann, "cas", Role::Viewer);
+    let reset = world.terminal_reset("ann");
+    assert!(reset.no_owner_can_sign_in);
+    assert!(world.store.has_people().unwrap());
+    let setup = world.change(|c| c.first_owner_link(&terminal(), T));
+    assert!(matches!(refused(setup), AccessError::NotFirst));
+    // Others are not stopped by it, and the terminal can make another link.
+    world
+        .change(|c| c.remove_person(bob.session, cas.id, T))
+        .unwrap();
+    let again = world.terminal_reset("ann");
+    world.use_link(&again.code, OTHER, T).unwrap();
+    assert_eq!(
+        world.number("SELECT count(*) FROM people WHERE role = 3 AND password_hash IS NOT NULL"),
+        1
+    );
+    assert!(!world.works(&ann, T));
+}
+
+#[test]
+fn shutting_somebody_out_ends_all_that_lets_in_and_a_link_brings_the_person_back() {
+    let (mut world, ann) = World::new("shut-out");
+    let (bob, key, invitation) = with_everything(&mut world, &ann);
+    world
+        .change(|c| c.shut_out(ann.session, bob.id, T))
+        .unwrap();
+    all_ended(&mut world, &bob, &key, &invitation);
+    assert_eq!(world.count_of(What::ShutOut), 1);
+    let people = world.change(|c| c.people(ann.session, T)).unwrap();
+    let listed = people.iter().find(|person| person.id == bob.id).unwrap();
+    assert!(listed.shut_out && !listed.invited);
+    let link = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    let look = world.change(|c| c.look(&link, T)).unwrap();
+    assert_eq!(look.kind, LinkKind::Reset);
+    let late = world.use_link(&link, OTHER, T.after(30 * 60));
+    assert!(matches!(refused(late), AccessError::Link), "30 minutes");
+    world.use_link(&link, OTHER, T).unwrap();
+}
+
+#[test]
+fn a_used_link_ends_the_links_that_the_person_made() {
+    let (mut world, ann) = World::new("made-links");
+    let bob = world.add(&ann, "bob", Role::Admin);
+    let invited = world.invite(&bob, "cas", Role::Viewer);
+    let reset = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    world.use_link(&reset, OTHER, T).unwrap();
+    assert!(!world.link_works(&invited.code));
+}
+
+// Strangers and who is known.
+
+#[test]
+fn strangers_cannot_keep_out_who_is_known() {
+    let (mut world, ann) = World::new("strangers");
+    let gate = Gate::cheap();
+    let taken: Vec<_> = (0..3)
+        .map(|_| gate.enter(Caller::Stranger).unwrap())
+        .collect();
+    let given = password(PASSWORD);
+    let made_up = DeviceToken::fresh().unwrap();
+    for device in [None, Some(&made_up)] {
+        let ask = SignIn {
+            name: "ann",
+            password: &given,
+            code: None,
+            device,
+        };
+        let result = world.store.sign_in(&gate, &world.vault, ask, T);
+        assert!(matches!(refused(result), AccessError::Busy(Busy)));
+    }
+    // A known browser, but not for this name.
+    let ask = SignIn {
+        name: "bob",
+        password: &given,
+        code: None,
+        device: Some(&ann.device),
+    };
+    let result = world.store.sign_in(&gate, &world.vault, ask, T);
+    assert!(matches!(refused(result), AccessError::Busy(Busy)));
+    // A known browser, a session and a link are served.
+    let known = SignIn {
+        name: "ann",
+        password: &given,
+        code: None,
+        device: Some(&ann.device),
+    };
+    world.store.sign_in(&gate, &world.vault, known, T).unwrap();
+    world
+        .store
+        .confirm(&gate, &world.vault, ann.session, &given, None, T)
+        .unwrap();
+    let invited = world.invite(&ann, "bob", Role::Viewer);
+    world
+        .store
+        .use_link(&gate, &invited.code, &new_password(PASSWORD), T)
+        .unwrap();
+    drop(taken);
+}
+
+#[test]
+fn a_link_signs_in_even_while_somebody_tries_the_name() {
+    let (mut world, ann) = World::new("held-out");
+    let bob = world.add(&ann, "bob", Role::Viewer);
+    for _ in 0..5 {
+        world.refusal("bob", T);
+    }
+    let link = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    let start = world.use_link(&link, OTHER, T).unwrap();
+    let stranger = world.sign_in("bob", OTHER, None, None, T);
+    assert!(matches!(refused(stranger), AccessError::Wait(1)));
+    // The browser that used the link is known from then on.
+    let known = world.sign_in("bob", OTHER, None, Some(&start.device), T);
+    assert!(matches!(known, Ok(SignedIn::Session(_))));
+}
+
+#[test]
+fn while_an_app_is_required_the_keys_of_who_has_none_get_no_answer() {
+    let (mut world, ann) = World::new("stopped");
+    let bob = world.add(&ann, "bob", Role::Operator);
+    world.invite(&ann, "cas", Role::Viewer);
+    let of_bob = world.key(&bob, Role::Viewer);
+    let of_ann = world.key(&ann, Role::Viewer);
+    world.authenticator(&ann, T);
+    let expected = Stopped { people: 1, keys: 1 };
+    let asked = world.change(|c| c.without_authenticator(ann.session, T));
+    assert_eq!(asked.unwrap(), expected);
+    assert!(world.key_works(&of_bob, T), "asking changes nothing");
+    let by_admin = world.change(|c| c.without_authenticator(bob.session, T));
+    assert!(matches!(refused(by_admin), AccessError::NotAllowed));
+    let stopped = world.change(|c| c.require_authenticator(ann.session, true, T));
+    assert_eq!(stopped.unwrap(), expected);
+    assert!(!world.key_works(&of_bob, T));
+    assert!(world.key_works(&of_ann, T));
+    world.authenticator(&bob, T);
+    assert!(world.key_works(&of_bob, T), "again once it is set up");
+}
+
+// A clock that went back.
+
+#[test]
+fn a_confirmation_later_than_now_counts_for_nothing() {
+    let (mut world, ann) = World::new("clock-confirm");
+    let earlier = Moment(T.0 - 1000);
+    let asked = world.change(|c| c.invite(ann.session, &name("bob"), Role::Viewer, earlier));
+    assert!(matches!(refused(asked), AccessError::NeedsConfirm));
+}
+
+#[test]
+fn a_last_try_later_than_now_counts_as_one_of_now() {
+    let (mut world, ann) = World::new("clock-tries");
+    for _ in 0..5 {
+        world.refusal("ann", T);
+        let wrong = world.sign_in("ann", WRONG, None, Some(&ann.device), T);
+        assert!(wrong.is_err());
+    }
+    let earlier = Moment(T.0 - 1000);
+    for device in [None, Some(&ann.device)] {
+        let early = world.sign_in("ann", PASSWORD, None, device, earlier);
+        assert!(matches!(refused(early), AccessError::Wait(1)));
+    }
+    // The wait ends after its second, not when the clock has caught up.
+    world.enter("ann", PASSWORD, earlier.after(1));
+}
+
+// A change of the password with an authenticator app.
+
+#[test]
+fn a_change_of_the_password_takes_the_code_when_there_is_one() {
+    let (mut world, ann) = World::new("change-code");
+    let words = world.authenticator(&ann, T);
+    let now = T.after(30);
+    let needs = world.change_password(&ann, PASSWORD, OTHER, None, now);
+    assert_eq!(needs.unwrap(), PasswordChange::NeedsCode);
+    assert_eq!(world.number("SELECT wrong FROM sessions"), 0);
+    let code = code_at(&words, now);
+    let changed = world.change_password(&ann, PASSWORD, OTHER, Some(&code), now);
+    assert!(matches!(changed, Ok(PasswordChange::Changed(_))));
+    let wrong = AppCode::from("000000".to_owned());
+    for _ in 0..5 {
+        let refusal = world.change_password(&ann, OTHER, PASSWORD, Some(&wrong), now);
+        assert!(matches!(refused(refusal), AccessError::Wrong));
+    }
+    assert!(!world.works(&ann, now));
+    assert_eq!(world.count_of(What::WrongCode), 5);
+}
+
+// Text in the activity.
+
+#[test]
+fn the_name_of_a_key_and_its_person_are_apart_in_the_activity() {
+    let (mut world, ann) = World::new("apart");
+    let posing = KeyName::parse("ci of bob (owner)").unwrap();
+    world
+        .change(|c| c.make_key(ann.session, &posing, Role::Viewer, None, T))
+        .unwrap();
+    let entry = world
+        .store
+        .activity(Role::Owner, None, 1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        (entry.about.as_str(), entry.person.as_str()),
+        ("viewer: ci of bob (owner)", "ann")
+    );
+}
+
+// The cost of a password.
+
+#[test]
+fn a_sign_in_keeps_an_older_password_again_at_todays_cost() {
+    let (mut world, _) = World::new("rehash");
+    world.gate = Gate::costing(16);
+    let cost = |world: &World| world.number("SELECT password_memory FROM people");
+    world.refusal("ann", T);
+    assert_eq!(cost(&world), 8, "only after the right one");
+    world.enter("ann", PASSWORD, T);
+    assert_eq!(cost(&world), 16);
+    world.enter("ann", PASSWORD, T);
+}
+
+// Changes made while a password is computed.
+
+/// Runs `work` on another connection, right after the next computation of this world.
+fn meanwhile(world: &World, work: impl FnOnce(&mut Store) + Send + 'static) {
+    let data = world.scratch.data();
+    world
+        .gate
+        .after_next(move || work(&mut Store::create(&data).unwrap()));
+}
+
+fn change_elsewhere(store: &mut Store, by: SessionId) {
+    let vault = Vault::random().unwrap();
+    store
+        .change_password(
+            &Gate::cheap(),
+            &vault,
+            by,
+            &password(PASSWORD),
+            &new_password(OTHER),
+            None,
+            T,
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_setup_link_that_was_used_while_the_password_was_computed_makes_no_second_owner() {
+    let mut world = World::empty("meanwhile-setup");
+    let code = world.setup_code(T);
+    let text = code.expose().to_owned();
+    meanwhile(&world, move |store| {
+        let code = LinkCode::from(text);
+        store
+            .first_owner(
+                &Gate::cheap(),
+                &code,
+                &name("bob"),
+                &new_password(PASSWORD),
+                T,
+            )
+            .unwrap();
+    });
+    let second =
+        world
+            .store
+            .first_owner(&world.gate, &code, &name("ann"), &new_password(PASSWORD), T);
+    assert!(matches!(refused(second), AccessError::Link));
+    assert_eq!(world.number("SELECT count(*) FROM people"), 1);
+}
+
+#[test]
+fn a_password_that_changed_while_it_was_computed_does_not_sign_in() {
+    let (mut world, ann) = World::new("meanwhile-sign-in");
+    meanwhile(&world, move |store| change_elsewhere(store, ann.session));
+    let old = world.sign_in("ann", PASSWORD, None, None, T);
+    assert!(matches!(refused(old), AccessError::Wrong));
+}
+
+#[test]
+fn a_password_that_changed_while_it_was_computed_is_not_changed_again() {
+    let (mut world, ann) = World::new("meanwhile-change");
+    let session = ann.session;
+    meanwhile(&world, move |store| change_elsewhere(store, session));
+    let second = world.change_password(&ann, PASSWORD, "a third long password", None, T);
+    assert!(matches!(refused(second), AccessError::Wrong));
+    world.enter("ann", OTHER, T);
+}
+
+#[test]
+fn a_session_that_ended_while_the_password_was_computed_is_not_confirmed() {
+    let (mut world, ann) = World::new("meanwhile-confirm");
+    let session = ann.session;
+    meanwhile(&world, move |store| {
+        store.change(|change| change.sign_out(session, T)).unwrap();
+    });
+    let result = world.confirm(&ann, PASSWORD, None, T);
+    assert!(matches!(refused(result), AccessError::SignedOut));
+}
+
+#[test]
+fn a_name_that_nobody_has_costs_a_computation_too() {
+    let (mut world, ann) = World::new("computes");
+    world.invite(&ann, "bob", Role::Viewer);
+    for who in ["ann", "bob", "nobody", ""] {
+        let before = world.gate.computed();
+        world.refusal(who, T);
+        assert_eq!(world.gate.computed(), before + 1, "{who:?}");
+    }
 }

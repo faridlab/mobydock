@@ -5,12 +5,14 @@ use rusqlite::params;
 use serde::Serialize;
 
 use super::{Change, Store, StoreError};
-use crate::people::{Moment, Role};
+use crate::people::{plain, Moment, Role};
 
 /// How many entries about changes are kept.
 const CHANGES_KEPT: u32 = 10_000;
-/// How many about signing in and wrong tries. They are apart, because a stranger can cause them.
+/// How many about signing in, and how many about wrong tries. Wrong tries are apart, because a
+/// stranger can cause them.
 const SIGNING_KEPT: u32 = 2_000;
+const WRONG_TRIES_KEPT: u32 = 2_000;
 
 macro_rules! what {
     ($($(#[$doc:meta])* $name:ident = $word:literal,)*) => {
@@ -61,8 +63,10 @@ what! {
     RoleChanged = "role_changed",
     /// A person was removed.
     Removed = "removed",
-    /// The sessions and keys of a person were ended, or somebody ended their other sessions.
+    /// Somebody ended their other sessions.
     SignedOut = "signed_out",
+    /// Somebody's password, sessions, keys and links were ended.
+    ShutOut = "shut_out",
     /// A password was changed by its person.
     PasswordChanged = "password_changed",
     /// An authenticator app was set up.
@@ -82,11 +86,13 @@ what! {
 }
 
 impl What {
-    const fn is_signing(self) -> bool {
-        matches!(
-            self,
-            Self::SignedIn | Self::WrongTry | Self::WrongCode | Self::SessionEnded
-        )
+    /// The number of its kind, and how many of that kind are kept.
+    const fn kind(self) -> (u8, u32) {
+        match self {
+            Self::SignedIn | Self::WrongCode | Self::SessionEnded => (1, SIGNING_KEPT),
+            Self::WrongTry => (2, WRONG_TRIES_KEPT),
+            _ => (0, CHANGES_KEPT),
+        }
     }
 }
 
@@ -103,6 +109,9 @@ pub struct Activity {
     pub what: What,
     /// Whom or what it was about, as words.
     pub about: String,
+    /// Whose it is, when that is another thing than `about`: the person of a key. Empty otherwise.
+    /// Apart, so that the name of a key cannot pass for a person.
+    pub person: String,
 }
 
 impl Change<'_> {
@@ -114,32 +123,42 @@ impl Change<'_> {
         what: What,
         about: &str,
     ) -> Result<(), StoreError> {
-        let kept = if what.is_signing() {
-            SIGNING_KEPT
-        } else {
-            CHANGES_KEPT
-        };
-        self.record_keeping(kept, at, by, what, about)
+        self.record_of(at, by, what, about, "")
     }
 
-    fn record_keeping(
+    /// The same, about something that belongs to a person.
+    pub(super) fn record_of(
         &self,
-        kept: u32,
         at: Moment,
         by: &str,
         what: What,
         about: &str,
+        person: &str,
     ) -> Result<(), StoreError> {
-        let signing = what.is_signing();
+        let (kind, kept) = what.kind();
+        // Names of stacks come from settings files, so every text is cleaned here.
         self.run(
-            "INSERT INTO activity (at, signing, by, what, about) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![at, signing, by, what.word(), about],
+            "INSERT INTO activity (at, kind, by, what, about, person)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                at,
+                kind,
+                plain(by),
+                what.word(),
+                plain(about),
+                plain(person)
+            ],
         )?;
+        self.keep_newest(kind, kept)
+    }
+
+    /// Removes the oldest of a kind beyond the number that is kept.
+    fn keep_newest(&self, kind: u8, kept: u32) -> Result<(), StoreError> {
         self.run(
-            "DELETE FROM activity WHERE signing = ?1 AND number <=
-                (SELECT number FROM activity WHERE signing = ?1
+            "DELETE FROM activity WHERE kind = ?1 AND number <=
+                (SELECT number FROM activity WHERE kind = ?1
                  ORDER BY number DESC LIMIT 1 OFFSET ?2)",
-            params![signing, kept],
+            params![kind, kept],
         )
         .map(drop)
     }
@@ -160,7 +179,7 @@ impl Store {
     ) -> Result<Vec<Activity>, StoreError> {
         let people = role >= Role::Admin;
         self.read_many(
-            "SELECT number, at, by, what, about FROM activity
+            "SELECT number, at, by, what, about, person FROM activity
              WHERE number < ?1 AND (?2 OR what IN ('stack_added', 'stack_removed'))
              ORDER BY number DESC LIMIT ?3",
             params![before.unwrap_or(i64::MAX), people, limit],
@@ -173,6 +192,7 @@ impl Store {
                     by: row.get(2)?,
                     what,
                     about: row.get(4)?,
+                    person: row.get(5)?,
                 })
             },
         )
@@ -185,24 +205,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_oldest_are_removed_and_wrong_tries_do_not_push_out_changes() {
+    fn the_oldest_are_removed_and_what_strangers_cause_pushes_out_nothing_else() {
         let scratch = Scratch::new("activity-kept");
         let mut store = Store::create(&scratch.data()).unwrap();
+        let kept = [CHANGES_KEPT, SIGNING_KEPT, WRONG_TRIES_KEPT];
+        assert_eq!(kept, [10_000, 2_000, 2_000]);
         store
             .change(|change| {
-                change.record_keeping(2, Moment(1), "ann", What::Invited, "bob")?;
-                for at in 2..10 {
-                    change.record_keeping(2, Moment(at), "", What::WrongTry, "ann")?;
+                change.record(Moment(1), "ann", What::Invited, "bob")?;
+                change.record(Moment(2), "ann", What::SignedIn, "ann")?;
+                change.record(Moment(3), "", What::WrongCode, "ann")?;
+                change.record(Moment(4), "", What::SessionEnded, "ann")?;
+                for at in 0..=u64::from(WRONG_TRIES_KEPT) {
+                    change.record(Moment(100 + at), "", What::WrongTry, "ann")?;
                 }
-                change.record_keeping(2, Moment(10), "ann", What::StackRemoved, "shop")
+                change.record(Moment(5), "ann", What::StackRemoved, "shop\u{202e}")
             })
             .unwrap();
-        let all = store.activity(Role::Owner, None, 100).unwrap();
-        let at: Vec<_> = all.iter().map(|entry| entry.at.0).collect();
-        assert_eq!(at, [10, 9, 8, 1]);
+        let all = store.activity(Role::Owner, None, 10_000).unwrap();
+        let count = |what| all.iter().filter(|entry| entry.what == what).count();
+        assert_eq!(count(What::WrongTry), 2_000);
+        for what in [
+            What::Invited,
+            What::SignedIn,
+            What::WrongCode,
+            What::SessionEnded,
+        ] {
+            assert_eq!(count(what), 1, "{what:?}");
+        }
         let seen = store.activity(Role::Operator, None, 100).unwrap();
         assert_eq!(seen.len(), 1, "entries about people are for admins only");
-        assert_eq!(seen[0].what, What::StackRemoved);
+        assert_eq!(seen[0].about, "shop\u{fffd}");
         let older = store.activity(Role::Admin, Some(all[1].number), 1).unwrap();
         assert_eq!(older, [all[2].clone()]);
     }

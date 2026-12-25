@@ -90,8 +90,8 @@ impl Change<'_> {
             params![asker.id, name.text(), role, new.hash().0, now, ends],
         )?;
         let id = KeyId(self.added());
-        let about = format!("{} as {role}", name.text());
-        self.record(now, &asker.name, What::KeyMade, &about)?;
+        let about = format!("{role}: {}", name.text());
+        self.record_of(now, &asker.name, What::KeyMade, &about, &asker.name)?;
         Ok((id, new, ends))
     }
 
@@ -132,7 +132,7 @@ impl Change<'_> {
     /// `NotFound` also for a key that the one who asks may not see.
     pub fn end_key(&self, by: SessionId, id: KeyId, now: Moment) -> Result<(), AccessError> {
         let asker = self.asker(by, now)?;
-        let (info, owner) = self
+        let (info, _) = self
             .one(&format!("{KEYS} WHERE k.number = ?1"), [id], key)?
             .filter(|(info, owner)| info.person == asker.id || asker.role.manages(*owner))
             .ok_or(AccessError::NotFound)?;
@@ -140,8 +140,8 @@ impl Change<'_> {
             self.important(by, Role::Admin, now)?;
         }
         self.run("DELETE FROM keys WHERE number = ?1", [id])?;
-        let about = format!("{} of {} ({owner})", info.name, info.person_name);
-        Ok(self.record(now, &asker.name, What::KeyEnded, &about)?)
+        let about = format!("{}: {}", info.role, info.name);
+        Ok(self.record_of(now, &asker.name, What::KeyEnded, &about, &info.person_name)?)
     }
 }
 
@@ -152,7 +152,12 @@ impl Store {
     /// # Errors
     /// When the database cannot be used.
     pub fn key(&mut self, given: &ApiKey, now: Moment) -> Result<Option<KeyHolder>, StoreError> {
-        let found = self.read_one(&format!("{KEYS} WHERE k.hash = ?1"), [given.hash().0], key)?;
+        // While an authenticator app is required, the keys of who has none get no answer.
+        let answered = format!(
+            "{KEYS} WHERE k.hash = ?1 AND (p.authenticator IS NOT NULL
+                OR NOT (SELECT authenticator_required FROM panel))"
+        );
+        let found = self.read_one(&answered, [given.hash().0], key)?;
         let works = found.filter(|(info, owner)| info.ends > now && info.role <= *owner);
         let Some((info, _)) = works else {
             return Ok(None);

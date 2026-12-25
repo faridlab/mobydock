@@ -18,6 +18,9 @@ const COMMON: &str = include_str!("common-passwords.txt");
 /// How many passwords are computed at the same time, and how many may wait.
 const AT_ONCE: usize = 2;
 const WAITING: usize = 4;
+/// How much of that strangers may have: one computation, and two places to wait.
+const STRANGERS_AT_ONCE: usize = 1;
+const STRANGERS_WAITING: usize = 2;
 
 const SALT: usize = 16;
 const HASH: usize = 32;
@@ -123,19 +126,43 @@ impl fmt::Debug for Hashed {
 #[error("too many are signing in at this moment; try again")]
 pub struct Busy;
 
+/// Who asks for a computation. The store decides it from what was presented and checked, never from
+/// what the caller says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// Somebody who showed nothing but a name and a password.
+    Stranger,
+    /// Somebody with a session, a known browser or a link that works.
+    Known,
+}
+
 /// Lets at most two passwords be computed at the same time, and four wait, so that signing in cannot
-/// take all the memory and time of the panel. One is shared by every thread of a program.
-#[derive(Debug)]
+/// take all the memory and time of the panel. Strangers get at most one of the two and two of the
+/// four, so they cannot keep out who is known. One is shared by every thread of a program.
 pub struct Gate {
     cost: Cost,
     state: Mutex<State>,
     free: Condvar,
+    /// How many passwords were computed.
+    #[cfg(test)]
+    computed: std::sync::atomic::AtomicUsize,
+    /// Run once after the next computation, to change something while somebody waits for it.
+    #[cfg(test)]
+    after_next: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Debug, Default)]
 struct State {
     places: usize,
     running: usize,
+    strangers: usize,
+    strangers_running: usize,
+}
+
+impl fmt::Debug for Gate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Gate").finish_non_exhaustive()
+    }
 }
 
 impl Default for Gate {
@@ -150,7 +177,21 @@ impl Gate {
             cost,
             state: Mutex::default(),
             free: Condvar::new(),
+            #[cfg(test)]
+            computed: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            after_next: Mutex::default(),
         }
+    }
+
+    /// A gate with another cost, as a later program would have.
+    #[cfg(test)]
+    pub(crate) fn costing(memory_kib: u32) -> Self {
+        Self::of(Cost {
+            memory_kib,
+            passes: 1,
+            lanes: 1,
+        })
     }
 
     /// A gate whose passwords cost almost nothing, for tests of something else than the cost.
@@ -163,54 +204,78 @@ impl Gate {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn computed(&self) -> usize {
+        self.computed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn after_next(&self, work: impl FnOnce() + Send + 'static) {
+        *self.after_next.lock().unwrap() = Some(Box::new(work));
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         // The counts are changed in one step each, so they are right also after a panic elsewhere.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes one of the six places, without waiting.
+    /// Takes a place, without waiting.
     ///
     /// # Errors
-    /// `Busy` when all are taken.
-    pub fn enter(&self) -> Result<Place<'_>, Busy> {
+    /// `Busy` when none is left for this caller.
+    pub(crate) fn enter(&self, caller: Caller) -> Result<Place<'_>, Busy> {
         let mut state = self.state();
-        if state.places >= AT_ONCE + WAITING {
+        let stranger = caller == Caller::Stranger;
+        if state.places >= AT_ONCE + WAITING
+            || (stranger && state.strangers >= STRANGERS_AT_ONCE + STRANGERS_WAITING)
+        {
             return Err(Busy);
         }
         state.places += 1;
-        Ok(Place { gate: self })
+        state.strangers += usize::from(stranger);
+        Ok(Place { gate: self, caller })
     }
 }
 
 /// A place at the [`Gate`], until it is dropped.
 #[derive(Debug)]
-pub struct Place<'a> {
+pub(crate) struct Place<'a> {
     gate: &'a Gate,
+    caller: Caller,
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
         let mut state = self.gate.state();
         state.places = state.places.saturating_sub(1);
+        if self.caller == Caller::Stranger {
+            state.strangers = state.strangers.saturating_sub(1);
+        }
     }
 }
 
 /// One of the computations that may run now.
-struct Turn<'a>(&'a Gate);
+struct Turn<'a>(&'a Gate, Caller);
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.running = state.running.saturating_sub(1);
-        self.0.free.notify_one();
+        if self.1 == Caller::Stranger {
+            state.strangers_running = state.strangers_running.saturating_sub(1);
+        }
+        // All, because the first to wake may be a stranger who still may not start.
+        self.0.free.notify_all();
     }
 }
 
 impl Place<'_> {
     /// Waits for a turn, then does the work. Blocks the thread.
     fn turn<T>(&self, work: impl FnOnce() -> T) -> T {
+        let stranger = self.caller == Caller::Stranger;
         let mut state = self.gate.state();
-        while state.running >= AT_ONCE {
+        while state.running >= AT_ONCE || (stranger && state.strangers_running >= STRANGERS_AT_ONCE)
+        {
             state = self
                 .gate
                 .free
@@ -218,19 +283,45 @@ impl Place<'_> {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         state.running += 1;
+        state.strangers_running += usize::from(stranger);
         drop(state);
-        let _turn = Turn(self.gate);
-        work()
+        let turn = Turn(self.gate, self.caller);
+        let done = work();
+        drop(turn);
+        #[cfg(test)]
+        {
+            self.gate
+                .computed
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let after = self.gate.after_next.lock().unwrap().take();
+            if let Some(after) = after {
+                after();
+            }
+        }
+        done
     }
 
     /// Makes what is kept of a new password. Blocks the thread.
     ///
     /// # Errors
     /// When the system gives no random bytes or the computation fails.
-    pub fn hash(&self, password: &NewPassword) -> Result<Hashed, SealError> {
+    pub(crate) fn hash(&self, password: &NewPassword) -> Result<Hashed, SealError> {
+        self.keep(password.password())
+    }
+
+    /// Whether what was kept cost something else than a password costs today.
+    pub(crate) fn is_of_today(&self, kept: &Hashed) -> bool {
+        kept.cost == self.gate.cost
+    }
+
+    /// What is kept of this password at today's cost. Blocks the thread.
+    ///
+    /// # Errors
+    /// As [`Place::hash`].
+    pub(crate) fn keep(&self, password: &Password) -> Result<Hashed, SealError> {
         let salt: [u8; SALT] = secret::random()?;
         let cost = self.gate.cost;
-        let hash = self.turn(|| compute(password.password(), &salt, cost, HASH))?;
+        let hash = self.turn(|| compute(password, &salt, cost, HASH))?;
         Ok(Hashed {
             cost,
             salt: salt.to_vec(),
@@ -243,7 +334,7 @@ impl Place<'_> {
     ///
     /// # Errors
     /// When the computation fails.
-    pub fn is(&self, password: &Password, kept: Option<&Hashed>) -> Result<bool, SealError> {
+    pub(crate) fn is(&self, password: &Password, kept: Option<&Hashed>) -> Result<bool, SealError> {
         let (salt, cost, length) = match kept {
             Some(kept) => (kept.salt.as_slice(), kept.cost, kept.hash.len()),
             None => ([0; SALT].as_slice(), self.gate.cost, HASH),
@@ -303,7 +394,7 @@ mod tests {
     #[test]
     fn a_password_is_kept_with_argon2id_19_mib_and_2_rounds() {
         let gate = Gate::default();
-        let place = gate.enter().unwrap();
+        let place = gate.enter(Caller::Known).unwrap();
         let password = NewPassword::parse("a long enough one".to_owned()).unwrap();
         let kept = place.hash(&password).unwrap();
         let cost = Cost {
@@ -322,26 +413,23 @@ mod tests {
     fn what_was_kept_at_another_cost_is_still_checked() {
         let password = NewPassword::parse("a long enough one".to_owned()).unwrap();
         let cheap = Gate::cheap();
-        let kept = cheap.enter().unwrap().hash(&password).unwrap();
+        let kept = cheap.enter(Caller::Known).unwrap().hash(&password).unwrap();
         let other = Gate::of(Cost {
             memory_kib: 16,
             passes: 1,
             lanes: 1,
         });
-        let place = other.enter().unwrap();
+        let place = other.enter(Caller::Known).unwrap();
         assert!(place.is(password.password(), Some(&kept)).unwrap());
         let wrong = Password::from("a long enough two".to_owned());
         assert!(!place.is(&wrong, Some(&kept)).unwrap());
         assert!(!place.is(&wrong, None).unwrap());
     }
 
-    #[test]
-    fn two_passwords_are_computed_at_a_time_four_wait_and_more_are_turned_away() {
-        let gate = Arc::new(Gate::cheap());
+    /// How many of these places compute at the same moment.
+    fn most_at_once(places: Vec<Place<'_>>) -> usize {
         let running = AtomicUsize::new(0);
         let most = AtomicUsize::new(0);
-        let places: Vec<_> = (0..6).map(|_| gate.enter().unwrap()).collect();
-        assert_eq!(gate.enter().unwrap_err(), Busy);
         std::thread::scope(|scope| {
             for place in places {
                 let (running, most) = (&running, &most);
@@ -357,8 +445,43 @@ mod tests {
                 });
             }
         });
-        assert_eq!(most.load(Ordering::SeqCst), 2);
-        assert!(gate.enter().is_ok(), "places are given back");
+        most.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn two_passwords_are_computed_at_a_time_four_wait_and_more_are_turned_away() {
+        let gate = Arc::new(Gate::cheap());
+        let places: Vec<_> = (0..6).map(|_| gate.enter(Caller::Known).unwrap()).collect();
+        assert_eq!(gate.enter(Caller::Known).unwrap_err(), Busy);
+        assert_eq!(gate.enter(Caller::Stranger).unwrap_err(), Busy);
+        assert_eq!(most_at_once(places), 2);
+        assert!(gate.enter(Caller::Known).is_ok(), "places are given back");
+    }
+
+    #[test]
+    fn strangers_get_one_computation_and_two_places_to_wait() {
+        let gate = Gate::cheap();
+        let strangers: Vec<_> = (0..3)
+            .map(|_| gate.enter(Caller::Stranger).unwrap())
+            .collect();
+        assert_eq!(gate.enter(Caller::Stranger).unwrap_err(), Busy);
+        let known: Vec<_> = (0..3).map(|_| gate.enter(Caller::Known).unwrap()).collect();
+        assert_eq!(gate.enter(Caller::Known).unwrap_err(), Busy);
+        drop(known);
+        assert_eq!(most_at_once(strangers), 1);
+        assert!(
+            gate.enter(Caller::Stranger).is_ok(),
+            "places are given back"
+        );
+    }
+
+    #[test]
+    fn a_stranger_who_computes_leaves_a_turn_for_who_is_known() {
+        let gate = Gate::cheap();
+        let stranger = gate.enter(Caller::Stranger).unwrap();
+        let known = gate.enter(Caller::Known).unwrap();
+        // Would wait for ever if the stranger's computation kept the one who is known out.
+        stranger.turn(|| known.turn(|| ()));
     }
 
     #[test]

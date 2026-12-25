@@ -189,8 +189,8 @@ from whoever calls it.
   session, so a key for programs cannot call them.
 - **No password is computed inside a transaction:** the try is counted and written, the password is computed, then the answer is
   written. A gate lets two be computed at once and four wait.
-- **Activity is limited** to the newest 10,000 changes, and apart from them the newest 2,000 entries about signing in, so that a
-  stranger's wrong tries cannot push out changes.
+- **Nothing a stranger sends grows the database or removes a count:** wrong tries are counted in a fixed number of buckets, and the
+  activity has a limit for each kind.
 - **Only one-way hashes are kept** of passwords (Argon2id, with its cost beside it) and of codes, tokens and keys (SHA-256). The
   secret of an authenticator app is sealed, as below.
 

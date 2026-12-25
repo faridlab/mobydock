@@ -4,7 +4,9 @@
 //! Nothing here reads a database, a file or the clock. [`crate::store`] keeps the rows and applies
 //! these rules inside its transactions.
 
+mod bucket;
 mod password;
+mod text;
 mod token;
 mod totp;
 
@@ -13,7 +15,11 @@ use std::fmt;
 use serde::Serialize;
 use thiserror::Error;
 
-pub use password::{Busy, Cost, Gate, Hashed, NewPassword, Password, PasswordProblem, Place};
+pub(crate) use bucket::BucketKey;
+pub(crate) use password::Caller;
+pub(crate) use password::Place;
+pub use password::{Busy, Cost, Gate, Hashed, NewPassword, Password, PasswordProblem};
+pub(crate) use text::{is_plain, plain};
 pub use token::{ApiKey, DeviceToken, LinkCode, SessionToken, TokenHash};
 pub use totp::{AppCode, AuthenticatorSecret};
 
@@ -122,7 +128,9 @@ pub enum NameProblem {
     #[error("a name has 1 to {LONGEST_NAME} characters: a to z, 0 to 9, and . _ - + @")]
     Person,
     /// Of a key.
-    #[error("the name of a key has 1 to {LONGEST_KEY_NAME} characters, on one line")]
+    #[error(
+        "the name of a key has 1 to {LONGEST_KEY_NAME} characters, on one line, without invisible ones"
+    )]
     Key,
 }
 
@@ -153,7 +161,7 @@ impl Name {
         &self.0
     }
 
-    /// What wrong tries are counted under. Any text has one, also one that is no name, so that it is
+    /// What wrong tries are counted for. Any text has one, also one that is no name, so that it is
     /// treated as a name that nobody has.
     #[must_use]
     pub fn counted_as(typed: &str) -> String {
@@ -181,12 +189,11 @@ impl KeyName {
     /// Reads the name of a key.
     ///
     /// # Errors
-    /// When it is empty, too long, or has a line break or another control character.
+    /// When it is empty, too long, or has a character that is not seen or changes how the others
+    /// are shown.
     pub fn parse(text: &str) -> Result<Self, NameProblem> {
         let name = text.trim();
-        if (1..=LONGEST_KEY_NAME).contains(&name.chars().count())
-            && !name.chars().any(char::is_control)
-        {
+        if (1..=LONGEST_KEY_NAME).contains(&name.chars().count()) && name.chars().all(is_plain) {
             Ok(Self(name.to_owned()))
         } else {
             Err(NameProblem::Key)
@@ -239,7 +246,8 @@ pub fn session_works(made: Moment, seen: Moment, now: Moment) -> bool {
 /// Whether an important act must ask for the password again.
 #[must_use]
 pub fn must_confirm(confirmed: Moment, now: Moment) -> bool {
-    now.since(confirmed) >= CONFIRMED_FOR
+    // A clock that went back cannot say how long ago it was.
+    now < confirmed || now.since(confirmed) >= CONFIRMED_FOR
 }
 
 /// How many wrong tries cost no waiting, and how many end a session that is asked to confirm.

@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use super::{AccessError, Change, SessionStart, Store, StoreError, Terminal, What};
 use crate::people::{
-    Gate, LinkCode, Moment, Name, NewPassword, PersonId, Role, SessionId, INVITATION_FOR, RESET_FOR,
+    Caller, Gate, LinkCode, Moment, Name, NewPassword, PersonId, Role, SessionId, INVITATION_FOR,
+    RESET_FOR,
 };
 
 /// What a link does.
@@ -43,14 +44,26 @@ pub struct Invited {
     pub code: LinkCode,
 }
 
+/// A reset link made in the terminal.
+#[derive(Debug)]
+pub struct ResetLink {
+    /// The code of the link, to show once.
+    pub code: LinkCode,
+    /// Whether no owner can sign in until a link is used.
+    pub no_owner_can_sign_in: bool,
+}
+
 /// A link that works.
 struct Link {
     look: LinkLook,
     person: Option<PersonId>,
+    /// Whether it was made in the terminal.
+    terminal: bool,
 }
 
 impl Change<'_> {
-    /// Stores a new link, which ends the older ones for the same person.
+    /// Stores a new link, which ends the older ones for the same person. One made on the page ends
+    /// only those made on the page: what was made in the terminal is not undone from there.
     fn link(
         &self,
         person: Option<PersonId>,
@@ -58,12 +71,21 @@ impl Change<'_> {
         ends: Moment,
     ) -> Result<LinkCode, AccessError> {
         let code = LinkCode::fresh()?;
-        self.run("DELETE FROM links WHERE person IS ?1", [person])?;
+        self.end_links(person, maker.is_none())?;
         self.run(
             "INSERT INTO links (hash, person, maker, ends) VALUES (?1, ?2, ?3, ?4)",
             params![code.hash().0, person, maker, ends],
         )?;
         Ok(code)
+    }
+
+    /// Ends the links for a person, also those of the terminal when asked.
+    fn end_links(&self, person: Option<PersonId>, terminal: bool) -> Result<(), StoreError> {
+        self.run(
+            "DELETE FROM links WHERE person IS ?1 AND (?2 OR maker IS NOT NULL)",
+            params![person, terminal],
+        )
+        .map(drop)
     }
 
     fn has_people(&self) -> Result<bool, StoreError> {
@@ -87,7 +109,11 @@ impl Change<'_> {
                 name: None,
                 role: Role::Owner,
             };
-            return Ok(Link { look, person });
+            return Ok(Link {
+                look,
+                person,
+                terminal: true,
+            });
         };
         let other = self.person(id)?.ok_or(AccessError::Link)?;
         // Who made it must still be allowed to manage this person.
@@ -109,7 +135,11 @@ impl Change<'_> {
             name: Some(other.name),
             role: other.role,
         };
-        Ok(Link { look, person })
+        Ok(Link {
+            look,
+            person,
+            terminal: maker.is_none(),
+        })
     }
 
     /// Whose link this is.
@@ -134,7 +164,13 @@ impl Change<'_> {
         Ok(code)
     }
 
-    /// A reset link for somebody who is locked out, made in the terminal of the machine.
+    /// A reset in the terminal of the machine, for somebody who is locked out or whose account is in
+    /// wrong hands. It takes effect at once, so that whoever is in cannot undo it: the password,
+    /// authenticator app, sessions, keys and the links they made end now, and the link lets them
+    /// choose a new password.
+    ///
+    /// This may leave no owner who can sign in until the link is used; the terminal can always make
+    /// another.
     ///
     /// # Errors
     /// `NotFound` when nobody has this name.
@@ -143,7 +179,7 @@ impl Change<'_> {
         by: &Terminal,
         name: &Name,
         now: Moment,
-    ) -> Result<LinkCode, AccessError> {
+    ) -> Result<ResetLink, AccessError> {
         let person = self
             .one(
                 "SELECT number FROM people WHERE name = ?1",
@@ -151,9 +187,13 @@ impl Change<'_> {
                 |row| row.get(0),
             )?
             .ok_or(AccessError::NotFound)?;
+        self.take_access(person)?;
         let code = self.link(Some(person), None, now.after(RESET_FOR))?;
         self.record(now, by.text(), What::LinkMade, name.text())?;
-        Ok(code)
+        Ok(ResetLink {
+            code,
+            no_owner_can_sign_in: !self.has_an_owner()?,
+        })
     }
 
     /// Invites somebody with a role that the one who asks may give.
@@ -231,12 +271,12 @@ impl Store {
         password: &NewPassword,
         now: Moment,
     ) -> Result<SessionStart, AccessError> {
-        let turn = gate.enter()?;
         // Looked at first, so that nothing is computed for a code that does not work.
         self.change(|change| match change.working(code, now)?.person {
             None => Ok::<_, AccessError>(()),
             Some(_) => Err(AccessError::Link),
         })?;
+        let turn = gate.enter(Caller::Known)?;
         let hashed = turn.hash(password)?;
         drop(turn);
         self.change(|change| {
@@ -255,8 +295,9 @@ impl Store {
         })
     }
 
-    /// Sets the password of the person of an invitation or a reset. Their authenticator app, all
-    /// their sessions, keys and links end with it. Answers with their name. Blocks the thread.
+    /// Sets the password of the person of an invitation or a reset, and signs them in. Their
+    /// authenticator app, all their sessions and keys, and the links they made end with it. Blocks
+    /// the thread.
     ///
     /// # Errors
     /// `Link` when the code does not work, or `Busy`.
@@ -266,12 +307,13 @@ impl Store {
         code: &LinkCode,
         password: &NewPassword,
         now: Moment,
-    ) -> Result<String, AccessError> {
-        let turn = gate.enter()?;
+    ) -> Result<SessionStart, AccessError> {
+        // Looked at first, so that nothing is computed for a code that does not work.
         self.change(|change| match change.working(code, now)?.person {
             Some(_) => Ok::<_, AccessError>(()),
             None => Err(AccessError::Link),
         })?;
+        let turn = gate.enter(Caller::Known)?;
         let hashed = turn.hash(password)?;
         drop(turn);
         self.change(|change| {
@@ -279,17 +321,12 @@ impl Store {
             let (Some(person), Some(name)) = (link.person, link.look.name) else {
                 return Err(AccessError::Link);
             };
+            change.take_access(person)?;
             change.set_password(person, &hashed)?;
-            change.run(
-                "UPDATE people SET authenticator = NULL, authenticator_new = NULL WHERE number = ?1",
-                [person],
-            )?;
-            for table in ["sessions", "keys", "devices", "links"] {
-                change.run(&format!("DELETE FROM {table} WHERE person = ?1"), [person])?;
-            }
-            change.run("DELETE FROM tries WHERE name = ?1", [&name])?;
+            // A link of the page leaves the one of the terminal, so it must be gone itself.
+            change.end_links(Some(person), link.terminal)?;
             change.record(now, &name, What::LinkUsed, &name)?;
-            Ok(name)
+            change.begin_session(person, None, now)
         })
     }
 }

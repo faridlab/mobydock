@@ -61,9 +61,10 @@ pub(super) const STEPS: &[&str] = &[
         wrong INTEGER NOT NULL DEFAULT 0,
         last INTEGER NOT NULL DEFAULT 0
     ) STRICT;
-    -- Wrong tries of each name that was typed, whether somebody has it or not.
+    -- Wrong tries of names that were typed, whether somebody has them or not. No name is kept: each
+    -- is counted in one of 65,536 buckets, chosen with a key that is sealed in `panel`.
     CREATE TABLE tries (
-        name TEXT PRIMARY KEY,
+        bucket INTEGER PRIMARY KEY CHECK (bucket BETWEEN 0 AND 65535),
         wrong INTEGER NOT NULL,
         last INTEGER NOT NULL
     ) STRICT;
@@ -87,19 +88,23 @@ pub(super) const STEPS: &[&str] = &[
     -- The settings of the panel that are changed on the page.
     CREATE TABLE panel (
         one INTEGER PRIMARY KEY CHECK (one = 1),
-        authenticator_required INTEGER NOT NULL
+        authenticator_required INTEGER NOT NULL,
+        tries_key BLOB
     ) STRICT;
-    INSERT INTO panel VALUES (1, 0);
+    INSERT INTO panel VALUES (1, 0, NULL);
     CREATE TABLE activity (
         number INTEGER PRIMARY KEY AUTOINCREMENT,
         at INTEGER NOT NULL,
-        -- Signing in and wrong tries, which are kept apart so that they cannot push out changes.
-        signing INTEGER NOT NULL,
+        -- 0 changes, 1 signing in, 2 wrong tries: each has its own limit, so that what strangers
+        -- cause cannot push out the rest.
+        kind INTEGER NOT NULL,
         by TEXT NOT NULL,
         what TEXT NOT NULL,
-        about TEXT NOT NULL
+        about TEXT NOT NULL,
+        -- Whose key, when it is about one.
+        person TEXT NOT NULL
     ) STRICT;
-    CREATE INDEX activity_kept ON activity (signing, number);
+    CREATE INDEX activity_kept ON activity (kind, number);
 ",
 ];
 

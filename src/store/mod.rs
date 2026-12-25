@@ -31,11 +31,11 @@ pub use access::AccessError;
 pub use activity::{Activity, What};
 pub use folder::{data_folder, data_folder_here, FOLDER_VARIABLE};
 pub use keys::{KeyHolder, KeyInfo};
-pub use links::{Invited, LinkKind, LinkLook};
-pub use people::Person;
-pub use sign_in::{Confirmed, SessionInfo, SessionStart, SignIn, Signed, SignedIn};
+pub use links::{Invited, LinkKind, LinkLook, ResetLink};
+pub use people::{Person, Stopped};
+pub use sign_in::{Confirmed, PasswordChange, SessionInfo, SessionStart, SignIn, Signed, SignedIn};
 pub use stacks::{Entry, Number};
-pub use terminal::{reset_password, setup_link, LinkError, ShownLink, Terminal};
+pub use terminal::{reset_password, setup_link, LinkError, Reset, ShownLink, Terminal};
 pub use vault::VaultError;
 
 /// The name of the database in the data folder.
