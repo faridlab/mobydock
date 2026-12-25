@@ -10,7 +10,11 @@ break something, and says so here.
   panel restarts, and `serve` takes over that socket.
 - `orcargo serve` is one program for every stack of `orcargo stacks`: it serves the page on `127.0.0.1` and runs the alerts of
   every stack that sets `watch`. A stack added or removed counts within seconds. One that hangs or breaks does not stop the
-  others. **Nobody can sign in to its page yet**: accounts come next, so for now use it for the alerts.
+  others.
+- People can sign in to `serve`, with a password and, if they like or an owner requires it, an authenticator app. Roles are owner,
+  admin, operator and viewer; a viewer gets no text of programs. Programs use keys with a name, a role and an end.
+  `orcargo setup-link` shows the link that makes the first account, and `orcargo reset-password <name>` helps who is locked out.
+  See [people and keys](docs/guide/people.md). **The page does not sign in yet**: this works through the API.
 - `web` makes a new key at every start. Open the new link after a restart; `~/.config/orcargo/web.key` holds the current one.
 - A stack of the list that cannot be used is now shown on the page with why, not left out.
 - Every change writes down who asked for it: the name of your system user in a terminal, "web key" from the page. `history --json`

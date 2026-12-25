@@ -59,7 +59,13 @@ Both are the same server and the same rules. They differ in one part: what answe
   (`#setup=`; a link of a person has `#link=`).
   `serve` does the same when it starts in a terminal. It works once, for 30 minutes, and only while there are no people; a new
   one ends the old one. It is shown only when the panel itself answers on the port. *Proof:* two requests at the same moment
-  make one owner.
+  make one owner. A link is shown in a terminal and nowhere else: when the output is a pipe, a file or a service's log, the
+  command refuses before it changes anything, and `serve` only says which command to run. Over SSH that is `ssh -t`.
+- **The panel proves itself to the terminal.** At every start `serve` writes a new random key to `panel-<port>.key` in the data
+  folder, which only its owner reads. `orcargo setup-link` and `reset-password` send 32 random bytes to `POST proof` on the port,
+  and the panel answers with HMAC-SHA-256, under that key, of its own port and those bytes. Another program on the port does not
+  have the key. It cannot pass the question on to a panel on another port either, as that one signs its own port. So the command
+  must run as the panel's user, with its data folder, and with `--port` when the port is not 7410.
 - **Passwords:** 12 to 256 characters, any of them, and not one of the well-known ones (those of 12 characters or more among the
   100,000 most used of SecLists). Stored as Argon2id (19 MiB, 2 rounds), with the cost beside it. A sign-in with a password that was
   kept at another cost keeps it again at today's, so that after a raise all names take the same time again only after each person
@@ -164,6 +170,7 @@ key counts as an operator, and has no people, keys or list to manage.
 | Address | Role | Key | What |
 |---|---|---|---|
 | `GET hello` | nobody | | `{"mode": "key" \| "people", "setup": bool}`: which sign-in to show. Nothing else, no version |
+| `POST proof` | nobody | | For the two terminal commands: the panel proves that it holds the port |
 | `POST setup` | the code | | `{code, name, password}` makes the first owner, and gives a session |
 | `POST session` | nobody | | `{name, password, code?, device?}` gives `{token, device}`; `{"needs": "code"}` when the password is right and a code is missing |
 | `POST link/look`, `POST link` | the code | | See whose link it is; choose the password, and get a session |
@@ -177,6 +184,8 @@ key counts as an operator, and has no people, keys or list to manage.
 | `PATCH people/<id>`, `DELETE people/<id>`, `POST people/<id>/link`, `POST people/<id>/shut-out` | admin | no | Role; remove; a reset link; shut out. Only about somebody the caller may manage |
 | `GET keys`, `DELETE keys/<id>` | viewer | no | Your own; an admin also those of people they manage |
 | `POST keys` | operator | no | A new one, at most with your own role |
+| `GET settings` | admin | no | Whether an authenticator is required, and how many people and keys requiring one stops |
+| `PATCH settings` | owner | no | Require one, or stop requiring it. An owner without one of their own cannot require it |
 | `GET activity` | viewer | yes | Changes of every stack and of the panel, newest first; entries about people for admins only |
 | `GET problems` | viewer | yes | What the alerts see now, since when, and how many messages wait |
 | `DELETE stacks/<id>` | admin | no | Take it off the list |
@@ -188,8 +197,14 @@ key counts as an operator, and has no people, keys or list to manage.
 another stack.
 
 Refusals: `401` when nobody is known, `403` when the role is not enough, `403` with `{"needs": "confirm"}` when the password must
-be given again, `429` with `Retry-After` for the waiting time. The number of a person or key the caller may not see gives the
-same `404` as one that does not exist.
+be given again, `403` with `{"needs": "authenticator"}` for whoever must set one up first, `429` with `Retry-After` for the
+waiting time. The number of a person or key the caller may not see gives the same `404` as one that does not exist. Admins see
+every person in the list, so one they may not manage gives `403`. A link that does not work gives `410`.
+
+**While somebody must set up an authenticator,** they reach `GET me`, `POST me/confirm` (beginning one is an important act),
+`POST me/authenticator` and `DELETE session`, and nothing else. The one place where every request comes in decides that.
+
+[api.md](api.md) shows what each address takes and answers.
 
 ## What we decided against
 

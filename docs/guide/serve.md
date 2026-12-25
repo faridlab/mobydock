@@ -8,15 +8,14 @@ orcargo serve                          # keeps running
 `serve` takes every stack of [the list](stacks.md):
 
 - it runs the [alerts](alerts.md) of each one that has a `watch` part, in place of one `orcargo watch` for each;
-- it serves the page on `127.0.0.1:7410` (`--port` takes another).
+- it serves the page on `127.0.0.1:7410` (`--port` takes another), for [people with an account](people.md).
 
 Run it as the same user as `orcargo stacks add`: each user has a list of their own. A stack you add or remove counts within seconds, and so does a change in an `orcargo.yaml`. A change of the bot or the chat in the
 env file needs a restart. A stack that hangs or cannot be read does not stop the others.
 
-**What does not work yet:**
-
-- **Nobody can sign in to the page of `serve`.** It refuses every question, and the page asks for a key that no key opens. Accounts
-  come next. To look at and change stacks now, run [`orcargo web`](browser.md) beside it, on another port.
+**What does not work yet:** the page itself has no sign-in, accounts or people's list. Until it has, accounts and
+[keys for programs](people.md) work through the API, and [`orcargo web`](browser.md) beside it, on another port, is the page for
+one person.
 
 `Ctrl-C` or `SIGTERM` ends it. A stack that another `orcargo watch` watches already is left to that one.
 
@@ -24,6 +23,7 @@ env file needs a restart. A stack that hangs or cannot be read does not stop the
 
 ```sh
 orcargo service install   # shows the files it will write, and asks
+orcargo setup-link        # the first time: the link that makes the owner's account
 orcargo service status    # installed? running? which version, which port, where is the log
 orcargo service remove    # takes away what install made
 ```
@@ -45,6 +45,9 @@ Homebrew on Linux, is copied first, `sudo install -m 755 "$(command -v orcargo)"
 `docker` in an unusual folder, and for `ORCARGO_DATA`. On a Mac the group of the administrators (`admin`) may write too, as
 Homebrew leaves its folders so, and each administrator can use `sudo` anyway. `--print` shows the warning, and `status` tells
 when it became so later; such a program is then not started to ask for its version. Access lists beside the rights are not read.
+
+**Nobody sees the terminal of a service,** so make the first account with `orcargo setup-link`, as the same user as the service:
+`sudo orcargo setup-link` for the system service. When you installed with `ORCARGO_DATA` or `--port`, give them here too.
 
 **Install as the user whose stacks it shows.** Each user has a list of their own: with `sudo` it is root's.
 

@@ -307,7 +307,14 @@ Builds and backups will run the same way.
 - **One thread watches one stack** and sleeps between two looks. One that hangs holds only itself; one that panics is tried again
   half a minute later. What a panic says is not written, as it may hold a value of a setting.
 - **The page asks about one stack at most eight times at once,** so a stack whose programs hang cannot take every place.
-- **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with nobody until there are accounts.
+- **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with its accounts (`src/accounts/`): a
+  bearer that starts with `orc_` is a key, anything else a session. Each request opens its own connection to the database, which
+  costs about a tenth of a millisecond.
+- **The entry decides once who may call an address** (`src/http/rules.rs`), also that whoever must set up an authenticator app
+  does nothing else. What is about one person, the store checks again inside its transaction.
+- **Addresses for nobody hold no place of the server** while their work runs, and at most eight run at once, so that strangers who
+  make the panel compute passwords do not take the places of who is signed in. A connection whose bearer is being looked up is not
+  dropped to make room for a new one.
 - **It can take its port from the system** (`LISTEN_PID`, `LISTEN_FDS`), only a socket that listens on `127.0.0.1`. Which of the
   two opened the port is a value of its own (`serve::Port`), because sessions must end when the program opened it itself.
 - **`problems` reads what the watching program wrote down** and asks Docker nothing. It says `on`, `behind`, `paused` (a change
