@@ -13,7 +13,8 @@
 | Certificate | None is needed | Made and renewed by itself |
 
 One Caddy container for the machine, named `orcargo-gateway`, takes the visitors and passes them on. **Orcargo writes its
-configuration and never carries traffic itself:** when Orcargo is stopped or removed, the names go on working.
+configuration and never carries traffic itself:** when Orcargo is stopped or removed, the names go on working until a container is
+made again, because that gives it a new address inside Docker.
 
 ## Where an address comes from
 
@@ -31,60 +32,96 @@ environments:
 - **From the page or `orcargo gateway add`,** kept in the database of the data folder. Orcargo never edits an `orcargo.yaml`.
 - Only stacks of the list of `orcargo stacks` get an address.
 - **One name belongs to one stack.** Who has it keeps it: a second stack that asks for the same name does not get it, and is told
-  who has it. It moves only when the first one gives it up. *Proof:* two stacks that want one name, added in both orders, with a
-  restart in between.
-- **Names** are lower case, up to 253 characters, with parts of `a-z 0-9 -`. Other letters are written as `xn--`. No `*`, no number
-  address, not `localhost` itself, and not `orcargo.localhost`, which is kept for later.
+  who has it. The holder is kept in the database by the number of the stack. A name that becomes free goes to a waiting stack only when
+  a person says so, with `gateway give <name> <stack>`. A settings file that cannot be read or trusted gives nothing up. A stack
+  that is taken off the list and added again asks again. *Proof:* two stacks that want one name, added in both orders, with a restart in
+  between, and a holder whose file is broken, loses the name, or is removed.
+- **Names** are up to 253 characters of `a-z 0-9 - .`; capital letters count as small ones. A part has 1 to 63 characters and no hyphen
+  at either end, and the last part is not a number. Other letters are written as `xn--`, and shown decoded beside it, so that a
+  look-alike is noticed. No `*`, not `localhost` itself, and not `orcargo.localhost`, which is kept for later. A name also works
+  with a dot at its end, as browsers may send it.
 - A name that ends in `.localhost` is for this machine and has no certificate. Every other name is public and needs `--public`.
+- **A public gateway serves no `.localhost` names,** and says so: a visitor can write any name in a request, so on a public port they
+  would not be local.
+- At most 20 names for a stack and 100 for the machine.
 
 ## How the gateway reaches a stack
 
-**The gateway joins the network of the stack.** Nothing in the files of the stack changes, no port is published, and stacks still
-cannot see each other. Tried with Docker 27 and Compose 5 on 2026-12-26:
+**The gateway joins the network of the stack.** Nothing in the files of the stack changes, and no port is published. Tried with
+Docker 27, Compose 5 and Caddy 2.11 on 2026-12-26; what follows comes from that.
 
-- Two stacks that both have a service `web` answer to that name on two networks, and the gateway then always got the first one. So
-  the configuration names the **container**, whose name is there once on a machine, never the service.
-- A container that is made again keeps its name, and the gateway finds it without a change.
-- `docker compose down` says that the network "is still in use", leaves it, and ends well; the next `up` uses it again. The guide says
-  so. A network that was made anew is joined again.
+- **The configuration holds the address of a container inside the network of its own stack, never a name.** Docker answers for a name
+  across all networks the gateway is in, and any container can give itself the name of another. With names, a stack got the visitors
+  of another one whose container was stopped, and a container named `host.docker.internal` led to programs of the host.
+  - The address is read from Docker together with the id of the container. It must lie inside the subnet of a network of that stack;
+    anything else is refused. A container belongs to a stack by the labels of Compose for the project **and** its folder, so a second
+    project of the same name is refused.
+  - `serve` follows the events of Docker and loads the new address when a container is made again. Without `serve`, visitors see the
+    page below until `gateway apply`.
+  - *Proof:* a container in one stack that takes the names of another, also while that one is stopped, never gets its visitors.
+- **Stacks cannot reach each other through the gateway.** It has a network of its own with a fixed address, where the visitors come
+  in, and listens on that address only. Passing on packets is off in its container. *Proof:* a container of one stack asks the
+  gateway for the name of another, on every address the gateway has, and gets no answer.
 - A service with several containers gets the visitors spread over them. One on the network of the host cannot have an address, and
   `gateway status` says so.
+- A network that several stacks share is left only when no address needs it any more.
+- **A joined network can be in the way of a stack.** `docker compose down` says that the network "is still in use", leaves it, and ends
+  well; the next `up` uses it again. But when the `networks:` of the Compose file changed, `up` stops the app, cannot make the network
+  anew, and ends with an error: **the app stays stopped.** So an update, a rollback and a start by Orcargo leave the network first when
+  the file asks for another one than there is, and `serve` joins it again. For a person's own `docker compose`, the guide and `gateway
+  status` name the error and `gateway leave <stack>`. *Proof:* an update that changes the network works.
 
 ## How a change is applied
 
 One function does it, for `serve` and for the commands, under one lock:
 
 1. Read what is wanted: the list, the settings files that can be trusted, and the database.
-2. Look at the containers and their networks. A stack that is stopped keeps its address.
-3. Write the new configuration beside the old one, and have the Caddy that runs check it.
-4. Join missing networks, load it, and only then put it in the place of the old one.
-5. Leave networks that no address needs any more.
+2. Look at the containers and their networks. A stack that is stopped keeps its name.
+3. Join missing networks.
+4. Compare with what **Caddy says it runs**, not with a file: a program that was killed in between leaves nothing behind that way.
+   When it differs, give Caddy the new one, which checks it first.
+5. Look at the containers once more, and start again when they changed.
+6. Leave networks that no address needs any more.
 
 - **A configuration that Caddy refuses changes nothing.** Visitors keep the last good one, also after a restart of the gateway. `gateway
   status` says what was refused. *Proof:* a broken one is refused while requests go on, and the gateway starts again with the good one.
-- **Loading drops no visitor.** Tried: 150 requests during three reloads, all answered.
+- **Nothing of the data folder is mounted.** The configuration goes in through the input of a program in the container, and the last good
+  one is kept in a volume of the gateway. A container without rights over files cannot read the files of another user on Linux; on
+  a Mac it can, so a test there does not show it.
+- **Loading drops no request.** Tried: 150 requests during three reloads, all answered. **Open WebSockets are cut by a load**; they
+  get time to end by themselves first, and the guide says so. *Proof:* one is held open during a load that adds another name.
 - **One bad stack does not hold up the others:** its addresses are left as they were, and it is reported.
 - `serve` applies a change within seconds. Without `serve`, `orcargo gateway apply` does.
-- Nothing is loaded when nothing changed.
 
 ## When the app does not answer
 
-The gateway then gives a small page of its own: "This page is not available at the moment. Please try again in a few minutes", with
-status `503` and `Retry-After`. During an update of the stack it says that the app is being updated and will be back soon.
+The gateway then gives a small page of its own: "This page is not available at the moment. It should be back soon; please try again in
+a few minutes", with status `503`, `Retry-After` and `Cache-Control: no-store`. An app that takes the connection and does not begin its answer
+within 60 seconds gets the same page with `504`.
 
-**Nothing is switched on or off for this,** so nothing can be left on after a failed update: the page is what a visitor gets
-while no container takes the connection, and it is gone with the first that does. An error that the app itself sends is passed on as
-it is. The page names no stack, service or address of the inside. *Proof:* a stream of requests through an update that works and one that
-fails, with no `502` and no broken connection.
+**Nothing is switched on or off for this,** so nothing can be left on after a failed or killed update. For the same reason the page
+does not say that an update runs. It is what a visitor gets while no container takes the connection, and it is gone with the first
+that does. An error that the app itself sends is passed on as it is, and a request with a body is never sent a second time. The page names
+no stack, service or address of the inside.
+
+A request that is in work when its container stops is cut off; nobody in front can prevent that. *Proof:* a stream of new requests through
+an update that works and one that fails gets answers of the app or this page, and nothing else.
 
 ## Certificates
 
-- Caddy gets and renews them, from Let's Encrypt or ZeroSSL. They are in a volume of the gateway, which `gateway remove` keeps.
+- Caddy gets and renews them, from Let's Encrypt or ZeroSSL. They and their private keys are in a volume of the gateway, which `gateway
+  remove` keeps and the next `install` uses again. The guide says that it does not belong in a backup that others can read.
+- They are switched on for each public name by Orcargo, never by Caddy's own rule, which also makes a root certificate for local names.
 - **A name is given to Caddy only when it leads here.** Asking too early fails, and Let's Encrypt then refuses more tries for an hour. Until
   then the address "waits for DNS", and the page and `gateway status` show which record to make: `A shop.example.com → 203.0.113.7`.
-- Whether a name leads here: what the name resolves to is an address of this machine; or, behind a router, a request to
-  `http://<name>/.well-known/orcargo/<random>` comes back with what only our gateway knows. If neither can be told, it says "not
-  known" and a person may say "it does", with `gateway add --leads-here`.
+- **It leads here when every address the name has, `A` and `AAAA`, is public and leads here:** it is an address of this machine; or,
+  behind a router, a request to `http://<name>/.well-known/orcargo/<random>` comes back with what only our gateway knows. If neither can
+  be told, it says "not known", and a person may say "it does" with `gateway add --leads-here`, in the terminal only. If that is
+  wrong, it costs failed tries for that name.
+- **The question cannot be turned on the inside of a network.** It goes to exactly the public address that was judged, follows no redirect,
+  takes at most 5 seconds and 1 KB, and only yes or no is shown. One question for each name in a minute.
+- **One stack cannot use up the certificates of all:** at most 10 names that have none yet are given to Caddy in an hour. The rest wait and
+  say so.
 - Orcargo asks no service on the internet for its own address.
 - `status` and `watch` look at the certificate, as for `health.certificate` today.
 - *Proof:* a certificate authority for tests (Pebble) in a container gives one, refuses one, and renews one. A real name on a real server is
@@ -104,7 +141,9 @@ fails, with no `502` and no broken connection.
   control socket.
 - **Text in the configuration is never put together as text.** It is JSON, built from types that were read before. *Proof:* a test tries
   names and services with quotes, braces, newlines and `{env.…}`, which Caddy would replace.
-- What a visitor sends as `X-Forwarded-For` is not believed.
+- **A name that nobody has gets status `421` and no text.** By itself Caddy answers `200`, so a wrong name would look healthy.
+- What a visitor sends as `X-Forwarded-For`, `Forwarded`, `X-Real-IP` or `True-Client-IP` is not passed on. The guide warns that an app
+  now sees every visitor come from a private address, so a rule such as "trust the internal network" lets everybody in.
 - Caddy has no access log at first: it would hold addresses of visitors.
 
 ## Commands
@@ -115,6 +154,8 @@ fails, with no `502` and no broken connection.
 | `gateway status [--json]` | The gateway, and each address: works, waits for DNS, waits for a certificate, name taken, stack stopped. Changes nothing |
 | `gateway add <stack> <name> --service web --port 8080` | An address that is not in the settings file |
 | `gateway remove-address <name>` | Takes that one away |
+| `gateway give <name> <stack>` | Gives a free name to a stack that waits for it |
+| `gateway leave <stack>` | Leaves the networks of a stack until the next `apply`, so that Compose can change them |
 | `gateway apply` | What `serve` does by itself |
 | `gateway remove` | Stops it, leaves all networks. The volume with the certificates stays, and it says its name |
 
