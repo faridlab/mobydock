@@ -87,15 +87,15 @@ The rules for people, roles and keys, and the addresses of the API, are in [pane
 
 What a person gets, how the gateway reaches a stack, and the rules it keeps are in [addresses.md](addresses.md).
 
-- [ ] **4.1** Routes in `orcargo.yaml`; `check` reports a name that two stacks want. `core`
-- [ ] **4.2** On a laptop: `http://shop.localhost` for every stack, through one Caddy container that Orcargo sets up. A new
+- [x] **4.1** Routes in `orcargo.yaml`; `check` reports a name that two stacks want. `core`
+- [x] **4.2** On a laptop: `http://shop.localhost` for every stack, through one Caddy container that Orcargo sets up. A new
   configuration is checked before it is used, and the last good one is kept. `gateway`
   *Proof:* two stacks under names without ports; one stops and the other still answers; a broken route changes nothing.
 - [ ] **4.3** On a server: public names with certificates that renew themselves. The page says which DNS record is needed and
   waits for it. `gateway`
   *Proof:* a real server with a real name.
 - [ ] **4.4** Addresses on the page: add, remove, the state of each certificate. `page`
-- [ ] **4.5** Visitors see "back soon" while an update has the app stopped. It ends with the update, also a failed one. `gateway`
+- [x] **4.5** Visitors see "back soon" while an update has the app stopped. It ends with the update, also a failed one. `gateway`
 - [ ] **4.6** A stack that brings its own proxy keeps it; the guide says how to move to the shared one. `project`
 
 ## 0.7.0: apps from an image, a Compose file, or the catalogue

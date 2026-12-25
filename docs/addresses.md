@@ -61,7 +61,9 @@ Docker 27, Compose 5 and Caddy 2.11 on 2026-12-26; what follows comes from that.
   - *Proof:* a container in one stack that takes the names of another, also while that one is stopped, never gets its visitors.
 - **Stacks cannot reach each other through the gateway.** It has a network of its own with a fixed address, where the visitors come
   in, and listens on that address only. Passing on packets is off in its container. *Proof:* a container of one stack asks the
-  gateway for the name of another, on every address the gateway has, and gets no answer.
+  gateway for the name of another, on every address the gateway has, and gets no answer. Docker Desktop and the like let a
+  container reach what listens on the loopback address of the computer (`host.docker.internal`), the gateway's port included: on
+  such a computer the stacks are not kept apart from each other in this way.
 - A service with several containers gets the visitors spread over them. One on the network of the host cannot have an address, and
   `gateway status` says so.
 - A network that several stacks share is left only when no address needs it any more.
@@ -69,7 +71,10 @@ Docker 27, Compose 5 and Caddy 2.11 on 2026-12-26; what follows comes from that.
   well; the next `up` uses it again. But when the `networks:` of the Compose file changed, `up` stops the app, cannot make the network
   anew, and ends with an error: **the app stays stopped.** So an update, a rollback and a start by Orcargo leave the network first when
   the file asks for another one than there is, and `serve` joins it again. For a person's own `docker compose`, the guide and `gateway
-  status` name the error and `gateway leave <stack>`. *Proof:* an update that changes the network works.
+  status` name the error and `gateway leave <stack>`. An `up` that failed that way has already cut the containers off their network,
+  and every later `up` fails too: `docker compose down`, then `up`, repairs it. Before joining a network, the gateway asks Compose
+  (a dry run of `up`) whether it is about to make it anew, so `serve` does not join it again in between. *Proof:* an update that
+  changes the network works.
 
 ## How a change is applied
 

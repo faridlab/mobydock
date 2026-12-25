@@ -13,6 +13,8 @@ orcargo serve                          # keeps running
 Run it as the same user as `orcargo stacks add`: each user has a list of their own. A stack you add or remove counts within seconds, and so does a change in an `orcargo.yaml`. A change of the bot or the chat in the
 env file needs a restart. A stack that hangs or cannot be read does not stop the others.
 
+With a [gateway](addresses.md), `serve` also gives it what changed: a new name, or a container that was made again.
+
 ## The panel in the browser
 
 ![The list of stacks of a panel: one stack with a stopped service first, then one where everything is good](../images/panel.png)
