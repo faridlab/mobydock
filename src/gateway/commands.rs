@@ -40,10 +40,18 @@ fn find_ours(host: &dyn Machine, mark: &str) -> Result<Found, GatewayError> {
     }
     let volume = docker::volume(host).map_err(GatewayError::Docker)?;
     let network = docker::network(host).map_err(GatewayError::Docker)?;
-    for (kind, owner) in [("volume", &volume), ("network", &network)] {
+    // The network first: a gateway that was removed leaves its volume, and only that.
+    for (kind, owner, elsewhere) in [
+        (
+            "network",
+            &network,
+            GatewayError::Elsewhere as fn(String) -> GatewayError,
+        ),
+        ("volume", &volume, GatewayError::VolumeElsewhere),
+    ] {
         match owner.as_deref() {
             Some("") => return Err(GatewayError::Foreign(kind)),
-            Some(other) if other != mark => return Err(GatewayError::Elsewhere(other.to_owned())),
+            Some(other) if other != mark => return Err(elsewhere(other.to_owned())),
             _ => {}
         }
     }

@@ -119,7 +119,11 @@ fn only_gone(stderr: &str) -> bool {
     lines.peek().is_some()
         && lines.all(|line| {
             let line = line.to_ascii_lowercase();
-            line.contains("no such") || (line.contains("network ") && line.contains(" not found"))
+            // Not every "no such": a Docker that is not there says "no such file or directory".
+            ["no such object", "no such container", "no such network"]
+                .iter()
+                .any(|gone| line.contains(gone))
+                || (line.contains("network ") && line.contains(" not found"))
         })
 }
 
@@ -277,11 +281,19 @@ pub fn connect(machine: &dyn Machine, network: &str) -> Result<(), String> {
     output(machine, &args, CHANGE).map(drop)
 }
 
+/// Takes the gateway out of a network. That somebody else did so a moment before is no failure.
+///
 /// # Errors
-/// What Docker says.
+/// What Docker says, when the gateway is still in it or nobody can tell.
 pub fn disconnect(machine: &dyn Machine, network: &str) -> Result<(), String> {
     let args = ["network", "disconnect", "--", network, NAME];
-    output(machine, &args, CHANGE).map(drop)
+    let Err(why) = output(machine, &args, CHANGE) else {
+        return Ok(());
+    };
+    match networks(machine) {
+        Ok(joined) if !joined.iter().any(|one| one == network) => Ok(()),
+        _ => Err(why),
+    }
 }
 
 /// The configuration that the Caddy which runs says it has.
@@ -544,25 +556,37 @@ pub fn remove_network(machine: &dyn Machine) -> Result<(), String> {
 /// name is somebody else's, or when Docker does not say.
 #[must_use]
 pub fn joined(machine: &dyn Machine) -> Vec<String> {
+    networks(machine).unwrap_or_default()
+}
+
+/// The networks a gateway of Orcargo's is in; none when there is no such container.
+fn networks(machine: &dyn Machine) -> Result<Vec<String>, String> {
     let format = format!(
         "{{{{json (index .Config.Labels \"{MARK}\")}}}}\t{{{{range $name, $net := .NetworkSettings.Networks}}}}{{{{$name}}}},{{{{end}}}}"
     );
     let args = ["inspect", "--type", "container", "--format", &format, NAME];
-    let Ok(answer) = output(machine, &args, QUICK) else {
-        return Vec::new();
-    };
-    // A container without the label gives `""`.
-    let Some((mark, networks)) = answer.stdout.trim().split_once('\t') else {
-        return Vec::new();
-    };
-    if text(mark).is_none_or(|mark| mark.is_empty()) {
-        return Vec::new();
+    let answer = run(machine, &args, QUICK)?;
+    if !answer.success {
+        return if only_gone(&answer.stderr) {
+            Ok(Vec::new())
+        } else {
+            Err(said(&answer.stderr))
+        };
     }
-    networks
+    let (mark, networks) = answer
+        .stdout
+        .trim()
+        .split_once('\t')
+        .ok_or("cannot read the answer of docker inspect")?;
+    // A container without the label gives `""`.
+    if text(mark).is_none_or(|mark| mark.is_empty()) {
+        return Ok(Vec::new());
+    }
+    Ok(networks
         .split(',')
         .filter(|name| !name.is_empty() && *name != NAME)
         .map(str::to_owned)
-        .collect()
+        .collect())
 }
 
 /// The networks that Compose made for a project.
