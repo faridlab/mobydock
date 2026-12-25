@@ -1,0 +1,877 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AT_ONCE, request, sendWith } from "../api";
+import { Root } from "../Root";
+import { arrived, forgetArrival, takeCode } from "./arrival";
+import { ME_EVERY } from "./Panel";
+import { routeOf } from "./route";
+import type { Role } from "./session";
+
+type Give = unknown | ((body: unknown) => unknown);
+let server: Record<string, Give>;
+let asked: { what: string; body: unknown; bearer: string | undefined }[];
+
+const refused = (status: number, text: string, headers?: Record<string, string>) => () =>
+  new Response(text, { status, headers });
+
+const me = (role: Role, more: object = {}) => ({
+  id: 1,
+  name: "ann",
+  role,
+  authenticator: false,
+  must_set_up: false,
+  terminal_link_until: null,
+  sessions: [{ id: 1, made: 100, seen: 100, current: true }],
+  ...more,
+});
+
+const STACK = {
+  number: 3,
+  name: "shop",
+  environment: "dev",
+  version: "1.4.0",
+  can_update: true,
+  can_restore: false,
+};
+const REPORT = {
+  name: "shop",
+  environment: "dev",
+  outcome: "ok",
+  services: [
+    {
+      service: "app",
+      container: "shop-app-1",
+      version: "1.4.0",
+      state: "running",
+      health: "healthy",
+      since: "Up 3 days",
+      outcome: "ok",
+    },
+  ],
+  findings: [],
+};
+const PEOPLE = [
+  {
+    id: 1,
+    name: "ann",
+    role: "admin",
+    authenticator: false,
+    invited: false,
+    shut_out: false,
+    seen: 100,
+  },
+  {
+    id: 2,
+    name: "bob",
+    role: "owner",
+    authenticator: true,
+    invited: false,
+    shut_out: false,
+    seen: 100,
+  },
+  {
+    id: 3,
+    name: "cat",
+    role: "operator",
+    authenticator: false,
+    invited: false,
+    shut_out: false,
+    seen: 100,
+  },
+  {
+    id: 4,
+    name: "new.one",
+    role: "viewer",
+    authenticator: false,
+    invited: true,
+    shut_out: false,
+    seen: null,
+  },
+];
+
+beforeEach(() => {
+  // jsdom knows the element, not how it opens.
+  HTMLDialogElement.prototype.showModal ??= function show(this: HTMLDialogElement) {
+    this.open = true;
+  };
+  asked = [];
+  server = {
+    "GET hello": { mode: "people", setup: false },
+    "GET me": me("viewer"),
+    "GET stacks": [STACK],
+    "GET stacks/3/status": REPORT,
+    "GET stacks/3/usage": [],
+    "GET stacks/3/history": { attempts: [] },
+    "GET stacks/3/jobs": [],
+    "GET stacks/3/job": {
+      id: 0,
+      title: "",
+      started: 0,
+      finished: null,
+      running: false,
+      question: null,
+      lines: [],
+      next: 0,
+      problem: null,
+    },
+    "GET problems": [],
+    "GET activity": { entries: [], next: null, unread: [] },
+    "GET people": PEOPLE,
+    "GET keys": [],
+    "GET settings": { authenticator_required: false, would_stop: { people: 2, keys: 1 } },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      const path = url.replace("api/v1/", "").split("?")[0] ?? "";
+      const what = `${init.method} ${path}`;
+      const headers = init.headers as Record<string, string>;
+      if (init.method !== "GET") expect(headers["Content-Type"]).toBe("application/json");
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      asked.push({ what, body, bearer: headers.Authorization?.replace("Bearer ", "") });
+      const give = server[what];
+      if (give === undefined) return new Response("there is nothing here", { status: 404 });
+      const value = typeof give === "function" ? await give(body) : give;
+      return value instanceof Response ? value : new Response(JSON.stringify(value));
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  forgetArrival();
+  sendWith(null);
+  localStorage.clear();
+  history.replaceState(null, "", "/");
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+const click = (name: string | RegExp) => fireEvent.click(button(name));
+const none = (name: string | RegExp) => expect(screen.queryByRole("button", { name })).toBeNull();
+const type = (
+  label: string | RegExp,
+  value: string,
+  within_ = screen as Pick<typeof screen, "getByLabelText">,
+) => fireEvent.change(within_.getByLabelText(label), { target: { value } });
+const sent = (what: string) => asked.filter((one) => one.what === what);
+const dialog = () => within(screen.getAllByRole("dialog").at(-1) as HTMLElement);
+
+/** The page of somebody who signed in before, at an address. */
+async function signedIn(role: Role, at = "", more: object = {}) {
+  localStorage.setItem("orcargo.session", "s1");
+  server["GET me"] = me(role, more);
+  history.replaceState(null, "", `/${at}`);
+  render(<Root />);
+  await screen.findByRole("navigation", { name: "Menu" });
+}
+
+describe("which page", () => {
+  it("is the one with a key for orcargo web", async () => {
+    server["GET hello"] = { mode: "key", setup: false };
+    server["GET stacks"] = refused(401, "401 Unauthorized");
+    render(<Root />);
+    await screen.findByLabelText("Link or key");
+  });
+
+  it("asks to sign in for a panel, and says what to run when nobody has an account", async () => {
+    render(<Root />);
+    await screen.findByRole("button", { name: "Sign in" });
+    cleanup();
+    server["GET hello"] = { mode: "people", setup: true };
+    render(<Root />);
+    await screen.findByText("orcargo setup-link");
+    none("Sign in");
+  });
+});
+
+describe("signing in", () => {
+  const signIn = async () => {
+    render(<Root />);
+    await screen.findByLabelText("Name");
+    type("Name", "ann");
+    type("Password", "a long password");
+    click("Sign in");
+  };
+
+  it("asks for a code only when the server does, and keeps the session and the browser token", async () => {
+    server["POST session"] = (body: unknown) =>
+      (body as { code?: string }).code ? { token: "s1", device: "d1" } : { needs: "code" };
+    await signIn();
+    fireEvent.change(await screen.findByLabelText(/Code of/), { target: { value: "123 456" } });
+    click("Sign in");
+    await screen.findByRole("navigation", { name: "Menu" });
+    expect(sent("POST session")[1]?.body).toEqual({
+      name: "ann",
+      password: "a long password",
+      code: "123456",
+    });
+    expect({ ...localStorage }).toEqual({ "orcargo.session": "s1", "orcargo.device": "d1" });
+    expect(sent("GET me")[0]?.bearer).toBe("s1");
+  });
+
+  it("sends the browser token it kept", async () => {
+    localStorage.setItem("orcargo.device", "d0");
+    server["POST session"] = refused(401, "the name, the password or the code is wrong");
+    await signIn();
+    await screen.findByText("The name, the password or the code is wrong.");
+    expect(sent("POST session")[0]?.body).toMatchObject({ device: "d0" });
+  });
+
+  it("counts down the time to wait", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server["POST session"] = refused(429, "wait 3 seconds, then try again", { "Retry-After": "3" });
+    await signIn();
+    await screen.findByText(/Try again in 3 seconds/);
+    expect(button("Sign in").disabled).toBe(true);
+    const pass = async (times: number) => {
+      for (let step = 0; step < times; step += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(300));
+      }
+    };
+    await pass(7);
+    expect(screen.getByText(/Try again in 1 second\./)).toBeTruthy();
+    await pass(5);
+    expect(button("Sign in").disabled).toBe(false);
+  });
+
+  it("tries again by itself while the panel is busy, and tells that apart from a wrong password", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server["POST session"] = refused(503, "too many");
+    await signIn();
+    await screen.findByText("The panel is busy. Trying again…");
+    for (let step = 0; step < 20; step += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+    }
+    await screen.findByText(/Nothing was wrong with what you typed/);
+    expect(sent("POST session").length).toBeGreaterThan(3);
+    expect(screen.queryByText(/is wrong\./)).toBeNull();
+  });
+
+  it("is let in when the panel stops being busy", async () => {
+    let tries = 0;
+    server["POST session"] = () => {
+      tries += 1;
+      return tries < 2 ? new Response("busy", { status: 503 }) : { token: "s1", device: "d1" };
+    };
+    await signIn();
+    await screen.findByRole("navigation", { name: "Menu" }, { timeout: 4000 });
+  });
+});
+
+describe("a link", () => {
+  const arriveWith = async (hash: string) => {
+    history.replaceState(null, "", `/${hash}`);
+    takeCode();
+    expect(location.hash).toBe("");
+    render(<Root />);
+  };
+
+  it("makes the first account", async () => {
+    server["GET hello"] = { mode: "people", setup: true };
+    server["POST link/look"] = { kind: "first_owner", name: null, role: "owner" };
+    server["POST setup"] = { token: "s1", device: "d1" };
+    server["GET me"] = me("owner");
+    await arriveWith("#setup=abc");
+    await screen.findByRole("heading", { name: "Make the first account" });
+    type("Name", "ann");
+    type("Password", "a long password");
+    type("Password, once more", "a long password");
+    click("Make the account");
+    await screen.findByRole("navigation", { name: "Menu" });
+    expect(sent("POST setup")[0]?.body).toEqual({
+      code: "abc",
+      name: "ann",
+      password: "a long password",
+    });
+    expect(arrived()).toBeNull();
+    expect(JSON.stringify({ ...localStorage })).not.toContain("abc");
+  });
+
+  it("lets an invited person choose a password, twice the same", async () => {
+    server["POST link/look"] = { kind: "invitation", name: "vic", role: "viewer" };
+    server["POST link"] = { token: "s2", device: "d2" };
+    await arriveWith("#link=xyz");
+    await screen.findByText(/invited as vic, with the role of viewer/);
+    type("Password", "a long password");
+    type("Password, once more", "another long one!");
+    const again = screen.getByLabelText("Password, once more") as HTMLInputElement;
+    expect(again.validity.customError).toBe(true);
+    type("Password, once more", "a long password");
+    expect(again.validity.customError).toBe(false);
+    click("Save and sign in");
+    await screen.findByRole("navigation", { name: "Menu" });
+    expect(sent("POST link")[0]?.body).toEqual({ code: "xyz", password: "a long password" });
+  });
+
+  it("says what a reset ends", async () => {
+    server["POST link/look"] = { kind: "reset", name: "cat", role: "operator" };
+    await arriveWith("#link=xyz");
+    await screen.findByRole("heading", { name: "Choose a new password" });
+    expect(screen.getByText(/It ends your old password/)).toBeTruthy();
+  });
+
+  it("that was used by an answer which got lost says the password may be set", async () => {
+    server["POST link/look"] = { kind: "invitation", name: "vic", role: "viewer" };
+    server["POST link"] = refused(410, "this link does not work any more");
+    await arriveWith("#link=xyz");
+    await screen.findByLabelText("Password");
+    type("Password", "a long password");
+    type("Password, once more", "a long password");
+    click("Save and sign in");
+    await screen.findByText(/it may be set already/);
+    click("Go to sign-in");
+    await screen.findByRole("button", { name: "Sign in" });
+  });
+
+  it("that is dead says so and what to do", async () => {
+    server["POST link/look"] = refused(410, "this link does not work any more");
+    await arriveWith("#link=old");
+    await screen.findByRole("heading", { name: "This link does not work" });
+    expect(screen.getByText("orcargo reset-password")).toBeTruthy();
+    click("Go to sign-in");
+    await screen.findByRole("button", { name: "Sign in" });
+    cleanup();
+    await arriveWith("#setup=old");
+    await screen.findByText("orcargo setup-link");
+  });
+});
+
+describe("the menu and the roles", () => {
+  it.each([
+    ["viewer", false],
+    ["operator", false],
+    ["admin", true],
+    ["owner", true],
+  ] as const)("offers to a %s what it may", async (role, admin) => {
+    await signedIn(role);
+    const menu = within(screen.getByRole("navigation", { name: "Menu" }));
+    for (const name of ["Stacks", "Activity", "Problems", "My account"]) {
+      expect(menu.getByRole("link", { name })).toBeTruthy();
+    }
+    for (const name of ["People", "Settings"]) {
+      expect(menu.queryByRole("link", { name }) !== null).toBe(admin);
+    }
+    expect(screen.getByText(role)).toBeTruthy();
+    await screen.findByRole("link", { name: "shop dev" });
+    expect(screen.queryByRole("button", { name: /off the list/ }) !== null).toBe(admin);
+  });
+
+  it("does not open the people of others for an operator", async () => {
+    await signedIn("operator", "#/people");
+    await screen.findByText("Your role does not allow this");
+    expect(sent("GET people")).toEqual([]);
+  });
+
+  it("gives a viewer no button that changes a stack, and no logs", async () => {
+    server["GET stacks/3/jobs"] = [
+      {
+        id: 2,
+        title: "Stop everything",
+        started: 100,
+        finished: null,
+        running: true,
+        problem: null,
+      },
+    ];
+    await signedIn("viewer", "#/stacks/3/change/2");
+    await screen.findByText("shop-app-1");
+    await screen.findByText("Stop everything is running");
+    for (const name of [
+      "Start all",
+      "Stop all",
+      "Update…",
+      "Check",
+      "Show it",
+      "Log of shop-app-1",
+      "Stop shop-app-1",
+      "Restart shop-app-1",
+      /^Output of/,
+    ]) {
+      none(name);
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent("GET stacks/3/job")).toEqual([]);
+  });
+
+  it("gives an operator the buttons of a stack", async () => {
+    await signedIn("operator", "#/stacks/3");
+    await screen.findByText("shop-app-1");
+    for (const name of ["Start all", "Stop all", "Update…", "Check", "Log of shop-app-1"]) {
+      expect(button(name)).toBeTruthy();
+    }
+  });
+
+  it("takes the buttons away when the role is lowered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await signedIn("operator", "#/stacks/3");
+    await screen.findByText("shop-app-1");
+    server["GET me"] = me("viewer");
+    await act(() => vi.advanceTimersByTimeAsync(ME_EVERY));
+    await waitFor(() => none("Stop all"));
+    expect(screen.getByText("viewer")).toBeTruthy();
+  });
+
+  it("keeps the session when the panel cannot say who asks", async () => {
+    await signedIn("operator", "#/activity");
+    server["GET activity"] = refused(503, "the panel cannot say who you are at the moment");
+    click("Look again");
+    await screen.findByText("the panel cannot say who you are at the moment");
+    expect(localStorage.getItem("orcargo.session")).toBe("s1");
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeTruthy();
+  });
+
+  it("waits as told before it asks again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await signedIn("viewer");
+    server["GET me"] = refused(429, "too many at once", { "Retry-After": "40" });
+    const before = sent("GET me").length;
+    await act(() => vi.advanceTimersByTimeAsync(ME_EVERY));
+    expect(sent("GET me")).toHaveLength(before + 1);
+    await act(() => vi.advanceTimersByTimeAsync(ME_EVERY));
+    expect(sent("GET me")).toHaveLength(before + 1);
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(sent("GET me").length).toBeGreaterThan(before + 1);
+  });
+
+  it("asks nothing while its tab is hidden", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await signedIn("operator", "#/stacks/3");
+    await screen.findByText("shop-app-1");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const before = asked.length;
+    await act(() => vi.advanceTimersByTimeAsync(90_000));
+    expect(asked).toHaveLength(before);
+    hidden.mockRestore();
+  });
+
+  it("returns to sign-in when the session ends, and then to where the person was", async () => {
+    await signedIn("operator", "#/activity");
+    server["GET activity"] = refused(401, "401 Unauthorized");
+    click("Look again");
+    await screen.findByText("You are signed out");
+    expect(localStorage.getItem("orcargo.session")).toBeNull();
+    server["GET activity"] = { entries: [], next: null, unread: [] };
+    server["POST session"] = { token: "s2", device: "d2" };
+    type("Name", "ann");
+    type("Password", "a long password");
+    click("Sign in");
+    await screen.findByRole("heading", { name: "Activity" });
+    expect(location.hash).toBe("#/activity");
+  });
+
+  it("signs out", async () => {
+    server["DELETE session"] = {};
+    await signedIn("viewer");
+    click("Sign out");
+    await screen.findByRole("button", { name: "Sign in" });
+    expect(sent("DELETE session")[0]?.bearer).toBe("s1");
+    expect(localStorage.getItem("orcargo.session")).toBeNull();
+  });
+});
+
+describe("an important act", () => {
+  const takeOff = async (authenticator = false) => {
+    let confirmed = false;
+    server["DELETE stacks/3"] = () =>
+      confirmed ? {} : new Response('{"needs":"confirm"}', { status: 403 });
+    server["POST me/confirm"] = (body: unknown) => {
+      const given = body as { password: string; code?: string };
+      if (given.password !== "right password") return new Response("wrong", { status: 403 });
+      confirmed = true;
+      return {};
+    };
+    await signedIn("admin", "", { authenticator });
+    fireEvent.click(await screen.findByRole("button", { name: "Take shop dev off the list" }));
+    expect(screen.getByText(/Nothing of the stack is touched/)).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Take it off" }));
+    await screen.findByRole("dialog", { name: "Give your password again" });
+  };
+
+  it("asks for the password, and the code, and then does it once more", async () => {
+    await takeOff(true);
+    type("Password", "wrong password", dialog());
+    type(/Code of/, "123456", dialog());
+    fireEvent.click(dialog().getByRole("button", { name: "Go on" }));
+    await screen.findByText("Wrong.");
+    type("Password", "right password", dialog());
+    fireEvent.click(dialog().getByRole("button", { name: "Go on" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent("DELETE stacks/3")).toHaveLength(2);
+    expect(sent("POST me/confirm")[1]?.body).toEqual({
+      password: "right password",
+      code: "123456",
+    });
+  });
+
+  it("is not done when the person closes the question", async () => {
+    await takeOff();
+    fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Give your password again" })).toBeNull(),
+    );
+    expect(sent("DELETE stacks/3")).toHaveLength(1);
+  });
+
+  it("signs out when too many wrong ones ended the session", async () => {
+    await takeOff();
+    server["POST me/confirm"] = refused(401, "sign in again");
+    type("Password", "wrong password", dialog());
+    fireEvent.click(dialog().getByRole("button", { name: "Go on" }));
+    await screen.findByText("You are signed out");
+  });
+
+  it("counts down the wait", async () => {
+    await takeOff();
+    server["POST me/confirm"] = refused(429, "wait", { "Retry-After": "8" });
+    type("Password", "right password", dialog());
+    fireEvent.click(dialog().getByRole("button", { name: "Go on" }));
+    await screen.findByText(/Try again in 8 seconds/);
+  });
+});
+
+describe("many things to ask", () => {
+  it("are asked a few at a time", async () => {
+    let now = 0;
+    let most = 0;
+    const slow = async () => {
+      now += 1;
+      most = Math.max(most, now);
+      await new Promise((done) => setTimeout(done, 5));
+      now -= 1;
+      return new Response("{}");
+    };
+    vi.stubGlobal("fetch", vi.fn(slow));
+    await Promise.all(Array.from({ length: 20 }, () => request("me", "GET", "s1")));
+    expect(most).toBe(AT_ONCE);
+  });
+});
+
+describe("a required authenticator app", () => {
+  it("is all that can be done until it is set up", async () => {
+    server["POST me/authenticator"] = (body: unknown) => {
+      if (!(body as { code?: string }).code) {
+        return { secret: "ABCDEFGHIJKLMNOP", address: "otpauth://totp/orcargo:ann?secret=ABCD" };
+      }
+      server["GET me"] = me("admin", { authenticator: true });
+      return {};
+    };
+    localStorage.setItem("orcargo.session", "s1");
+    server["GET me"] = me("admin", { must_set_up: true });
+    render(<Root />);
+    await screen.findByRole("heading", { name: "Set up an authenticator app" });
+    expect(screen.queryByRole("navigation", { name: "Menu" })).toBeNull();
+    expect(sent("GET stacks")).toEqual([]);
+    click("Set up an authenticator app");
+    await screen.findByRole("img", { name: "Picture for your authenticator app" });
+    expect(screen.getByText("ABCD EFGH IJKL MNOP")).toBeTruthy();
+    type(/Code of/, "123456");
+    click("Finish");
+    await screen.findByRole("navigation", { name: "Menu" });
+    expect(sent("POST me/authenticator")[1]?.body).toEqual({ code: "123456" });
+  });
+
+  it("is led to when an answer says so", async () => {
+    await signedIn("viewer", "#/activity");
+    server["GET me"] = me("viewer", { must_set_up: true });
+    server["GET activity"] = refused(403, '{"needs":"authenticator"}');
+    click("Look again");
+    await screen.findByRole("heading", { name: "Set up an authenticator app" });
+  });
+});
+
+describe("people", () => {
+  it("offers to an admin only what it may, and nothing about themselves", async () => {
+    await signedIn("admin", "#/people");
+    await screen.findByRole("listitem", { name: "cat" });
+    for (const name of ["ann", "bob"]) {
+      expect(within(screen.getByRole("listitem", { name })).queryByRole("button")).toBeNull();
+    }
+    expect(
+      within(screen.getByRole("listitem", { name: "cat" })).getAllByRole("button"),
+    ).toHaveLength(4);
+    expect(button("New link for new.one")).toBeTruthy();
+    click("Change the role of cat");
+    expect(
+      dialog()
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["viewer", "operator"]);
+  });
+
+  it("offers to an owner every role for every other person", async () => {
+    server["GET me"] = me("owner");
+    await signedIn("owner", "#/people");
+    await screen.findByRole("listitem", { name: "bob" });
+    expect(button("Remove bob")).toBeTruthy();
+    click("Change the role of bob");
+    expect(dialog().getAllByRole("option")).toHaveLength(4);
+  });
+
+  it("invites, and shows the link once", async () => {
+    server["POST people"] = { id: 5, code: "c0de" };
+    await signedIn("admin", "#/people");
+    click("Invite somebody…");
+    type("Name", "vic", dialog());
+    type("Role", "operator", dialog());
+    fireEvent.click(dialog().getByRole("button", { name: "Invite" }));
+    const link = (await screen.findByLabelText("Link")) as HTMLInputElement;
+    expect(link.value).toBe(`${location.origin}/#link=c0de`);
+    expect(screen.getByText(/works once, for 3 days/)).toBeTruthy();
+    expect(sent("POST people")[0]?.body).toEqual({ name: "vic", role: "operator" });
+    fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+    expect(screen.queryByLabelText("Link")).toBeNull();
+    expect(JSON.stringify({ ...localStorage })).not.toContain("c0de");
+  });
+
+  it("changes a role, makes a reset link, shuts out and removes", async () => {
+    server["PATCH people/3"] = {};
+    server["POST people/3/link"] = { code: "r3set" };
+    server["POST people/3/shut-out"] = {};
+    server["DELETE people/3"] = {};
+    await signedIn("admin", "#/people");
+    await screen.findByRole("listitem", { name: "cat" });
+    const go = async (open: string, yes: string, what: string) => {
+      click(open);
+      fireEvent.click(dialog().getByRole("button", { name: yes }));
+      await waitFor(() => expect(sent(what)).toHaveLength(1));
+    };
+    await go("Change the role of cat", "Change", "PATCH people/3");
+    await go("Reset link for cat", "Make the link", "POST people/3/link");
+    expect(await screen.findByText(/for 30 minutes, and is shown only now/)).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+    await go("Shut out cat", "Shut out", "POST people/3/shut-out");
+    await go("Remove cat", "Remove", "DELETE people/3");
+  });
+});
+
+describe("my account", () => {
+  const KEY = {
+    id: 9,
+    person: 1,
+    person_name: "ann",
+    name: "ci",
+    role: "viewer",
+    made: 1,
+    ends: 2,
+    used: null,
+  };
+
+  it("changes the password and offers to end the keys that stay", async () => {
+    server["POST me/password"] = { keys: [KEY] };
+    server["GET keys"] = [KEY];
+    server["DELETE keys/9"] = {};
+    await signedIn("operator", "#/account");
+    type("Password of now", "the old password");
+    type("New password", "a new long password");
+    type("New password, once more", "a new long password");
+    click("Change the password");
+    await screen.findByText(/Your key still works: ci/);
+    expect(sent("POST me/password")[0]?.body).toEqual({
+      old: "the old password",
+      new: "a new long password",
+    });
+    click("End the key ci of ann");
+    fireEvent.click(dialog().getByRole("button", { name: "End it" }));
+    await waitFor(() => expect(sent("DELETE keys/9")).toHaveLength(1));
+  });
+
+  it("makes a key that is shown once, and lets a viewer make none", async () => {
+    server["POST keys"] = { id: 9, key: "orc_secret", ends: 1802592000 };
+    await signedIn("operator", "#/account");
+    click("Make a key…");
+    type("Name", "ci", dialog());
+    type("Role", "operator", dialog());
+    type("Works for (days)", "30", dialog());
+    fireEvent.click(dialog().getByRole("button", { name: "Make it" }));
+    expect(((await screen.findByLabelText("Key")) as HTMLInputElement).value).toBe("orc_secret");
+    expect(sent("POST keys")[0]?.body).toEqual({ name: "ci", role: "operator", days: 30 });
+    cleanup();
+    await signedIn("viewer", "#/account");
+    await screen.findByText("A viewer cannot make keys.");
+    none("Make a key…");
+  });
+
+  it("signs out elsewhere, and tells of a link made in the terminal", async () => {
+    server["DELETE me/sessions"] = {};
+    await signedIn("viewer", "#/account", {
+      terminal_link_until: 1800000000,
+      sessions: [
+        { id: 1, made: 1, seen: 1, current: true },
+        { id: 2, made: 1, seen: 1, current: false },
+      ],
+    });
+    expect(screen.getByText("A link made in a terminal for you still works")).toBeTruthy();
+    click("Sign out everywhere else");
+    fireEvent.click(dialog().getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(sent("DELETE me/sessions")).toHaveLength(1));
+  });
+
+  it("takes the authenticator app away", async () => {
+    server["DELETE me/authenticator"] = {};
+    await signedIn("viewer", "#/account", { authenticator: true });
+    click("Take it away…");
+    fireEvent.click(dialog().getByRole("button", { name: "Take it away" }));
+    await waitFor(() => expect(sent("DELETE me/authenticator")).toHaveLength(1));
+  });
+});
+
+describe("settings", () => {
+  it("says first how many an authenticator requirement stops", async () => {
+    server["PATCH settings"] = { stopped: { people: 2, keys: 1 } };
+    await signedIn("owner", "#/settings", { authenticator: true });
+    await screen.findByText(/Requiring one stops 2 people and 1 key/);
+    click("Require it…");
+    expect(sent("PATCH settings")).toEqual([]);
+    expect(dialog().getByText(/This stops 2 people and 1 key at once/)).toBeTruthy();
+    fireEvent.click(dialog().getByRole("button", { name: "Require it" }));
+    await waitFor(() =>
+      expect(sent("PATCH settings")[0]?.body).toEqual({ authenticator_required: true }),
+    );
+  });
+
+  it("can only be read by an admin, and not be required by an owner without an app", async () => {
+    await signedIn("admin", "#/settings");
+    await screen.findByText("Only an owner can change this.");
+    none("Require it…");
+    cleanup();
+    await signedIn("owner", "#/settings");
+    await screen.findByText(/requiring one would stop you too/);
+    expect(button("Require it…").disabled).toBe(true);
+  });
+});
+
+describe("problems and activity", () => {
+  const watch = (more: object) => ({
+    number: 3,
+    name: "shop",
+    environment: "dev",
+    watch: "on",
+    looked: 100,
+    waiting: 0,
+    problems: [],
+    ...more,
+  });
+
+  it("marks the menu, and says since when and what waits", async () => {
+    server["GET problems"] = [
+      watch({ waiting: 2, problems: [{ label: "jobs", since: 100, detail: "not running" }] }),
+    ];
+    await signedIn("viewer", "#/problems");
+    await screen.findByText("not running");
+    expect(screen.getByRole("link", { name: /Problems.*1.*problem/ })).toBeTruthy();
+    expect(screen.getByText(/2 messages wait/)).toBeTruthy();
+    expect(screen.getByText("Fix this")).toBeTruthy();
+  });
+
+  it.each([
+    [{ watch: "off" }, "Not known"],
+    [{ watch: "unset", looked: null }, "Not watched"],
+    [{ watch: "behind" }, "Old"],
+    [{ watch: "paused" }, "Not known"],
+    [{ looked: null }, "Not known"],
+    [{}, "No problem"],
+  ])("never shows the unknown as well: %o", async (more, word) => {
+    server["GET problems"] = [watch(more)];
+    await signedIn("viewer", "#/problems");
+    await screen.findByText(word);
+    if (word !== "No problem") expect(screen.queryByText("No problem")).toBeNull();
+  });
+
+  const job = {
+    source: "job",
+    at: 100,
+    by: { kind: "person", id: 1, name: "ann" },
+    stack: 3,
+    name: "shop",
+    environment: "dev",
+    job: 7,
+    title: "Start everything",
+    finished: 101,
+    running: false,
+    problem: null,
+  };
+
+  it("tells who did what on which stack, opens the change, and loads more", async () => {
+    server["GET activity"] = {
+      entries: [
+        job,
+        {
+          source: "panel",
+          at: 99,
+          by: null,
+          what: "wrong_try",
+          about: "a name nobody has",
+          person: "",
+        },
+      ],
+      next: "99.0.0.1",
+      unread: [],
+    };
+    await signedIn("operator", "#/activity");
+    await screen.findByText("Somebody unknown gave a wrong password or code for a name nobody has");
+    expect(screen.getByRole("link", { name: /^Open Start everything/ }).getAttribute("href")).toBe(
+      "#/stacks/3/change/7",
+    );
+    server["GET activity"] = {
+      entries: [
+        {
+          source: "version",
+          at: 50,
+          by: { kind: "key", id: 1, name: "ci", person_id: 1, person: "ann" },
+          stack: 3,
+          name: "shop",
+          environment: "dev",
+          change: "update",
+          from: "1.0",
+          to: "1.1",
+          finished: 60,
+          ending: "failed",
+          message: "it broke",
+          job: null,
+        },
+      ],
+      next: null,
+      unread: [],
+    };
+    click("Show older");
+    await screen.findByText("Update from 1.0 to 1.1");
+    expect(screen.getByText(/The key “ci” of ann/)).toBeTruthy();
+    expect(screen.getByText("it broke")).toBeTruthy();
+    expect(screen.getByText("Start everything")).toBeTruthy();
+    none("Show older");
+  });
+
+  it("opens no output for a viewer", async () => {
+    server["GET activity"] = { entries: [job], next: null, unread: [] };
+    await signedIn("viewer", "#/activity");
+    await screen.findByText("Start everything");
+    expect(screen.queryByRole("link", { name: /^Open/ })).toBeNull();
+  });
+
+  it("opens a change at its address", async () => {
+    server["GET stacks/3/job"] = {
+      id: 7,
+      title: "Start everything",
+      started: 100,
+      finished: 101,
+      running: false,
+      question: null,
+      lines: ["done it"],
+      next: 1,
+      problem: null,
+    };
+    await signedIn("operator", "#/stacks/3/change/7");
+    await screen.findByRole("dialog", { name: "Start everything" });
+    await screen.findByText("done it");
+  });
+});
+
+it("reads where it is from the address", () => {
+  expect(routeOf("")).toEqual({ screen: "stacks" });
+  expect(routeOf("#/stacks/3/change/7")).toEqual({ screen: "stack", number: 3, change: 7 });
+  expect(routeOf("#/stacks/x")).toEqual({ screen: "stacks" });
+  expect(routeOf("#/account")).toEqual({ screen: "account" });
+});

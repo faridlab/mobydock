@@ -3,11 +3,19 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ToneChip } from "@/components/desk/ToneChip";
 import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
-import { type Attempt, api, type JobHead, type Order, problemOf, type Stack } from "./api";
+import {
+  type Attempt,
+  api,
+  type Job,
+  type JobHead,
+  type Order,
+  problemOf,
+  type Stack,
+} from "./api";
 import { JobWindow } from "./JobWindow";
 import { LogWindow } from "./LogWindow";
 import s from "./page.module.css";
-import { Button, Mark, Window } from "./parts";
+import { Button, Mark, moment, Window } from "./parts";
 import { type Report, type Service, summary } from "./report";
 import { useLook } from "./useLook";
 
@@ -15,8 +23,6 @@ import { useLook } from "./useLook";
 export const EVERY = 30_000;
 
 const clock = (at: Date) => at.toLocaleTimeString([], { hour12: false });
-const moment = (seconds: number) =>
-  new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 type Open =
   | { what: "job"; only?: number }
@@ -31,17 +37,39 @@ export function StackView({
   number,
   stack,
   onChange,
+  mayOperate = true,
+  change,
+  onChangeClosed,
 }: {
   number: number;
   stack: Stack;
   onChange: () => void;
+  /** False for who may only look: nothing that changes the stack is offered, and no text of programs. */
+  mayOperate?: boolean;
+  /** A change to show at once, by its number. */
+  change?: number;
+  onChangeClosed?: () => void;
 }) {
   const status = useLook(() => api.status(number), EVERY);
   const usage = useLook(() => api.usage(number), EVERY);
   const history = useLook(() => api.history(number), EVERY);
-  const job = useLook(() => api.job(number, Number.MAX_SAFE_INTEGER), 5_000);
+  // A viewer may not read one change, only the list of them.
+  const job = useLook<Pick<Job, "running" | "title" | "question">>(
+    () =>
+      mayOperate
+        ? api.job(number, Number.MAX_SAFE_INTEGER)
+        : api.jobs(number).then((all) => {
+            const one = all.find((head) => head.running);
+            return { running: one !== undefined, title: one?.title ?? "", question: null };
+          }),
+    5_000,
+  );
   const activity = useLook(() => api.jobs(number), EVERY);
-  const [open, setOpen] = useState<Open | null>(null);
+  const [chosen, setOpen] = useState<Open | null>(
+    change === undefined ? null : { what: "job", only: change },
+  );
+  // A window of something the role no longer allows closes by itself.
+  const open = mayOperate ? chosen : null;
   const [problem, setProblem] = useState<string | null>(null);
 
   const report = status.seen?.value;
@@ -111,28 +139,32 @@ export function StackView({
           <Button onClick={lookAgain} disabled={status.looking}>
             {status.looking ? "Looking…" : "Look again"}
           </Button>
-          <Button onClick={() => setOpen({ what: "check" })}>Check</Button>
-          <Button onClick={() => void begin({ do: "start_all" })} disabled={!mayStart}>
-            Start all
-          </Button>
-          <Button
-            disabled={held}
-            onClick={() =>
-              setOpen({
-                what: "sure",
-                order: { do: "stop_all" },
-                title: `Stop all of ${stack.name}, ${stack.environment}?`,
-                text: "Nobody can use it until you start it again. The containers and their data stay.",
-                yes: "Stop all",
-              })
-            }
-          >
-            Stop all
-          </Button>
-          {stack.can_update ? (
-            <Button tone="main" disabled={held} onClick={() => setOpen({ what: "update" })}>
-              Update…
-            </Button>
+          {mayOperate ? (
+            <>
+              <Button onClick={() => setOpen({ what: "check" })}>Check</Button>
+              <Button onClick={() => void begin({ do: "start_all" })} disabled={!mayStart}>
+                Start all
+              </Button>
+              <Button
+                disabled={held}
+                onClick={() =>
+                  setOpen({
+                    what: "sure",
+                    order: { do: "stop_all" },
+                    title: `Stop all of ${stack.name}, ${stack.environment}?`,
+                    text: "Nobody can use it until you start it again. The containers and their data stay.",
+                    yes: "Stop all",
+                  })
+                }
+              >
+                Stop all
+              </Button>
+              {stack.can_update ? (
+                <Button tone="main" disabled={held} onClick={() => setOpen({ what: "update" })}>
+                  Update…
+                </Button>
+              ) : null}
+            </>
           ) : null}
         </div>
       </div>
@@ -140,7 +172,11 @@ export function StackView({
       {running && open?.what !== "job" ? (
         <Callout
           title={`${job.seen?.value.title ?? "A change"} is running`}
-          action={<Button onClick={() => setOpen({ what: "job" })}>Show it</Button>}
+          action={
+            mayOperate ? (
+              <Button onClick={() => setOpen({ what: "job" })}>Show it</Button>
+            ) : undefined
+          }
         >
           {job.seen?.value.question ? "It waits for your answer." : null}
         </Callout>
@@ -160,7 +196,7 @@ export function StackView({
           tone="bad"
           title={`The ${last.kind === "install" ? "first start" : last.kind} to ${last.to} did not finish`}
           action={
-            last.kind === "install" ? null : (
+            last.kind === "install" || !mayOperate ? null : (
               <Button disabled={held} onClick={() => setOpen({ what: "rollback", last })}>
                 Go back to {last.kind === "update" ? last.from : last.to}…
               </Button>
@@ -169,7 +205,8 @@ export function StackView({
         >
           {last.message || "It was interrupted."}
           <br />
-          Update again or go back; until then nothing can be started by hand.
+          {mayOperate ? "Update again or go back" : "An operator can update again or go back"}, and
+          until then nothing can be started by hand.
         </Callout>
       ) : null}
 
@@ -188,6 +225,7 @@ export function StackView({
                   }
                   mayStart={mayStart}
                   mayStop={!held}
+                  mayOperate={mayOperate}
                   onLog={() => setOpen({ what: "log", name: one.container })}
                   onAct={(what) => {
                     const name = one.container || one.service;
@@ -225,7 +263,7 @@ export function StackView({
                 <JobRow
                   key={one.id}
                   one={one}
-                  onOutput={() => setOpen({ what: "job", only: one.id })}
+                  onOutput={mayOperate ? () => setOpen({ what: "job", only: one.id }) : undefined}
                 />
               ))}
             </ul>
@@ -235,7 +273,10 @@ export function StackView({
           title="Versions"
           flush
           actions={
-            last?.kind === "update" && last.ending === "succeeded" && stack.can_update ? (
+            mayOperate &&
+            last?.kind === "update" &&
+            last.ending === "succeeded" &&
+            stack.can_update ? (
               <Button disabled={held} onClick={() => setOpen({ what: "rollback", last })}>
                 Go back to {last.from}…
               </Button>
@@ -265,7 +306,10 @@ export function StackView({
           key={open.only}
           stack={number}
           only={open.only}
-          onClose={() => setOpen(null)}
+          onClose={() => {
+            setOpen(null);
+            onChangeClosed?.();
+          }}
           onEnd={() => {
             // Reading an old one changes nothing.
             if (open.only !== undefined) return;
@@ -308,6 +352,7 @@ function ServiceRow({
   usage,
   mayStart,
   mayStop,
+  mayOperate,
   onLog,
   onAct,
 }: {
@@ -315,6 +360,7 @@ function ServiceRow({
   usage: { cpu: string; memory: string } | undefined;
   mayStart: boolean;
   mayStop: boolean;
+  mayOperate: boolean;
   onLog: () => void;
   onAct: (what: "start" | "stop" | "restart") => void;
 }) {
@@ -354,12 +400,12 @@ function ServiceRow({
               </a>
             ))
           : null}
-        {one.container ? (
+        {one.container && mayOperate ? (
           <Button aria-label={`Log of ${name}`} onClick={onLog}>
             Log
           </Button>
         ) : null}
-        {up ? (
+        {!mayOperate ? null : up ? (
           <>
             <Button
               aria-label={`Restart ${name}`}
@@ -407,7 +453,7 @@ const ENDINGS = {
   open: { word: "Not finished", tone: "crit" },
 } as const;
 
-function JobRow({ one, onOutput }: { one: JobHead; onOutput: () => void }) {
+function JobRow({ one, onOutput }: { one: JobHead; onOutput?: () => void }) {
   const [word, tone] = one.running
     ? (["Running", "warn"] as const)
     : one.problem === null
@@ -424,11 +470,13 @@ function JobRow({ one, onOutput }: { one: JobHead; onOutput: () => void }) {
         <span className={s.name}>{one.title}</span>
         <span className={s.quiet}>{moment(one.started)}</span>
       </span>
-      <span className={s.actions}>
-        <Button aria-label={`Output of ${one.title}, ${moment(one.started)}`} onClick={onOutput}>
-          Output
-        </Button>
-      </span>
+      {onOutput ? (
+        <span className={s.actions}>
+          <Button aria-label={`Output of ${one.title}, ${moment(one.started)}`} onClick={onOutput}>
+            Output
+          </Button>
+        </span>
+      ) : null}
     </li>
   );
 }

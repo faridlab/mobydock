@@ -69,10 +69,67 @@ export class Refused extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** How long to wait before the next try, when the answer says so. */
+    readonly retryAfter: number | null = null,
   ) {
     super(message);
   }
+
+  /** What has to happen first, when a refusal says so. */
+  get needs(): "confirm" | "authenticator" | null {
+    if (this.status !== 403) return null;
+    if (this.message === '{"needs":"confirm"}') return "confirm";
+    return this.message === '{"needs":"authenticator"}' ? "authenticator" : null;
+  }
 }
+
+export type Method = "GET" | "POST" | "PATCH" | "DELETE";
+
+/**
+ * How many requests of this page are on the way at a time. The server takes eight of one person, over every
+ * tab, and a few are left for the others.
+ */
+export const AT_ONCE = 5;
+let underWay = 0;
+const queue: (() => void)[] = [];
+
+/** One request. Without a bearer it is for one of the addresses that are for nobody. */
+export async function request(path: string, method: Method, bearer: string | null, body?: unknown) {
+  // A place that is given up goes straight to the one who waited longest.
+  if (underWay >= AT_ONCE) await new Promise<void>((go) => queue.push(go));
+  else underWay += 1;
+  try {
+    return await sendOne(path, method, bearer, body);
+  } finally {
+    const next = queue.shift();
+    if (next) next();
+    else underWay -= 1;
+  }
+}
+
+function sendOne(path: string, method: Method, bearer: string | null, body: unknown) {
+  return fetch(`api/v1/${path}`, {
+    method,
+    headers: {
+      ...(bearer === null ? {} : { Authorization: `Bearer ${bearer}` }),
+      // Orcargo takes a change only as JSON, which another website cannot send without asking.
+      ...(method === "GET" ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+  });
+}
+
+export async function answerOf<T>(answer: Response): Promise<T> {
+  if (!answer.ok) {
+    const wait = Number(answer.headers.get("Retry-After"));
+    throw new Refused(answer.status, await answer.text(), wait > 0 ? wait : null);
+  }
+  return (await answer.json()) as T;
+}
+
+/** How a request is sent: with the key of `orcargo web`, or with the session of a person. */
+export type Sender = <T>(path: string, method: Method, body?: unknown) => Promise<T>;
 
 const KEEP = "orcargo.key";
 let key = "";
@@ -107,25 +164,29 @@ function keep(): void {
   }
 }
 
-async function ask<T>(path: string, body?: unknown): Promise<T> {
-  const answer = await fetch(`api/v1/${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    // Only characters a header can hold, or the browser would refuse to ask at all.
-    headers: {
-      Authorization: `Bearer ${key.replace(/[^0-9a-f]/gi, "")}`,
-      // Orcargo takes a change only as JSON, which another website cannot send without asking.
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: "no-store",
-  });
+async function withKey<T>(path: string, method: Method, body?: unknown): Promise<T> {
+  // Only characters a header can hold, or the browser would refuse to ask at all.
+  const answer = await request(path, method, key.replace(/[^0-9a-f]/gi, ""), body);
   if (answer.status === 401 && kept() && kept() !== key) {
     key = kept();
-    return ask(path, body);
+    return withKey(path, method, body);
   }
-  if (!answer.ok) throw new Refused(answer.status, await answer.text());
+  const value = await answerOf<T>(answer);
   keep();
-  return (await answer.json()) as T;
+  return value;
+}
+
+let sender: Sender = withKey;
+
+/** Chooses who the requests are from; without one, whoever holds the key. */
+export function sendWith(given: Sender | null): void {
+  sender = given ?? withKey;
+}
+
+export const send: Sender = (path, method, body) => sender(path, method, body);
+
+function ask<T>(path: string, body?: unknown): Promise<T> {
+  return send<T>(path, body === undefined ? "GET" : "POST", body);
 }
 
 export const api = {
@@ -144,9 +205,16 @@ export const api = {
     ask<object>(`stacks/${stack}/reply`, { job, question, yes }),
 };
 
+/** The person closed the question for their password, so nothing was sent again. */
+export class Cancelled extends Error {}
+
 /** A sentence for the person, whatever went wrong. */
 export function problemOf(error: unknown): string {
-  return error instanceof Refused
-    ? error.message
-    : "Orcargo gives no answer. Is it still running, and the SSH tunnel open?";
+  if (error instanceof Cancelled) return "Nothing was done: your password was not given.";
+  if (!(error instanceof Refused)) {
+    return "Orcargo gives no answer. Is it still running, and the SSH tunnel open?";
+  }
+  if (error.needs === "confirm") return "Give your password again, then repeat this.";
+  if (error.needs === "authenticator") return "Set up an authenticator app first.";
+  return error.message;
 }

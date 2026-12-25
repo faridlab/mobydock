@@ -27,6 +27,9 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
   const busy = useRef(false);
   const more = useRef(false);
   const gone = useRef(false);
+  /** Until when the server asked not to be asked again. */
+  const held = useRef(0);
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const run = useCallback(async () => {
     if (busy.current) {
@@ -45,6 +48,15 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
         setLook({ seen: { value, at: new Date() }, problem: null, status: null, looking: false });
       } catch (error) {
         if (gone.current) return;
+        if (error instanceof Refused && error.retryAfter) {
+          held.current = Date.now() + error.retryAfter * 1000;
+          clearTimeout(later.current);
+          // Asked again by itself when the time is over, when the page is in view.
+          later.current = setTimeout(() => {
+            if (!document.hidden) void run();
+          }, error.retryAfter * 1000);
+          more.current = false;
+        }
         setLook((was) => ({
           seen: was.seen,
           problem: problemOf(error),
@@ -60,7 +72,7 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
     gone.current = false;
     busy.current = false;
     const inView = () => {
-      if (!document.hidden && !busy.current) void run();
+      if (!document.hidden && !busy.current && Date.now() >= held.current) void run();
     };
     void run();
     const timer = every === null ? undefined : setInterval(inView, every);
@@ -68,6 +80,7 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
     return () => {
       gone.current = true;
       clearInterval(timer);
+      clearTimeout(later.current);
       document.removeEventListener("visibilitychange", inView);
     };
   }, [run, every]);

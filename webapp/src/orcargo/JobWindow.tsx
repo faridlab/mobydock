@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Callout } from "@/components/page/Callout";
-import { api, type Job, problemOf } from "./api";
+import { api, type Job, problemOf, Refused } from "./api";
 import s from "./page.module.css";
 import { Button, Lines, Window } from "./parts";
 
@@ -36,6 +36,12 @@ export function JobWindow({
     let after = 0;
     let id = -1;
     const ask = async () => {
+      // Nothing is asked while nobody looks.
+      if (document.hidden) {
+        timer = setTimeout(ask, JOB_EVERY);
+        return;
+      }
+      let wait = JOB_EVERY;
       try {
         const now = await api.job(stack, after, only);
         if (gone) return;
@@ -59,8 +65,9 @@ export function JobWindow({
       } catch (error) {
         if (gone) return;
         setProblem(problemOf(error));
+        if (error instanceof Refused && error.retryAfter) wait = error.retryAfter * 1000;
       }
-      timer = setTimeout(ask, JOB_EVERY);
+      timer = setTimeout(ask, wait);
     };
     void ask();
     return () => {

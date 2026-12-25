@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ToneChip } from "@/components/desk/ToneChip";
 import s from "./page.module.css";
 import { OUTCOMES, type Outcome } from "./report";
@@ -31,9 +31,14 @@ export function Window({
 }) {
   const box = useRef<HTMLDialogElement>(null);
   const label = useId();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = box.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      dialog.querySelector<HTMLElement>("[data-first]")?.focus();
+    }
+    // Closing before it leaves the page puts the keyboard back where it was.
+    return () => dialog?.close?.();
   }, []);
   return (
     <dialog
@@ -80,5 +85,38 @@ export function Lines({ label, children }: { label: string; children: ReactNode 
     >
       {children}
     </section>
+  );
+}
+
+/** A moment that the API gives in seconds since 1970. */
+export const moment = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+/** Something to take away from the page, with a button that copies it. */
+export function Copy({ label, value }: { label: string; value: string }) {
+  const [done, setDone] = useState<string | null>(null);
+  const box = useRef<HTMLInputElement>(null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setDone("Copied.");
+    } catch {
+      box.current?.select();
+      setDone("The browser did not allow it. The text is selected: copy it yourself.");
+    }
+  };
+  return (
+    <div className={s.field}>
+      <label className={s.field}>
+        <span>{label}</span>
+        <input ref={box} readOnly value={value} onFocus={(event) => event.target.select()} />
+      </label>
+      <div className={s.actions}>
+        <Button onClick={() => void copy()}>Copy</Button>
+        <span className={s.quiet} role="status">
+          {done}
+        </span>
+      </div>
+    </div>
   );
 }

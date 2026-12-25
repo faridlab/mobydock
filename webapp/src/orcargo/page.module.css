@@ -166,7 +166,8 @@
 .row .actions {
   justify-content: flex-end;
 }
-.page .empty {
+.page .empty,
+.content .empty {
   padding: 0 20px 20px;
   color: var(--bb-text);
 }
@@ -336,4 +337,206 @@
 .why {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The panel: a menu beside the screen, above it on a narrow one. */
+.shell {
+  display: flex;
+  align-items: flex-start;
+  min-height: 100dvh;
+}
+.side {
+  position: sticky;
+  top: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 216px;
+  flex-direction: column;
+  gap: 16px;
+  height: 100dvh;
+  padding: 24px 14px 18px;
+  overflow: auto;
+  border-right: 1px solid var(--bb-border);
+  background: var(--bb-surface);
+}
+.side p,
+.content p {
+  margin: 0;
+}
+.brand {
+  padding: 0 10px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.menuButton {
+  display: none;
+}
+.menu {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+}
+.menuList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--bb-r-ctl);
+  color: var(--bb-text);
+  text-decoration: none;
+}
+.item:hover {
+  background: var(--bb-row-hover);
+}
+.item[aria-current] {
+  border-color: var(--bb-border-strong);
+  background: var(--bb-surface-sunken);
+  color: var(--bb-ink);
+  font-weight: 600;
+}
+.count {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--bb-bad-fill);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 10px;
+  overflow-wrap: anywhere;
+}
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+}
+.content:focus {
+  outline: none;
+}
+.stackLink {
+  color: var(--bb-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.alertLink,
+.back {
+  color: var(--bb-accent);
+}
+.note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 20px 16px;
+}
+.secret {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--bb-border-strong);
+  border-radius: var(--bb-r-ctl);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.field input[readonly] {
+  background: var(--bb-surface-sunken);
+}
+.item:focus-visible,
+.stackLink:focus-visible,
+.alertLink:focus-visible,
+.back:focus-visible,
+.field select:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+@media (max-width: 719px) {
+  .shell {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .side {
+    position: static;
+    flex: none;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    height: auto;
+    padding: 10px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--bb-border);
+  }
+  .menuButton {
+    display: inline-flex;
+    min-height: 40px;
+  }
+  .menu {
+    display: none;
+    flex-basis: 100%;
+  }
+  .menu[data-open] {
+    display: flex;
+  }
+  .content {
+    padding: 20px 14px 40px;
+  }
+  .note {
+    padding-inline: 16px;
+  }
+}
+
+/* A window is outside the page when nothing around it sets this. */
+.window p {
+  margin: 0;
+}
+
+/* The forms before signing in are as wide as their column. */
+.keyForm > form,
+.keyForm > div:not(.actions) {
+  width: 100%;
+}
+.row .actions:empty {
+  display: none;
 }
