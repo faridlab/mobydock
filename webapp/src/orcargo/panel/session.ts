@@ -94,10 +94,15 @@ export const personSender: Sender = <T>(path: string, method: Method, body?: unk
 /** How long a sign-in or a link is tried again by itself while the panel is busy. */
 const BUSY_FOR = 15_000;
 
-/** Tries again while the answer is that the panel is busy, and says so meanwhile. */
+/**
+ * Tries again while the panel is busy, and says so meanwhile: it answers 503, or under load drops the request
+ * of a stranger without an answer. With `crowded`, "too many at once" is tried again too; never for what holds
+ * a password, as a wrong one has to be waited for by the person.
+ */
 export async function whileBusy<T>(
   work: () => Promise<T>,
   busy: (is: boolean) => void,
+  crowded = false,
 ): Promise<T> {
   const until = Date.now() + BUSY_FOR;
   for (;;) {
@@ -106,8 +111,13 @@ export async function whileBusy<T>(
       busy(false);
       return value;
     } catch (error) {
-      const again = error instanceof Refused && error.status === 503;
-      const wait = again ? (error.retryAfter ?? 2) * 1000 : 0;
+      const refused = error instanceof Refused ? error : null;
+      const again =
+        error instanceof TypeError ||
+        refused?.status === 503 ||
+        (crowded && refused?.status === 429 && refused.retryAfter !== null);
+      // A dropped request costs the panel almost nothing and is over at once, so it is sent again soon.
+      const wait = again ? (refused?.retryAfter ?? 1) * 1000 : 0;
       if (!again || Date.now() + wait > until) {
         busy(false);
         throw error;
@@ -125,6 +135,9 @@ export async function whileBusy<T>(
 export function signInProblem(error: unknown): string {
   if (error instanceof Refused && error.status === 503) {
     return "The panel is busy. Nothing was wrong with what you typed: try again.";
+  }
+  if (error instanceof TypeError) {
+    return "No answer from the panel: it may be busy, or not running. Is the SSH tunnel open? Nothing was wrong with what you typed: try again.";
   }
   const text = problemOf(error);
   return text.charAt(0).toUpperCase() + text.slice(1) + (/[.?!]$/.test(text) ? "" : ".");

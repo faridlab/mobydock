@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AT_ONCE, request, sendWith } from "../api";
+import { ABOUT_ONE_STACK, AT_ONCE, request, sendWith } from "../api";
 import { Root } from "../Root";
 import { arrived, forgetArrival, takeCode } from "./arrival";
 import { ME_EVERY } from "./Panel";
@@ -567,6 +567,32 @@ describe("many things to ask", () => {
     vi.stubGlobal("fetch", vi.fn(slow));
     await Promise.all(Array.from({ length: 20 }, () => request("me", "GET", "s1")));
     expect(most).toBe(AT_ONCE);
+    most = 0;
+    await Promise.all(
+      ["status", "usage", "history", "job", "jobs"].map((what) =>
+        request(`stacks/3/${what}`, "GET", "s1"),
+      ),
+    );
+    expect(most).toBe(ABOUT_ONE_STACK);
+  });
+
+  it("sends an order before the questions that wait", async () => {
+    const sent: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        sent.push(url.replace("api/v1/stacks/3/", ""));
+        await new Promise((done) => setTimeout(done, 5));
+        return new Response("{}");
+      }),
+    );
+    await Promise.all([
+      ...["status", "usage", "history", "jobs"].map((what) =>
+        request(`stacks/3/${what}`, "GET", "s1"),
+      ),
+      request("stacks/3/act", "POST", "s1", {}),
+    ]);
+    expect(sent).toEqual(["status", "usage", "act", "history", "jobs"]);
   });
 });
 
@@ -1016,5 +1042,51 @@ describe("the list and the page of a stack", () => {
     expect(screen.getAllByText(/1\.1 did not start/)).toHaveLength(1);
     expect(button("Go back to 1.0…")).toBeTruthy();
     expect(button(/^Output of Update from 1.0 to 1.1/)).toBeTruthy();
+  });
+});
+
+describe("a panel under load", () => {
+  it("waits out too many at once about a stack without a word, and says it when it stays", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server["GET stacks/3/status"] = refused(429, "this stack answers slowly", {
+      "Retry-After": "5",
+    });
+    await signedIn("operator", "#/stacks/3");
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(sent("GET stacks/3/status").length).toBeGreaterThan(1);
+    expect(screen.queryByText(/answers slowly/)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByText("this stack answers slowly")).toBeTruthy();
+  });
+
+  it("tries a sign-in again when it was dropped without an answer", async () => {
+    let tries = 0;
+    server["POST session"] = () => {
+      tries += 1;
+      if (tries < 2) throw new TypeError("Failed to fetch");
+      return { token: "s1", device: "d1" };
+    };
+    server["GET me"] = me("viewer");
+    render(<Root />);
+    await screen.findByRole("button", { name: "Sign in" });
+    type("Name", "ann");
+    type("Password", "a long password");
+    click("Sign in");
+    await screen.findByRole("navigation", { name: "Menu" }, { timeout: 4000 });
+  });
+
+  it("asks nothing about a stack that was just taken off", async () => {
+    server["DELETE stacks/3"] = {};
+    await signedIn("admin", "#/stacks/3");
+    await screen.findByText("shop-app-1");
+    // The list is read again slowly: the old one still names the stack.
+    server["GET stacks"] = () => new Promise(() => {});
+    click("Take off the list…");
+    fireEvent.click(dialog().getByRole("button", { name: "Take it off" }));
+    await screen.findByRole("heading", { name: "Stacks" });
+    const before = asked.filter((one) => one.what.includes("stacks/3")).length;
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(asked.filter((one) => one.what.includes("stacks/3")).length).toBe(before);
+    expect(screen.queryByRole("link", { name: "shop dev" })).toBeNull();
   });
 });

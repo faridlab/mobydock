@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ToneChip } from "@/components/desk/ToneChip";
 import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
@@ -55,6 +55,7 @@ export function Stacks({
                   stack={one}
                   alerts={problems?.find((watch) => watch.number === one.number)?.problems.length}
                   onRank={onRank}
+                  onGone={stacks.again}
                 />
               ))}
           </ul>
@@ -79,10 +80,12 @@ function StackRow({
   stack,
   alerts,
   onRank,
+  onGone,
 }: {
   stack: Stack;
   alerts: number | undefined;
   onRank: (number: number, rank: number) => void;
+  onGone: () => void;
 }) {
   const unusable = stack.problem !== undefined;
   const status = useLook(
@@ -91,6 +94,12 @@ function StackRow({
   );
   const report = status.seen?.value;
   const old = status.problem !== null;
+  // Somebody else took it off the list: read the list again, so that its row goes.
+  const gone = useRef(onGone);
+  gone.current = onGone;
+  useEffect(() => {
+    if (status.status === 404) gone.current();
+  }, [status.status]);
   const rank = unusable || alerts ? BROKEN : report && !old ? RANK[report.outcome] : UNKNOWN;
   useEffect(() => onRank(stack.number, rank), [onRank, stack.number, rank]);
   return (
@@ -169,10 +178,12 @@ export function StackPage({
   me,
   route,
   stacks,
+  onTakenOff,
 }: {
   me: Me;
   route: Extract<Route, { screen: "stack" }>;
   stacks: Look<Stack[]>;
+  onTakenOff: (number: number) => void;
 }) {
   const stack = stacks.seen?.value.find((one) => one.number === route.number);
   const title = stack ? `${stack.name}, ${stack.environment}` : "Stack";
@@ -213,7 +224,7 @@ export function StackPage({
           key={stack.number}
           stack={stack}
           onDone={() => {
-            stacks.again();
+            onTakenOff(stack.number);
             go("stacks");
           }}
         />

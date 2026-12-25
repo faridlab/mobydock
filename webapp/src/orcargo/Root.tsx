@@ -4,7 +4,7 @@ import { App } from "./App";
 import { answerOf, problemOf, request, sendWith } from "./api";
 import s from "./page.module.css";
 import { Panel } from "./panel/Panel";
-import { personSender } from "./panel/session";
+import { personSender, whileBusy } from "./panel/session";
 import { Button } from "./parts";
 
 /** How often the page asks again while nobody answers. */
@@ -20,14 +20,18 @@ interface Hello {
 export function Root() {
   const [hello, setHello] = useState<Hello | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [tries, setTries] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `tries` asks once more
   useEffect(() => {
     let gone = false;
     let timer: ReturnType<typeof setTimeout>;
-    request("hello", "GET", null)
-      .then((answer) => answerOf<Hello>(answer))
+    whileBusy(
+      async () => answerOf<Hello>(await request("hello", "GET", null)),
+      (is) => !gone && setBusy(is),
+      true,
+    )
       .then((found) => {
         if (gone) return;
         sendWith(found.mode === "people" ? personSender : null);
@@ -59,7 +63,7 @@ export function Root() {
         </Callout>
       ) : (
         <p className={s.quiet} role="status">
-          One moment…
+          {busy ? "The panel is busy. Trying again…" : "One moment…"}
         </p>
       )}
     </main>

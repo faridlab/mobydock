@@ -308,6 +308,7 @@ Builds and backups will run the same way.
   half a minute later. What a panic says is not written, as it may hold a value of a setting.
 - **The page asks about one stack at most eight times at once,** so a stack whose programs hang cannot take every place.
   For people with accounts and their keys it is four, so that one hung stack does not take every place of one person.
+  The page asks about one stack at most twice at a time from one tab, so that a second tab has room.
 - **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with its accounts (`src/accounts/`): a
   bearer that starts with `orc_` is a key, anything else a session. Each request opens its own connection to the database, which
   costs about a tenth of a millisecond.

@@ -15,6 +15,8 @@ env file needs a restart. A stack that hangs or cannot be read does not stop the
 
 ## The panel in the browser
 
+![The list of stacks of a panel: one stack with a stopped service first, then one where everything is good](../images/panel.png)
+
 Sign in with your name and password, and the code of your authenticator app when you set one up.
 [People and keys](people.md) says how the first account is made and who may do what.
 
@@ -27,7 +29,7 @@ Sign in with your name and password, and the code of your authenticator app when
 | Settings | Whether an authenticator app is required of everybody. For admins to read, for owners to change |
 | My account | Your password, authenticator app, the places where you are signed in, and your keys for programs |
 
-Taking a stack off the list is on its line under Stacks, for admins and owners. Nothing of the stack is touched. Adding one is
+Taking a stack off the list is at the bottom of its page, for admins and owners. Nothing of the stack is touched. Adding one is
 done in a terminal only.
 
 **What could not be checked is never shown as good.** A stack that nobody watches says "Not known" or "Not watched" under

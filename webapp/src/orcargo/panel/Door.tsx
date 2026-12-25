@@ -154,6 +154,7 @@ export function Arrive({
     whileBusy(
       () => open<Look>("link/look", { code: arrival.code }),
       (is) => !gone && setBusy(is),
+      true,
     )
       .then((found) => !gone && setLook(found))
       .catch((error) => {

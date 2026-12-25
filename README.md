@@ -38,6 +38,10 @@ A `?` means Orcargo could not tell. It never shows that as good.
 
 ![The page of a stack: its services, the machine, and the buttons to update, stop and restart](docs/images/page.png)
 
+`orcargo serve` shows every stack of a machine to people who sign in, each with a role:
+
+![The list of stacks of a panel: one stack with a stopped service first, then one where everything is good](docs/images/panel.png)
+
 **It is young.** `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a real
 server. Rehearse with your own stack first.
 

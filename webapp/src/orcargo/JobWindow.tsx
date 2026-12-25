@@ -35,6 +35,7 @@ export function JobWindow({
     let timer: ReturnType<typeof setTimeout>;
     let after = 0;
     let id = -1;
+    let crowded = 0;
     const ask = async () => {
       // Nothing is asked while nobody looks.
       if (document.hidden) {
@@ -55,6 +56,7 @@ export function JobWindow({
         }
         id = now.id;
         after = now.next;
+        crowded = 0;
         setProblem(null);
         setJob(now);
         if (now.lines.length > 0) setLines((was) => [...was, ...now.lines]);
@@ -64,8 +66,10 @@ export function JobWindow({
         }
       } catch (error) {
         if (gone) return;
-        setProblem(problemOf(error));
         if (error instanceof Refused && error.retryAfter) wait = error.retryAfter * 1000;
+        // "Too many at once" passes by itself; it is said only when it does not.
+        const passing = error instanceof Refused && error.status === 429 && ++crowded <= 3;
+        if (!passing) setProblem(problemOf(error));
       }
       timer = setTimeout(ask, wait);
     };

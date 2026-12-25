@@ -73,6 +73,13 @@ export function StackView({
   const open = mayOperate ? chosen : null;
   const [problem, setProblem] = useState<string | null>(null);
 
+  // Somebody else took the stack off the list: the list is read again, and this page stops asking.
+  const listChanged = useRef(onChange);
+  listChanged.current = onChange;
+  useEffect(() => {
+    if (status.status === 404) listChanged.current();
+  }, [status.status]);
+
   const report = status.seen?.value;
   const services = report?.services ?? [];
   const attempts = history.seen?.value.attempts ?? [];

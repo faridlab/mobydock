@@ -11,6 +11,9 @@ export interface Look<T> {
   again: () => void;
 }
 
+/** How often in a row "too many at once" is only waited out, before the page says so. */
+const QUIET = 3;
+
 /**
  * Asks now and every `every` milliseconds while the page is in view. One question at a time; asking `again` during
  * a question asks once more after it, so what is shown is never from before that click.
@@ -30,6 +33,7 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
   /** Until when the server asked not to be asked again. */
   const held = useRef(0);
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const crowded = useRef(0);
 
   const run = useCallback(async () => {
     if (busy.current) {
@@ -45,6 +49,7 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
         if (gone.current) return;
         // Asked for again meanwhile: this answer may be from before a change.
         if (more.current) continue;
+        crowded.current = 0;
         setLook({ seen: { value, at: new Date() }, problem: null, status: null, looking: false });
       } catch (error) {
         if (gone.current) return;
@@ -56,6 +61,10 @@ export function useLook<T>(ask: () => Promise<T>, every: number | null): Look<T>
             if (!document.hidden) void run();
           }, error.retryAfter * 1000);
           more.current = false;
+          if (error.status === 429 && ++crowded.current <= QUIET) {
+            setLook((was) => ({ ...was, looking: false }));
+            continue;
+          }
         }
         setLook((was) => ({
           seen: was.seen,

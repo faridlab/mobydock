@@ -3,7 +3,7 @@ import { Callout } from "@/components/page/Callout";
 import { api, send } from "../api";
 import s from "../page.module.css";
 import { Button } from "../parts";
-import { useLook } from "../useLook";
+import { type Look, useLook } from "../useLook";
 import { Account } from "./Account";
 import { Activity } from "./Activity";
 import type { SignOut } from "./Panel";
@@ -43,8 +43,24 @@ export function Shell({
 }) {
   const route = useRoute();
   const [menu, setMenu] = useState(false);
-  const stacks = useLook(api.stacks, LIST_EVERY);
-  const problems = useLook(() => send<Watch[]>("problems", "GET"), LIST_EVERY);
+  const listed = useLook(api.stacks, LIST_EVERY);
+  const watched = useLook(() => send<Watch[]>("problems", "GET"), LIST_EVERY);
+  // What was taken off here is gone at once: until the lists are read again nothing asks about it.
+  const [takenOff, setTakenOff] = useState<number[]>([]);
+  const left = <T extends { number: number }>(look: Look<T[]>): Look<T[]> => ({
+    ...look,
+    seen: look.seen && {
+      ...look.seen,
+      value: look.seen.value.filter((one) => !takenOff.includes(one.number)),
+    },
+  });
+  const stacks = left(listed);
+  const problems = left(watched);
+  const onTakenOff = (number: number) => {
+    setTakenOff((was) => [...was, number]);
+    listed.again();
+    watched.again();
+  };
   const wrong = problems.seen?.value.reduce((sum, one) => sum + one.problems.length, 0) ?? 0;
   const admin = atLeast(me.role, "admin");
   const screens = (
@@ -74,7 +90,7 @@ export function Shell({
       </Callout>
     );
   } else if (route.screen === "stack") {
-    screen = <StackPage me={me} route={route} stacks={stacks} />;
+    screen = <StackPage me={me} route={route} stacks={stacks} onTakenOff={onTakenOff} />;
   } else if (route.screen === "activity") {
     screen = <Activity me={me} />;
   } else if (route.screen === "problems") {
