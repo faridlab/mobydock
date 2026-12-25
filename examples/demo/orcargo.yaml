@@ -1,0 +1,34 @@
+version: 1
+name: orcargo-demo
+
+environments:
+  demo:
+    compose_file: compose.yaml
+    env_file: .env
+    version_setting: APP_VERSION
+    check:
+      settings_example: env.example
+    health:
+      url: http://127.0.0.1:18737/health
+      wait: 1m
+    backup:
+      max_age: 26h
+      last_backup_command: cat backups/last-backup 2>/dev/null || { echo 'no backup yet' >&2; exit 1; }
+    install:
+      - docker compose build app
+      - docker compose up -d --wait db
+      - docker compose run --rm app /demo/migrate.sh
+      - docker compose up -d
+    update:
+      before_migrate:
+        - docker compose build app
+        - docker compose stop app
+        - ./backup.sh
+      migrate:
+        - docker compose run --rm app /demo/migrate.sh
+      after_migrate:
+        - docker compose up -d
+    rollback:
+      restore_database:
+        - docker compose stop app
+        - ./restore.sh

@@ -38,6 +38,11 @@ shop  production
 
 A `?` means Orcargo could not tell. It never shows that as good.
 
+## Try it
+
+[examples/demo](examples/demo/README.md) is a small stack to try an update on, one that works and one whose migration
+fails, in about five minutes.
+
 ## Install
 
 Until 0.4.0 is out, build it yourself; the [releases](https://github.com/faridlab/orcargo/releases) so far have an older name.

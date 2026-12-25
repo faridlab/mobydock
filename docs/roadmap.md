@@ -45,8 +45,8 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 - [x] **2.2** Releases built by CI as a draft, for Linux and Mac, with checksums and a proof of where they were built. `project`
 - [x] **2.3** `brew install`, and an install script that checks the checksum. `project`
 - [x] **2.4** `orcargo init` writes a first `orcargo.yaml` from what it sees in the Compose file. `core`
-- [ ] **2.5** A demo stack in `examples/`: an application, PostgreSQL, a migration, backup and restore. `project`
-- [ ] **2.6** CI runs the demo with real Docker, through every failure of an update. `project`
+- [x] **2.5** A demo stack in `examples/`: an application, PostgreSQL, a migration, backup and restore. `project`
+- [x] **2.6** CI runs the demo with real Docker, through every failure of an update. `project`
 - [x] **2.7** `CONTRIBUTING.md`, `SECURITY.md`, a code of conduct, forms for issues and pull requests, first tasks. `project`
 - [ ] **2.8** Documentation pages; the README becomes short. `project`
 - [x] **2.9** `orcargo config` checks the settings file alone, and editors get a schema for it. `core`

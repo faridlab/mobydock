@@ -9,6 +9,10 @@ break something, and says so here.
   the folder `.mobydock` (the history) to `.orcargo`, and `MOBYDOCK_` to `ORCARGO_` in your steps. Do it while no update runs. The page
   makes a new key.
 - The licence is now Apache 2.0.
+- A demo stack in `examples/demo`: an application, PostgreSQL, migrations, a backup and a restore, to try an update that
+  works and one that fails. `scripts/demo.sh` runs it through updates that work and fail, and every way back, and checks each result.
+- A version that stands alone in the env file, such as `APP_VERSION=1.4.0`, is no longer shown as `[hidden]` in the output
+  of steps and other programs.
 - `init` writes a first `orcargo.yaml` from the Compose files of a folder. It never writes over one, and copies no value of
   a setting into it.
 - `config` checks the settings file alone, without Docker or the env file, and `config --schema` prints a JSON schema for
