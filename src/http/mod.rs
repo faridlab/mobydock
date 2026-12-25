@@ -41,6 +41,8 @@ const LARGEST: usize = 16 * 1024;
 /// How many requests are answered at the same time. Without an end to it, a program that only opens
 /// connections would take the file handles that a running update needs.
 const MOST: usize = 32;
+/// How many of the [`MOST`] one person may hold, with all their keys and sessions together.
+const OF_ONE_PERSON: usize = 8;
 /// How many of those may be callers without the key, so that the rest stays free for the others.
 const STRANGERS: usize = 24;
 
@@ -56,15 +58,55 @@ pub fn listen(port: u16) -> io::Result<TcpListener> {
 ///
 /// It is asked for every request that carries `Authorization: Bearer`, on a thread where it may wait.
 pub trait Identity: Send + Sync + 'static {
+    /// Whether `bearer` looks like one that could be somebody's. What does not is refused before
+    /// any thread or database is used for it.
+    fn may_be(&self, _bearer: &str) -> bool {
+        true
+    }
+
     /// Who holds `bearer`, and what they may do now; nothing when it is nobody's.
-    fn who(&self, bearer: &str) -> Option<Caller>;
+    ///
+    /// # Errors
+    /// `Unknown` when that cannot be told now, which is not the same as nobody.
+    fn who(&self, bearer: &str) -> Result<Option<Caller>, Unknown>;
+
+    /// Whether a request to an address for nobody brings something that shows it is not a
+    /// stranger's, such as a link that waits or a browser that signed in before; and whose.
+    fn vouches(&self, _asked: ForNobody, _body: &str) -> Option<Vouched> {
+        None
+    }
 }
+
+/// An address for nobody that can be asked with something which shows it is not a stranger's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForNobody {
+    /// Signing in with a name and a password.
+    SignIn,
+    /// Making the first account.
+    Setup,
+    /// Seeing whose a link is.
+    LookAtLink,
+    /// Choosing a password with a link.
+    UseLink,
+}
+
+/// That a request to an address for nobody is not a stranger's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Vouched {
+    /// Whose it is; nobody's yet for a link that makes a new account.
+    pub person: Option<i64>,
+}
+
+/// Who asks cannot be told now.
+#[derive(Debug)]
+pub struct Unknown;
 
 /// The key of `orcargo web`: who has it may see and change the stacks.
 impl Identity for Key {
-    fn who(&self, bearer: &str) -> Option<Caller> {
-        self.is(bearer)
-            .then_some(Caller::new(Asker::WebKey, Role::Operator))
+    fn who(&self, bearer: &str) -> Result<Option<Caller>, Unknown> {
+        Ok(self
+            .is(bearer)
+            .then_some(Caller::new(Asker::WebKey, Role::Operator)))
     }
 }
 

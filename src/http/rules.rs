@@ -76,7 +76,6 @@ pub(crate) enum Endpoint {
     /// Answered by [`crate::panel::Panel`], which reads the address itself.
     Stacks,
     Hello,
-    Proof,
     Setup,
     SignIn,
     LookAtLink,
@@ -135,7 +134,6 @@ pub(crate) type Address = (Method, &'static str, Access, fn(i64) -> Endpoint);
 /// Every address.
 pub(crate) const ADDRESSES: &[Address] = &[
     (Method::GET, "hello", Access::Nobody, |_| Endpoint::Hello),
-    (Method::POST, "proof", Access::Nobody, |_| Endpoint::Proof),
     (Method::POST, "setup", Access::Nobody, |_| Endpoint::Setup),
     (Method::POST, "session", Access::Nobody, |_| {
         Endpoint::SignIn

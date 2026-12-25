@@ -10,8 +10,8 @@ orcargo setup-link     # or, beside a panel that runs already, such as a service
 ```
 
 Open the link in your browser and choose a name and a password of 12 characters or more. It works once, for 30 minutes. Run the
-command as the panel's user, with the same `ORCARGO_DATA`, and with `--port` when the panel does not listen on 7410. A link is
-shown in a terminal only, never in a pipe or a log; over SSH use `ssh -t`.
+command as the panel's user, with the same `ORCARGO_DATA`; it finds the running panel and its port there. A link is shown in a
+terminal only, never in a pipe or a log; over SSH use `ssh -t`.
 
 After that you sign in on the page. After a few wrong tries the next one has to wait, and the page counts the seconds down.
 Programs can do the same through the API, which [api.md](../api.md) describes.

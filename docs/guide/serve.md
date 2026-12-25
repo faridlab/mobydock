@@ -63,7 +63,7 @@ Homebrew leaves its folders so, and each administrator can use `sudo` anyway. `-
 when it became so later; such a program is then not started to ask for its version. Access lists beside the rights are not read.
 
 **Nobody sees the terminal of a service,** so make the first account with `orcargo setup-link`, as the same user as the service:
-`sudo orcargo setup-link` for the system service. When you installed with `ORCARGO_DATA` or `--port`, give them here too.
+`sudo orcargo setup-link` for the system service. When you installed with `ORCARGO_DATA`, give it here too.
 
 **Install as the user whose stacks it shows.** Each user has a list of their own: with `sudo` it is root's.
 

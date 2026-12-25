@@ -5,6 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::machine::Machine;
 use crate::people::{is_plain, SessionId};
@@ -53,6 +54,44 @@ impl Role {
             Self::Admin => other <= Self::Operator,
             Self::Operator | Self::Viewer => false,
         }
+    }
+}
+
+impl Asker {
+    /// The number of the person who asks, when it is one of the accounts or their key.
+    #[must_use]
+    pub(crate) fn person(&self) -> Option<i64> {
+        match self {
+            Self::Person { id, .. } => Some(*id),
+            Self::Key { person_id, .. } => Some(*person_id),
+            Self::Terminal { .. } | Self::WebKey => None,
+        }
+    }
+}
+
+/// Takes out of an answer for a key every name but those of its own person, wherever somebody is
+/// named. Names of people are for who is signed in; the numbers stay, so a key knows its own.
+pub(crate) fn without_other_names(answer: &mut Value, own: i64) {
+    match answer {
+        Value::Array(all) => all.iter_mut().for_each(|one| without_other_names(one, own)),
+        Value::Object(fields) => {
+            let number = |name| fields.get(name).and_then(Value::as_i64);
+            let names: &[&str] = match fields.get("kind").and_then(Value::as_str) {
+                Some("person") if number("id") != Some(own) => &["name"],
+                Some("key") if number("person_id") != Some(own) => &["name", "person"],
+                Some("terminal") => &["user"],
+                _ => &[],
+            };
+            for name in names {
+                if let Some(value) = fields.get_mut(*name) {
+                    *value = Value::String(String::new());
+                }
+            }
+            fields
+                .values_mut()
+                .for_each(|one| without_other_names(one, own));
+        }
+        _ => {}
     }
 }
 

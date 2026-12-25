@@ -7,6 +7,7 @@
     reason = "a panic here is the failure report"
 )]
 
+mod attacks;
 mod every;
 mod flows;
 mod shapes;
@@ -177,8 +178,16 @@ impl Drop for Server {
 struct Boxed(Box<dyn Identity>);
 
 impl Identity for Boxed {
-    fn who(&self, bearer: &str) -> Option<crate::asker::Caller> {
+    fn may_be(&self, bearer: &str) -> bool {
+        self.0.may_be(bearer)
+    }
+
+    fn who(&self, bearer: &str) -> Result<Option<crate::asker::Caller>, http::Unknown> {
         self.0.who(bearer)
+    }
+
+    fn vouches(&self, asked: http::ForNobody, body: &str) -> Option<http::Vouched> {
+        self.0.vouches(asked, body)
     }
 }
 

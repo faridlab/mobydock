@@ -50,7 +50,7 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/http/entry.rs`, `rules.rs`, `key.rs` | The one way in: the name, the origin, who asks, and who may call what |
 | `src/http/api.rs`, `assets.rs` | The routes under `/api/v1/`; the files of the page |
 | `src/panel.rs` | What the page asks and orders |
-| `src/accounts/`, `tests/accounts.rs` | The accounts of `serve`: who asks, the addresses about people, activity, and the proof to the terminal. `docs/api.md` shows its shapes, held by a test |
+| `src/accounts/`, `tests/accounts.rs` | The accounts of `serve`: who asks, the addresses about people, activity. `docs/api.md` shows its shapes, held by a test |
 | `src/serve.rs` | `serve`: reading the list again, and one thread that watches each stack |
 | `src/inherited.rs` | The socket that the system hands `serve` |
 | `src/service/`, `src/service_command.rs` | `service`: the files of systemd and launchd, and its command line |

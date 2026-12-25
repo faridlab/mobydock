@@ -343,8 +343,7 @@ fn the_same_again_does_nothing_and_a_new_port_replaces() {
     install(&host, &world, 7410).unwrap();
     assert!(world.active.get());
     world.told();
-    let person = install(&host, &world, 8000).unwrap();
-    assert!(person.shown.contains("orcargo setup-link --port 8000"));
+    install(&host, &world, 8000).unwrap();
     assert!(world.file(SOCKET).unwrap().contains("127.0.0.1:8000"));
     assert!(world.file(SERVICE).unwrap().contains("--port 8000"));
     assert!(world

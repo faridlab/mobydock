@@ -1,4 +1,4 @@
-//! Signing in and what follows, the proof to the terminal, the activity, and a flood of strangers.
+//! Signing in and what follows, the start of the panel, the activity, and a flood of strangers.
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{send, Folder, Member, World, OTHER, PASSWORD, T};
-use crate::accounts::{answers, Accounts};
+use crate::accounts::Accounts;
 use crate::asker::Asker;
 use crate::asker::Role::{Admin, Operator, Viewer};
 use crate::job::Jobs;
@@ -148,6 +148,21 @@ fn an_owner_without_an_authenticator_cannot_require_one() {
     );
 }
 
+fn says_hello(port: u16) -> bool {
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let mut answer = String::new();
+    write!(
+        stream,
+        "GET /api/v1/hello HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+    )
+    .is_ok()
+        && stream.read_to_string(&mut answer).is_ok()
+        && answer.starts_with("HTTP/1.1 200 ")
+}
+
 /// The whole `serve`, on a new socket over the data folder of the world. It goes on until the tests
 /// end.
 fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
@@ -172,7 +187,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
         if let Ok(done) = end.recv_timeout(Duration::from_millis(20)) {
             return Err(done.expect_err("the panel ended by itself"));
         }
-        if answers(&world.folder.data(), number) {
+        if says_hello(number) {
             return Ok(number);
         }
     }
@@ -207,6 +222,22 @@ fn a_panel_that_cannot_end_the_sessions_does_not_start() {
 }
 
 #[test]
+fn what_was_being_tried_when_the_panel_ended_is_over_at_the_next_start() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let database = rusqlite::Connection::open(world.folder.data().join(store::DATABASE)).unwrap();
+    // As a panel leaves it that is ended while it checks passwords.
+    database
+        .execute_batch("UPDATE sessions SET trying = 5")
+        .unwrap();
+    let body = json!({ "password": PASSWORD }).to_string();
+    let confirm = |port| send(port, "POST", "me/confirm", Some(&ann.token), &body).status;
+    assert_eq!(confirm(world.server.port), 503);
+    let next = serve_again(&world, serve::Port::System).unwrap();
+    assert_eq!(confirm(next), 200);
+}
+
+#[test]
 fn accounts_whose_secrets_cannot_be_opened_do_not_open() {
     let folder = Folder::new();
     let data = folder.data();
@@ -214,51 +245,6 @@ fn accounts_whose_secrets_cannot_be_opened_do_not_open() {
     std::fs::remove_file(data.join("secret.key")).unwrap();
     let error = Accounts::open(&data, 1, || T).err().unwrap().to_string();
     assert!(error.contains("is gone"), "{error}");
-}
-
-/// Answers every connection with what `answer` makes of the request.
-fn pretend_panel(answer: impl Fn(&str) -> String + Send + 'static) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut request = [0; 2048];
-            let read = stream.read(&mut request).unwrap_or(0);
-            let text = String::from_utf8_lossy(&request[..read]).into_owned();
-            drop(stream.write_all(answer(&text).as_bytes()));
-        }
-    });
-    port
-}
-
-#[test]
-fn only_the_panel_itself_passes_for_it() {
-    let world = World::empty();
-    let data = world.folder.data();
-    let real = world.server.port;
-    assert!(answers(&data, real));
-    let yes = pretend_panel(|_| {
-        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"proof\":\"AAAA\"}".to_owned()
-    });
-    assert!(!answers(&data, yes), "no key of its port");
-    // Another program passes the question on to the panel, which listens elsewhere.
-    let relay = pretend_panel(move |request| {
-        let mut panel = TcpStream::connect(("127.0.0.1", real)).unwrap();
-        panel.write_all(request.as_bytes()).unwrap();
-        let mut answer = String::new();
-        panel.read_to_string(&mut answer).unwrap();
-        answer
-    });
-    // Also when there is a key for that port, left by a panel that had it before.
-    std::fs::copy(
-        data.join(format!("panel-{real}.key")),
-        data.join(format!("panel-{relay}.key")),
-    )
-    .unwrap();
-    assert!(!answers(&data, relay));
-    let other = Folder::new();
-    assert!(!answers(&other.data(), real), "another data folder");
 }
 
 #[test]

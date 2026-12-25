@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use orcargo::accounts::{self, Accounts};
+use orcargo::accounts::Accounts;
 use orcargo::asker::Asker;
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
@@ -140,19 +140,12 @@ enum Command {
         port: u16,
     },
     /// Show the link that makes the first account of `serve`
-    SetupLink {
-        /// The port of `serve`
-        #[arg(long, default_value_t = http::PORT)]
-        port: u16,
-    },
+    SetupLink,
     /// For who is locked out of `serve`: end their password, sessions and keys, and show the link with
     /// which they choose a new password
     ResetPassword {
         /// The name they sign in with
         name: String,
-        /// The port of `serve`
-        #[arg(long, default_value_t = http::PORT)]
-        port: u16,
         /// Make this name the only one who gets in: everybody is shut out and needs a new link
         #[arg(long)]
         shut_out_others: bool,
@@ -490,6 +483,9 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
         let (listener, port) = listen(port)?;
         (listener, port, serve::Port::Own)
     };
+    // One panel for a data folder. Held until this program ends, and taken before anything is changed.
+    Store::create(&data)?;
+    let _alone = lock::panel(&data, port)?;
     // What a panic says may hold a value of a setting, so only its place is written.
     std::panic::set_hook(Box::new(|panic| {
         let place = panic
@@ -503,7 +499,7 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
     // In one write: what reads only the first line, and goes away, must not end the panel.
     print(&format!(
         "http://127.0.0.1:{port}, on this machine only, for the stacks of `orcargo stacks`.\n{}",
-        greeting(&accounts, port)?
+        greeting(&accounts)?
     ))?;
     let machine = |stack: &Stack| Local::new(stack.folder.clone());
     let options = serve::Options {
@@ -532,19 +528,15 @@ fn clock() -> impl Fn() -> u64 + Send + Sync {
 
 /// While nobody has an account, the start shows the link that makes the first one, to a terminal
 /// only: a log may be read by others.
-fn greeting(accounts: &Accounts, port: u16) -> anyhow::Result<String> {
+fn greeting(accounts: &Accounts) -> anyhow::Result<String> {
     if accounts.has_people()? {
         return Ok(String::new());
     }
     if !std::io::stdout().is_terminal() {
-        let option = if port == http::PORT {
-            String::new()
-        } else {
-            format!(" --port {port}")
-        };
-        return Ok(format!(
-            "Nobody has an account yet. Make the first one with `orcargo setup-link{option}` in a terminal.\n"
-        ));
+        return Ok(
+            "Nobody has an account yet. Make the first one with `orcargo setup-link` in a terminal.\n"
+                .to_owned(),
+        );
     }
     let by = Asker::at_terminal(&this_machine());
     let link = accounts.first_link(by.as_ref())?;
@@ -569,20 +561,25 @@ fn only_to_a_terminal() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The open store of a panel that runs.
-fn store_of_panel(data: &Path, port: u16) -> anyhow::Result<Store> {
-    Store::existing(data)?.ok_or_else(|| store::LinkError::NoPanel(port).into())
+/// The open store of the panel that runs on this data folder, and the port it listens on.
+fn store_of_panel(data: &Path) -> anyhow::Result<(Store, u16)> {
+    let stopped =
+        "the panel does not run on this data folder, so no link is made; start `orcargo serve`";
+    let store = Store::existing(data)?.context(stopped)?;
+    let port = lock::panel_port(data)?.context(stopped)?;
+    Ok((store, port))
 }
 
 /// `orcargo setup-link`.
-fn setup_link(port: u16) -> anyhow::Result<ExitCode> {
+fn setup_link() -> anyhow::Result<ExitCode> {
     only_to_a_terminal()?;
     let data = store::data_folder_here()?;
     let machine = this_machine();
+    let (mut store, port) = store_of_panel(&data)?;
     let link = store::setup_link(
-        &mut store_of_panel(&data, port)?,
+        &mut store,
         port,
-        |port| accounts::answers(&data, port),
+        |_| true,
         Asker::at_terminal(&machine).as_ref(),
         Moment(machine.now()),
     )?;
@@ -592,12 +589,12 @@ fn setup_link(port: u16) -> anyhow::Result<ExitCode> {
 
 /// `orcargo reset-password`. With `take_back`, everybody else is shut out; `Some(true)` does not
 /// ask first.
-fn reset_password(name: &str, port: u16, take_back: Option<bool>) -> anyhow::Result<ExitCode> {
+fn reset_password(name: &str, take_back: Option<bool>) -> anyhow::Result<ExitCode> {
     only_to_a_terminal()?;
     let name = Name::parse(name)?;
     let data = store::data_folder_here()?;
     let machine = this_machine();
-    let mut store = store_of_panel(&data, port)?;
+    let (mut store, port) = store_of_panel(&data)?;
     let mut terminal = Terminal::new(take_back == Some(true), &machine);
     if take_back.is_some()
         && !terminal.agrees(&format!(
@@ -616,7 +613,7 @@ fn reset_password(name: &str, port: u16, take_back: Option<bool>) -> anyhow::Res
         &mut store,
         &name,
         port,
-        |port| accounts::answers(&data, port),
+        |_| true,
         terminal.asker.as_ref(),
         Moment(machine.now()),
     )
@@ -642,14 +639,9 @@ fn reset_password(name: &str, port: u16, take_back: Option<bool>) -> anyhow::Res
         )?;
     }
     if !reset.other_owners.is_empty() {
-        let option = if port == http::PORT {
-            String::new()
-        } else {
-            format!(" --port {port}")
-        };
         print(&format!(
             "These owners can still sign in: {}. When one of them is not to be trusted, shut \
-             everybody else out with `orcargo reset-password {name} --shut-out-others{option}`.\n",
+             everybody else out with `orcargo reset-password {name} --shut-out-others`.\n",
             reset.other_owners.join(", ")
         ))?;
     }
@@ -916,13 +908,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             port,
         } => web(&stacks, env.as_deref(), port, open),
         Command::Serve { port } => serve_all(port),
-        Command::SetupLink { port } => setup_link(port),
+        Command::SetupLink => setup_link(),
         Command::ResetPassword {
             name,
-            port,
             shut_out_others,
             yes,
-        } => reset_password(&name, port, shut_out_others.then_some(yes)),
+        } => reset_password(&name, shut_out_others.then_some(yes)),
         Command::Service { action } => service_command::run(action),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {

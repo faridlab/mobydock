@@ -7,6 +7,7 @@ use crate::asker::Asker;
 use crate::history::{Ending, Kind};
 use crate::machine::Machine;
 use crate::panel::{Panel, StackChanges};
+use crate::people::Moment;
 use crate::store::{Activity, Number, What};
 use crate::text::ProgramText;
 use crate::version::Version;
@@ -87,6 +88,16 @@ impl At {
             id: parts.next()?.parse().ok()?,
         };
         parts.next().is_none().then_some(at)
+    }
+
+    /// Where the older entries of the panel itself begin: before this moment and number. They
+    /// stand below those of the stacks of the same moment.
+    pub(super) fn in_panel(self) -> (Moment, i64) {
+        let number = match self.source {
+            0 => i64::try_from(self.id).unwrap_or(i64::MAX),
+            _ => i64::MAX,
+        };
+        (Moment(self.time), number)
     }
 
     fn text(self) -> String {

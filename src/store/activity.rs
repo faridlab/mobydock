@@ -1,7 +1,7 @@
 //! What happened to the panel: signing in, and every change to people, keys and the list of stacks.
 //! Entries are only added. The oldest are removed when there are too many.
 
-use rusqlite::params;
+use rusqlite::{params, Row};
 use serde::Serialize;
 
 use super::{Change, Store, StoreError};
@@ -189,6 +189,29 @@ impl Change<'_> {
 }
 
 impl Store {
+    /// Like [`Store::activity`], by the time of each entry: those before this moment and number,
+    /// newest first. A clock that went back does not disturb the pages then.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn activity_older(
+        &self,
+        role: Role,
+        older: Option<(Moment, i64)>,
+        limit: u32,
+    ) -> Result<Vec<Activity>, StoreError> {
+        let people = role >= Role::Admin;
+        let (at, number) = older.unwrap_or((Moment(i64::MAX.unsigned_abs()), i64::MAX));
+        self.read_many(
+            "SELECT number, at, by, what, about, person FROM activity
+             WHERE (at < ?1 OR (at = ?1 AND number < ?2))
+                 AND (?3 OR what IN ('stack_added', 'stack_removed'))
+             ORDER BY at DESC, number DESC LIMIT ?4",
+            params![at, number, people, limit],
+            entry,
+        )
+    }
+
     /// What happened, newest first, as far as this role may see it (who is no admin sees only the
     /// entries about the list of stacks): at most `limit` entries, older
     /// than the number `before` when that is given.
@@ -207,24 +230,26 @@ impl Store {
              WHERE number < ?1 AND (?2 OR what IN ('stack_added', 'stack_removed'))
              ORDER BY number DESC LIMIT ?3",
             params![before.unwrap_or(i64::MAX), people, limit],
-            |row| {
-                let word: String = row.get(3)?;
-                let what = What::of(&word).ok_or(rusqlite::Error::InvalidQuery)?;
-                Ok(Activity {
-                    number: row.get(0)?,
-                    at: row.get(1)?,
-                    by: row
-                        .get::<_, Option<String>>(2)?
-                        .map(|by| serde_json::from_str(&by))
-                        .transpose()
-                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                    what,
-                    about: row.get(4)?,
-                    person: row.get(5)?,
-                })
-            },
+            entry,
         )
     }
+}
+
+fn entry(row: &Row<'_>) -> rusqlite::Result<Activity> {
+    let word: String = row.get(3)?;
+    let what = What::of(&word).ok_or(rusqlite::Error::InvalidQuery)?;
+    Ok(Activity {
+        number: row.get(0)?,
+        at: row.get(1)?,
+        by: row
+            .get::<_, Option<String>>(2)?
+            .map(|by| serde_json::from_str::<Asker>(&by))
+            .transpose()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+        what,
+        about: row.get(4)?,
+        person: row.get(5)?,
+    })
 }
 
 #[cfg(test)]

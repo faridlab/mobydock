@@ -78,8 +78,10 @@ where
     } = options;
     // Before the first request is answered: another program could have held the port while this one
     // was down, and received the sessions that browsers sent.
-    if let (Port::Own, Some(accounts)) = (port, &accounts) {
-        accounts.end_sessions().map_err(io::Error::other)?;
+    if let Some(accounts) = &accounts {
+        accounts
+            .start(port == Port::Own)
+            .map_err(io::Error::other)?;
     }
     let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
     let (stop, stopped) = mpsc::channel::<()>();

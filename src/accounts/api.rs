@@ -11,10 +11,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::activity::{self, At};
-use super::proof::Challenge;
 use super::{Accounts, WEB};
 use crate::asker::{Caller, Role};
-use crate::http::Endpoint;
+use crate::http::{Endpoint, ForNobody, Vouched};
 use crate::machine::Machine;
 use crate::panel::{refuse, shown_to, unknown, Panel, Refusal};
 use crate::people::{
@@ -203,6 +202,34 @@ pub(crate) struct Request<'a> {
     pub(crate) body: &'a str,
 }
 
+/// Whose link or browser a request to an address for nobody brings; nothing for a stranger. It only
+/// reads: the address judges again what it was given.
+pub(super) fn vouches(accounts: &Accounts, asked: ForNobody, body: &str) -> Option<Vouched> {
+    let link = |code: String| {
+        let (code, now) = (LinkCode::from(code), accounts.now());
+        // A database that cannot be read makes a stranger of everybody; the address says why.
+        let found = accounts.with(|store| store.link_waits(&code, now)).ok()??;
+        Some(Vouched {
+            person: found.map(|person| person.0),
+        })
+    };
+    match asked {
+        ForNobody::SignIn => {
+            let Login { name, device, .. } = serde_json::from_str(body).ok()?;
+            let device = DeviceToken::from(device?);
+            let found = accounts
+                .with(|store| store.known_browser(&name, &device))
+                .ok()??;
+            Some(Vouched {
+                person: Some(found.0),
+            })
+        }
+        ForNobody::LookAtLink => link(serde_json::from_str::<Look>(body).ok()?.code),
+        ForNobody::UseLink => link(serde_json::from_str::<Link>(body).ok()?.code),
+        ForNobody::Setup => link(serde_json::from_str::<Setup>(body).ok()?.code),
+    }
+}
+
 /// Answers an address that is not about one stack. Without accounts, this is `orcargo web`, which
 /// says hello and shows what happened to its stacks. Blocks the thread.
 pub(crate) fn answer<M: Machine + Sync>(
@@ -214,8 +241,11 @@ pub(crate) fn answer<M: Machine + Sync>(
     shown_to(role, || match (accounts, request.endpoint) {
         (Some(accounts), Endpoint::Activity) => {
             let before = before(request.query)?;
+            // Only what one page can show, and one more to know whether there are older ones.
+            let older = before.map(At::in_panel);
+            let limit = u32::try_from(activity::PAGE + 1).unwrap_or(u32::MAX);
             let own = accounts
-                .with(|store| Ok::<_, AccessError>(store.activity(role, None, u32::MAX)?))
+                .with(|store| Ok::<_, AccessError>(store.activity_older(role, older, limit)?))
                 .map_err(|error| refusal(&error))?;
             text(&activity::page(own, panel, before))
         }
@@ -346,14 +376,6 @@ impl Accounts {
                     mode: "people",
                     setup: !people,
                 })
-            }
-            Endpoint::Proof => {
-                let asked: Challenge = read(body)?;
-                let proof = self
-                    .proof
-                    .answer(&asked)
-                    .ok_or_else(|| bad(&"this is not a challenge"))?;
-                text(&proof)
             }
             Endpoint::Setup => self.setup(read(body)?),
             Endpoint::SignIn => self.sign_in(read(body)?),

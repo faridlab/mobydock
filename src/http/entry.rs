@@ -4,9 +4,10 @@
 //! that is added to it cannot be reached without both. The files of the page are public and are not in
 //! the router. All of that is decided from the headers; the body of who is not let in is never read.
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Body;
 use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -20,7 +21,7 @@ use tower::ServiceExt as _;
 
 use super::rules::{self, Access, Denied, Endpoint};
 use super::server::{Marks, Place};
-use super::{assets, Identity, LARGEST};
+use super::{assets, ForNobody, Identity, Unknown, Vouched, LARGEST, OF_ONE_PERSON};
 use crate::asker::Caller;
 
 /// Everything under this path is about the stacks, and needs to know who asks.
@@ -50,10 +51,62 @@ pub(crate) fn refused(status: StatusCode) -> Response<Body> {
     text(status, PLAIN, status.to_string())
 }
 
+/// How many places each person holds now.
+#[derive(Clone, Default)]
+struct Shares(Arc<Mutex<HashMap<i64, usize>>>);
+
+/// One place of one person, free again when dropped.
+pub(crate) struct Share {
+    shares: Shares,
+    person: i64,
+}
+
+impl Shares {
+    /// One more for this person; nothing when they hold as many as one may.
+    fn take(&self, person: i64) -> Option<Share> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = held.entry(person).or_default();
+        if *count >= OF_ONE_PERSON {
+            return None;
+        }
+        *count += 1;
+        Some(Share {
+            shares: self.clone(),
+            person,
+        })
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        let mut held = self.shares.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = held.get_mut(&self.person) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.person);
+            }
+        }
+    }
+}
+
+/// That a request is somebody's we know, with their place; held for as long as its work runs.
+pub(crate) struct Known {
+    _share: Option<Share>,
+}
+
+/// What may go on to the router.
+struct Admitted {
+    endpoint: Endpoint,
+    /// Nobody, at an address for nobody.
+    caller: Option<Caller>,
+    share: Option<Share>,
+}
+
 pub(crate) struct Entry {
     identity: Arc<dyn Identity>,
     port: u16,
     router: Router,
+    shares: Shares,
 }
 
 impl Entry {
@@ -62,11 +115,12 @@ impl Entry {
             identity,
             port,
             router,
+            shares: Shares::default(),
         }
     }
 
-    /// Answers a request. `whole` is told when there is nothing more to wait for from the client, and
-    /// `marks` says whether it is somebody we know.
+    /// Answers a request. `whole` is told when there is nothing more to wait for from the client,
+    /// `marks` says whether it is somebody we know, and `looked_up` is told when that was found out.
     ///
     /// An error closes the connection without an answer: the request was too large, broke off, or is
     /// not one at all.
@@ -76,6 +130,7 @@ impl Entry {
         place: Place,
         whole: &Notify,
         marks: &Marks,
+        looked_up: &Notify,
     ) -> io::Result<Response<Body>> {
         // Said to be too large: there is nothing to wait for.
         if request.body().size_hint().lower() > LARGEST as u64 {
@@ -85,18 +140,46 @@ impl Entry {
             whole.notify_one();
         }
         let (mut parts, body) = request.into_parts();
-        let (endpoint, caller) = match self.admit(&parts, marks).await {
+        let admitted = self.admit(&parts, marks).await;
+        looked_up.notify_one();
+        let Admitted {
+            endpoint,
+            caller,
+            mut share,
+        } = match admitted {
             Ok(admitted) => admitted,
-            Err(refusal) => return Ok(protected(refusal)),
+            Err(refusal) => {
+                // Looked up and about to be answered: it is not dropped in between. One that still
+                // sends can be, or it could keep its place without end.
+                if !body.is_end_stream() {
+                    marks.asked.store(false, Ordering::Relaxed);
+                }
+                return Ok(protected(refusal));
+            }
         };
+        marks.asked.store(false, Ordering::Relaxed);
         let body = Limited::new(body, LARGEST)
             .collect()
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?
             .to_bytes();
         whole.notify_one();
+        let mut known = caller.is_some().then(|| Known {
+            _share: share.take(),
+        });
+        if known.is_none() {
+            let vouched = self.vouched(endpoint, &body, marks).await;
+            looked_up.notify_one();
+            match vouched {
+                Ok(vouched) => known = vouched,
+                Err(refusal) => return Ok(protected(refusal)),
+            }
+        }
         if let Some(caller) = caller {
             parts.extensions.insert(caller);
+        }
+        if let Some(known) = known {
+            parts.extensions.insert(Arc::new(known));
         }
         parts.extensions.insert(endpoint);
         parts.extensions.insert(place);
@@ -108,13 +191,52 @@ impl Entry {
         Ok(protected(response))
     }
 
+    /// Whether an address for nobody is asked with something that shows it is not a stranger's, and
+    /// the place of its person. It is then kept like a request of somebody who signed in.
+    async fn vouched(
+        &self,
+        endpoint: Endpoint,
+        body: &[u8],
+        marks: &Marks,
+    ) -> Result<Option<Known>, Response<Body>> {
+        let asked = match endpoint {
+            Endpoint::SignIn => ForNobody::SignIn,
+            Endpoint::Setup => ForNobody::Setup,
+            Endpoint::LookAtLink => ForNobody::LookAtLink,
+            Endpoint::UseLink => ForNobody::UseLink,
+            _ => return Ok(None),
+        };
+        let Ok(body) = std::str::from_utf8(body) else {
+            return Ok(None);
+        };
+        let (identity, body) = (self.identity.clone(), body.to_owned());
+        marks.asked.store(true, Ordering::Relaxed);
+        let vouched = tokio::task::spawn_blocking(move || identity.vouches(asked, &body))
+            .await
+            .ok()
+            .flatten();
+        let known = match vouched {
+            None => Ok(None),
+            Some(Vouched { person: None }) => Ok(Some(Known { _share: None })),
+            Some(Vouched {
+                person: Some(person),
+            }) => match self.shares.take(person) {
+                Some(share) => Ok(Some(Known {
+                    _share: Some(share),
+                })),
+                None => Err(too_many()),
+            },
+        };
+        marks
+            .let_in
+            .store(matches!(known, Ok(Some(_))), Ordering::Relaxed);
+        marks.asked.store(false, Ordering::Relaxed);
+        known
+    }
+
     /// What may go on to the router, and who asks for it: nobody, at an address for nobody. Everybody
     /// else gets their whole answer here: a file of the page, or why not.
-    async fn admit(
-        &self,
-        request: &Parts,
-        marks: &Marks,
-    ) -> Result<(Endpoint, Option<Caller>), Response<Body>> {
+    async fn admit(&self, request: &Parts, marks: &Marks) -> Result<Admitted, Response<Body>> {
         let Parts {
             method,
             uri,
@@ -146,22 +268,39 @@ impl Entry {
             .strip_prefix(VERSION)
             .and_then(|address| rules::of(method, address));
         if let Some((Access::Nobody, endpoint)) = found {
-            return Ok((endpoint, None));
+            return Ok(Admitted {
+                endpoint,
+                caller: None,
+                share: None,
+            });
         }
         marks.asked.store(true, Ordering::Relaxed);
         let caller = self.who(headers).await;
-        marks.asked.store(false, Ordering::Relaxed);
-        if caller.is_some() {
-            marks.let_in.store(true, Ordering::Relaxed);
-        }
-        let Some(caller) = caller else {
-            return Err(refused(StatusCode::UNAUTHORIZED));
+        // Who holds as many places as one person may stays a stranger, and can be dropped.
+        let share = match &caller {
+            Ok(Some(caller)) => match caller.asker.person() {
+                Some(person) => self.shares.take(person).map(Some),
+                None => Some(None),
+            },
+            _ => None,
         };
+        marks.let_in.store(share.is_some(), Ordering::Relaxed);
+        let caller = match caller {
+            Ok(Some(caller)) => caller,
+            Ok(None) => return Err(refused(StatusCode::UNAUTHORIZED)),
+            // Not 401: a page would throw away a session that is good.
+            Err(Unknown) => return Err(busy("who asks cannot be told now; try again")),
+        };
+        let share = share.ok_or_else(too_many)?;
         let Some((Access::Known(rule), endpoint)) = found else {
             return Err(text(StatusCode::NOT_FOUND, PLAIN, "there is nothing here"));
         };
         match rule.check(&caller) {
-            Ok(()) => Ok((endpoint, Some(caller))),
+            Ok(()) => Ok(Admitted {
+                endpoint,
+                caller: Some(caller),
+                share,
+            }),
             Err(Denied::NotAllowed) => Err(refused(StatusCode::FORBIDDEN)),
             Err(Denied::SetUpFirst) => Err(text(
                 StatusCode::FORBIDDEN,
@@ -173,18 +312,39 @@ impl Entry {
 
     /// The key comes in a header, not a cookie: a browser never adds it to a request of another
     /// site, and programs on other ports never see it.
-    async fn who(&self, headers: &HeaderMap) -> Option<Caller> {
-        let given = only(headers, &header::AUTHORIZATION)?
-            .strip_prefix("Bearer ")?
-            .to_owned();
-        let identity = self.identity.clone();
+    async fn who(&self, headers: &HeaderMap) -> Result<Option<Caller>, Unknown> {
+        let Some(given) = only(headers, &header::AUTHORIZATION)
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .filter(|given| self.identity.may_be(given))
+        else {
+            return Ok(None);
+        };
+        let (identity, given) = (self.identity.clone(), given.to_owned());
         // Looking somebody up may wait for a database, so it does not run on the server's thread.
-        // One that panics knows nobody.
         tokio::task::spawn_blocking(move || identity.who(&given))
             .await
-            .ok()
-            .flatten()
+            .unwrap_or(Err(Unknown))
     }
+}
+
+/// An answer that says to try again in a moment.
+pub(crate) fn busy(message: &'static str) -> Response<Body> {
+    again(StatusCode::SERVICE_UNAVAILABLE, message)
+}
+
+fn too_many() -> Response<Body> {
+    again(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too many of your requests are in work at this moment; try again",
+    )
+}
+
+fn again(status: StatusCode, message: &'static str) -> Response<Body> {
+    let mut response = text(status, PLAIN, message);
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    response
 }
 
 /// The `Host`, when there is exactly one, it is this machine, and the address that was asked for names

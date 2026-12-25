@@ -9,10 +9,11 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use orcargo::asker::Caller;
 use orcargo::config::{self, Stack};
 use orcargo::http::{self, Key};
 use orcargo::machine::{Machine, Output, RunError};
@@ -635,4 +636,64 @@ fn a_panic_ends_that_request_only() {
     assert_eq!(page.get("/api/v1/stacks").status, 200);
     page.docker.panics.store(false, Ordering::SeqCst);
     assert_eq!(page.get("/api/v1/stacks/0/usage").status, 200);
+}
+
+/// Looks somebody up slowly, and counts how many are being looked up at once.
+#[derive(Default)]
+struct Slow {
+    now: AtomicUsize,
+    most: AtomicUsize,
+}
+
+struct SlowIdentity(Arc<Slow>);
+
+impl http::Identity for SlowIdentity {
+    fn who(&self, _: &str) -> Result<Option<Caller>, http::Unknown> {
+        let at_once = self.0.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.0.most.fetch_max(at_once, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        self.0.now.fetch_sub(1, Ordering::SeqCst);
+        Ok(None)
+    }
+}
+
+#[test]
+fn strangers_never_take_the_places_that_are_kept_also_while_they_are_looked_up() {
+    let listener = http::listen(0).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let slow = Arc::<Slow>::default();
+    let identity = SlowIdentity(slow.clone());
+    let panel = Panel::new(
+        Vec::<(Stack, Pretend)>::new(),
+        Box::new(|_, _, _, _| Ok(())),
+    );
+    std::thread::spawn(move || http::serve(listener, panel, identity));
+    let asked: Vec<TcpStream> = (0..40)
+        .map(|_| {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            stream
+                .write_all(
+                    b"GET /api/v1/stacks HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                      Authorization: Bearer somebody\r\n\r\n",
+                )
+                .unwrap();
+            stream
+        })
+        .collect();
+    // Some are dropped before their request is read, to make room; the others are answered in the
+    // end, also those that had to wait until one of the lookups was over.
+    let answered = asked
+        .into_iter()
+        .filter_map(|mut stream| {
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).ok()?;
+            (!answer.is_empty()).then_some(answer)
+        })
+        .inspect(|answer| assert!(answer.starts_with("HTTP/1.1 401 "), "{answer:?}"))
+        .count();
+    assert!(answered >= 24, "{answered}");
+    assert!(slow.most.load(Ordering::SeqCst) <= 24);
 }

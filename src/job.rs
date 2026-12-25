@@ -4,12 +4,12 @@
 //! The program holds the file locked for as long as it lives. A file without an end that nobody holds
 //! is therefore a change that was interrupted, also after a crash or a lost machine.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -152,7 +152,7 @@ pub struct Question {
 }
 
 /// What a file says about its change.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Job {
     /// Its number; the first one is 1.
     pub id: u64,
@@ -178,6 +178,9 @@ pub struct Job {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answered_by: Vec<Asker>,
 }
+
+/// What [`Jobs::summaries`] keeps of changes that are over, by number.
+pub(crate) type Summaries = BTreeMap<u64, ((u64, SystemTime), Job)>;
 
 /// The changes of one stack.
 #[derive(Debug)]
@@ -237,6 +240,33 @@ impl Jobs {
             .rev()
             .take(count)
             .map(|number| self.read(number))
+            .collect()
+    }
+
+    /// Every change, newest first, without what it showed. What is over is read once and kept in
+    /// `read`, with the size and time of its file.
+    ///
+    /// # Errors
+    /// When the folder or one of the files cannot be read.
+    pub(crate) fn summaries(&self, read: &mut Summaries) -> io::Result<Vec<Job>> {
+        let numbers = self.numbers()?;
+        read.retain(|number, _| numbers.contains(number));
+        numbers
+            .into_iter()
+            .rev()
+            .map(|number| {
+                let file = std::fs::metadata(self.file(number))?;
+                let stamp = (file.len(), file.modified()?);
+                if let Some((_, job)) = read.get(&number).filter(|(seen, _)| *seen == stamp) {
+                    return Ok(job.clone());
+                }
+                let mut job = self.read(number)?;
+                job.lines = Vec::new();
+                if !job.running {
+                    read.insert(number, (stamp, job.clone()));
+                }
+                Ok(job)
+            })
             .collect()
     }
 
