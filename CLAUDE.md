@@ -1,6 +1,6 @@
 # Orcargo
 
-A command that checks, shows and updates Docker Compose stacks. Read `docs/design.md` before changing what it does, and `docs/panel.md` before changing who may do what.
+A command that checks, shows and updates Docker Compose stacks. Read `docs/design.md` before changing what it does, `docs/panel.md` before changing who may do what, and `docs/addresses.md` before changing how a stack gets a name.
 
 ## Rules
 
