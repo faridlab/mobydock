@@ -51,39 +51,67 @@ pub fn joined_of(stack: &Stack, machine: &dyn Machine) -> Result<Vec<String>, St
     Ok(joined.into_iter().filter(|one| its.contains(one)).collect())
 }
 
-/// Leaves the networks that stand in the way of the next `up` of this stack. Where that cannot be
-/// told, all of the stack's are left: the gateway joins them again. Gives the networks it left.
+/// What making way for an `up` came to.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Way {
+    /// The networks the gateway left.
+    pub left: Vec<String>,
+    /// A network it could not leave, while nobody can say whether `up` makes it anew.
+    pub stayed: Vec<String>,
+    /// Whether the gateway is in a network of this stack, or was until now.
+    pub near: bool,
+}
+
+/// Leaves the networks that stand in the way of the next `up` of this stack. Where Compose cannot
+/// say which those are, it tries to leave all of the stack's, and the gateway joins them again;
+/// that never stops a change.
 ///
 /// # Errors
-/// When a network could not be left, so `up` must not run.
-pub fn make(stack: &Stack, machine: &dyn Machine) -> Result<Vec<String>, String> {
+/// When a network that `up` would make anew could not be left, so `up` must not run.
+pub fn make(stack: &Stack, machine: &dyn Machine) -> Result<Way, String> {
+    let mut way = Way::default();
     // Without a gateway, or one that is in no network of another, this is one question.
     if docker::joined(machine).is_empty() {
-        return Ok(Vec::new());
+        return Ok(way);
     }
     // Where the stack's networks cannot be told, its Compose file cannot be read, and `up` fails
     // before it stops anything.
     let Ok(joined) = joined_of(stack, machine) else {
-        return Ok(Vec::new());
+        return Ok(way);
     };
     if joined.is_empty() {
-        return Ok(joined);
+        return Ok(way);
     }
+    way.near = true;
     let changed = in_the_way(stack, machine);
-    let leave: Vec<String> = joined
-        .into_iter()
-        .filter(|network| {
-            changed
-                .as_ref()
-                .map_or(true, |changed| changed.contains(network))
-        })
-        .collect();
-    for network in &leave {
-        docker::disconnect(machine, network).map_err(|error| {
-            format!("the gateway could not leave the network {network}, which Compose would have to make anew: {error}")
-        })?;
+    for network in joined {
+        if changed.as_ref().is_ok_and(|all| !all.contains(&network)) {
+            continue;
+        }
+        match docker::disconnect(machine, &network) {
+            Ok(()) => way.left.push(network),
+            Err(error) if changed.is_ok() => {
+                return Err(format!(
+                    "the gateway could not leave the network {network}, which Compose would have to make anew: {error}"
+                ));
+            }
+            Err(error) => way.stayed.push(format!(
+                "The gateway could not leave the network {network}: {error}"
+            )),
+        }
     }
-    Ok(leave)
+    Ok(way)
+}
+
+/// How to repair a stack whose `up` failed on a network that the gateway was in: by then the
+/// containers are cut off, and a second `up` fails too.
+#[must_use]
+pub fn repair(stack: &Stack) -> String {
+    format!(
+        "If the message says \"has active endpoints\" or \"is not connected to network\", run `docker compose down` and \
+         then `docker compose up -d` in {}.",
+        stack.folder.display()
+    )
 }
 
 #[cfg(test)]

@@ -336,15 +336,19 @@ pub fn status<M: Machine + Send + 'static>(
         None => Gathered::empty(),
     };
     let mut why = None;
+    let mut skipped = 0;
     let mut rows = Vec::new();
     let mut containers = None;
     if state.installed {
-        let looked = docker::containers(host).and_then(|all| {
+        let looked = docker::containers(host).and_then(|(all, unread)| {
             let seen = looked_at(host, &all, &gathered)?;
-            Ok((all, seen))
+            Ok((all, unread, seen))
         });
         match looked {
-            Ok((all, seen)) => (rows, containers) = (all, Some(seen)),
+            Ok((all, unread, seen)) => {
+                (rows, containers) = (all, Some(seen));
+                skipped = unread;
+            }
             Err(error) => why = Some(error),
         }
     }
@@ -383,7 +387,8 @@ pub fn status<M: Machine + Send + 'static>(
         .iter()
         .map(|one| view(host, &plan, one, &now))
         .collect();
-    let notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
+    let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
+    notes.extend(super::left_out(skipped));
     let images: BTreeSet<&str> = row.iter().map(|row| row.image.as_str()).collect();
     Ok(Status {
         format: 1,

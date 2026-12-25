@@ -42,6 +42,12 @@ enum Gateway {
     InTheWay,
     /// The same, and it cannot be taken out.
     Stuck,
+    /// In it, and the step `pull` brings a Compose file that asks for another one.
+    Pulled,
+    /// In it, and Compose cannot say what `up` would do.
+    Unsure,
+    /// A container of the gateway's name that is somebody else's.
+    Foreign,
 }
 
 impl Server {
@@ -102,31 +108,54 @@ impl Machine for Server {
                 stderr: String::new(),
             })
         };
+        let left = self.done.borrow().iter().any(|one| one == "leave");
         if line.starts_with("docker inspect --type container") {
+            let networks = if left && self.gateway.get() != Gateway::Stuck {
+                "orcargo-gateway,"
+            } else {
+                "orcargo-gateway,shop_default,"
+            };
             return Ok(Output {
                 success: self.gateway.get() != Gateway::None,
-                stdout: "orcargo-gateway,shop_default,\n".to_owned(),
+                stdout: format!(
+                    "{}\t{networks}\n",
+                    if self.gateway.get() == Gateway::Foreign {
+                        "\"\""
+                    } else {
+                        "\"/srv/data\""
+                    }
+                ),
                 stderr: String::new(),
             });
         }
         if line.starts_with("docker network ls") {
             return good("shop_default\n".to_owned());
         }
-        if line.contains("--dry-run up -d") {
-            return good(if self.gateway.get() == Gateway::Joined {
-                " Container app Running \n".to_owned()
-            } else {
+        if line.contains("--dry-run up") {
+            let pulled = self.done.borrow().iter().any(|one| one == "pull");
+            let changed = match self.gateway.get() {
+                Gateway::Unsure => {
+                    return Ok(Output {
+                        success: false,
+                        stdout: String::new(),
+                        stderr: "no answer".to_owned(),
+                    })
+                }
+                Gateway::Joined => false,
+                Gateway::Pulled => pulled,
+                _ => true,
+            };
+            return good(if changed {
                 " Container app Stopping \n Network shop_default Removing \n".to_owned()
+            } else {
+                " Container app Running \n".to_owned()
             });
         }
         if line.starts_with("docker network disconnect") {
-            assert_eq!(
-                line,
-                "docker network disconnect shop_default orcargo-gateway"
-            );
+            assert!(line.ends_with("shop_default orcargo-gateway"), "{line}");
             self.done.borrow_mut().push("leave".to_owned());
             return Ok(Output {
-                success: self.gateway.get() != Gateway::Stuck,
+                success: !matches!(self.gateway.get(), Gateway::Stuck | Gateway::Unsure),
                 stdout: String::new(),
                 stderr: "cannot".to_owned(),
             });
@@ -645,4 +674,47 @@ fn the_gateway_leaves_a_network_compose_has_to_make_anew_before_anything_changes
     );
     assert_eq!(server.did(), "leave");
     assert_eq!(server.written_version(), "1.0");
+}
+
+#[test]
+fn a_network_that_a_step_changed_is_left_before_the_next_step() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Pulled);
+    update_to(&server, "1.1").unwrap();
+    assert!(
+        server.did().starts_with("pull, leave, stop, "),
+        "{}",
+        server.did()
+    );
+}
+
+#[test]
+fn a_step_that_fails_with_the_gateway_in_the_stack_says_how_to_repair_it() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Joined);
+    *server.breaks.borrow_mut() = "migrate";
+    let error = update_to(&server, "1.1").unwrap_err().to_string();
+    assert!(error.contains("`docker compose down`"), "{error}");
+
+    // Without a gateway there is nothing of the kind to say.
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "migrate";
+    let error = update_to(&server, "1.1").unwrap_err().to_string();
+    assert!(!error.contains("docker compose down"), "{error}");
+}
+
+#[test]
+fn a_question_compose_cannot_answer_does_not_fail_an_update() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Unsure);
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(server.written_version(), "1.1");
+}
+
+#[test]
+fn a_container_of_the_gateways_name_that_is_not_ours_is_left_where_it_is() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Foreign);
+    update_to(&server, "1.1").unwrap();
+    assert!(!server.did().contains("leave"), "{}", server.did());
 }

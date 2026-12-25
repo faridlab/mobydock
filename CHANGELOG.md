@@ -7,6 +7,8 @@ break something, and says so here.
 
 Names for stacks, on your own machine.
 
+**Before you upgrade:** once this version has opened the data folder, 0.5.0 cannot open its database any more.
+
 - `orcargo gateway install` starts one Caddy container that serves names such as `http://shop.localhost`, taken from `routes` in
   `orcargo.yaml` or added with `orcargo gateway add`. No file of a stack changes and no port needs to be published.
   `gateway status`, `give`, `leave`, `apply` and `remove` go with it. See [names for stacks](docs/guide/addresses.md).
