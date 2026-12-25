@@ -113,8 +113,9 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
 
 ## How it connects with Metaphor
 
-- `metaphor mobydock <command>` passes the command to the `mobydock` program, the way `metaphor deploy` passes to
-  `metaphor-dev`. This needs a small addition to the plugin list and the command table in `metaphor-cli`.
+- `metaphor mobydock <command>` passes the command to the `mobydock` program, from the workspace root or any
+  folder in it. It is in `metaphor-cli` after 0.18.0. `metaphor` itself exits 1 for every failure; a script that needs
+  the exit codes calls `mobydock`.
 - Later, `metaphor deploy push` can call `mobydock update <version>` over SSH when the server has it.
 - Without Metaphor, people download one file and run it.
 
