@@ -352,6 +352,13 @@ fn examples(text: &mut String, has_env_file: bool) {
     }
     text.push_str(
         "
+    ## Addresses, such as http://shop.localhost, after `orcargo gateway install`. The port is the one inside
+    ## the container; it need not be published.
+    # routes:
+    #   - name: shop.localhost
+    #     service: <service>
+    #     port: 8080
+
     ## Services that do their work and stop. Those that another service waits for are known already.
     # finishes: [<service>]
 

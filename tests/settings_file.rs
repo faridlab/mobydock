@@ -110,7 +110,8 @@ fn everything() -> Value {
             "rollback": {"restore_database": ["d"], "start": ["e"]},
             "watch": {"every": "1m", "telegram": {"token_setting": "T", "chat_setting": "C"}},
             "install": ["f"],
-            "server": {"address": "shop", "folder": "/srv/shop", "tag_prefix": "v"}
+            "server": {"address": "shop", "folder": "/srv/shop", "tag_prefix": "v"},
+            "routes": [{"name": "shop.localhost", "service": "web", "port": 8080}]
         }}
     })
 }
@@ -137,6 +138,8 @@ fn objects<'a>(all: &'a Value, node: &'a Value, at: &str, found: &mut Vec<(Strin
     } else if node["additionalProperties"].is_object() {
         let child = &node["additionalProperties"];
         objects(all, child, &format!("{at}/production"), found);
+    } else if node["items"].is_object() {
+        objects(all, &node["items"], &format!("{at}/0"), found);
     }
 }
 
@@ -149,7 +152,7 @@ fn the_schema_and_the_types_know_the_same_settings() {
     let schema = schema();
     let mut found = Vec::new();
     objects(&schema, &schema, "", &mut found);
-    assert_eq!(found.len(), 11);
+    assert_eq!(found.len(), 12);
     for (at, node) in found {
         let named: BTreeSet<&str> = node["properties"]
             .as_object()

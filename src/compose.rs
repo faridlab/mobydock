@@ -142,6 +142,9 @@ pub struct ServiceSpec {
     pub ports: Vec<Port>,
     #[serde(default)]
     depends_on: BTreeMap<String, Dependency>,
+    /// `host`, `bridge`, `service:<name>` and so on; empty when the service has networks of the file.
+    #[serde(default)]
+    pub network_mode: String,
 }
 
 /// A port a service opens on the machine.

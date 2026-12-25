@@ -10,6 +10,7 @@ pub mod check;
 pub mod compose;
 pub mod config;
 pub mod deploy;
+pub mod gateway;
 pub mod history;
 pub mod http;
 pub mod inherited;

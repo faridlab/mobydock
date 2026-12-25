@@ -84,6 +84,32 @@ pub fn hold(stack: &Stack, path: &Path, busy: &'static str) -> Result<File, Lock
     }
 }
 
+/// Holds the gateway of a data folder while its names and configuration are written, until the answer
+/// is dropped. Waits for the one that writes now.
+///
+/// # Errors
+/// `Busy` when it stays held for a minute, or why the file cannot be used.
+pub fn gateway(data: &Path) -> Result<File, LockError> {
+    let path = data.join("gateway.lock");
+    let at = |reason| LockError::File {
+        path: path.clone(),
+        reason,
+    };
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false).mode(0o600);
+    let file = options.open(&path).map_err(at)?;
+    for _ in 0..600 {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+            Err(TryLockError::Error(reason)) => return Err(at(reason)),
+        }
+    }
+    Err(LockError::Busy(
+        "another orcargo has been changing the gateway for a minute",
+    ))
+}
+
 /// The file that a running `serve` holds, with its port in it.
 const PANEL: &str = "serve.lock";
 
