@@ -8,12 +8,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mobydock::config::{self, Stack};
+use mobydock::job;
 use mobydock::machine::{Machine, Output, RunError};
-use mobydock::panel::{Ask, Panel, Refusal};
+use mobydock::panel::{Ask, Launch, Panel, Refusal};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -43,9 +44,10 @@ fn good(stdout: &str) -> Output {
 }
 
 /// Lets a test keep the pretend Docker it gave to the panel.
-struct Shared<'a>(&'a Docker);
+#[derive(Clone)]
+struct Shared(Arc<Docker>);
 
-impl Machine for Shared<'_> {
+impl Machine for Shared {
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
         let line = format!("{program} {}", args.join(" "));
         if line.contains("docker info") {
@@ -166,29 +168,41 @@ environments:
     config::load(&path, None).unwrap()
 }
 
+/// Carries out an order as `mobydock job` does, in a thread in the place of a program.
+fn launch(name: &str, docker: &Arc<Docker>) -> Launch {
+    let (name, docker) = (name.to_owned(), docker.clone());
+    Box::new(move |_, number, order, file| {
+        let (stack, machine) = (stack(&name), Shared(docker.clone()));
+        let order = serde_json::from_str(order)?;
+        std::thread::spawn(move || job::work(&stack, &machine, number, &order, &file).unwrap());
+        Ok(())
+    })
+}
+
+fn ask(panel: &Panel<Shared>, path: &str, body: Option<&str>) -> Result<Value, Refusal> {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    panel
+        .answer(Ask {
+            method: if body.is_some() { "POST" } else { "GET" },
+            path,
+            query,
+            body: body.unwrap_or_default(),
+        })
+        .map(|text| serde_json::from_str(&text).unwrap())
+}
+
 /// Runs a test with a page for one stack. The function it gets asks for a path, with a body to post.
 fn with_page(
     name: &str,
-    docker: &Docker,
+    docker: &Arc<Docker>,
     test: impl FnOnce(&dyn Fn(&str, Option<&str>) -> Result<Value, Refusal>),
 ) {
-    let panel = Panel::new(vec![(stack(name), Shared(docker))]);
-    std::thread::scope(|scope| {
-        test(&|path, body| {
-            let (path, query) = path.split_once('?').unwrap_or((path, ""));
-            panel
-                .answer(
-                    scope,
-                    Ask {
-                        method: if body.is_some() { "POST" } else { "GET" },
-                        path,
-                        query,
-                        body: body.unwrap_or_default(),
-                    },
-                )
-                .map(|text| serde_json::from_str(&text).unwrap())
-        });
-    });
+    drop(std::fs::remove_dir_all(stack(name).folder));
+    let panel = Panel::new(
+        vec![(stack(name), Shared(docker.clone()))],
+        launch(name, docker),
+    );
+    test(&|path, body| ask(&panel, path, body));
     drop(std::fs::remove_dir_all(stack(name).folder));
 }
 
@@ -214,7 +228,7 @@ fn act(page: Page, order: &str) -> Value {
 
 #[test]
 fn shows_the_stacks_and_one_look_serves_every_page() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("look", &docker, |page| {
         let all = page("stacks", None).unwrap();
         assert_eq!(all[0]["name"], "shop");
@@ -235,7 +249,7 @@ fn shows_the_stacks_and_one_look_serves_every_page() {
 
 #[test]
 fn a_log_is_in_order_and_without_secrets() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("logs", &docker, |page| {
         let lines = page("stacks/0/logs?name=shop-app-1", None).unwrap();
         let texts: Vec<&str> = lines
@@ -254,7 +268,7 @@ fn a_log_is_in_order_and_without_secrets() {
 
 #[test]
 fn starts_stops_and_restarts_only_what_belongs_to_the_stack() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("act", &docker, |page| {
         for order in [
             r#"{"do":"restart","name":"shop-app-1"}"#,
@@ -295,7 +309,7 @@ fn starts_stops_and_restarts_only_what_belongs_to_the_stack() {
 
 #[test]
 fn a_look_after_a_change_is_a_new_one() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("fresh", &docker, |page| {
         page("stacks/0/status", None).unwrap();
         act(page, r#"{"do":"restart","name":"shop-app-1"}"#);
@@ -306,7 +320,7 @@ fn a_look_after_a_change_is_a_new_one() {
 
 #[test]
 fn what_is_not_an_order_is_refused() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("orders", &docker, |page| {
         for order in [
             "",
@@ -338,7 +352,7 @@ fn what_is_not_an_order_is_refused() {
 
 #[test]
 fn a_failure_is_told_without_secrets() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     docker.refuses.store(true, Ordering::Relaxed);
     with_page("refuses", &docker, |page| {
         let ended = act(page, r#"{"do":"restart","name":"shop-app-1"}"#);
@@ -351,24 +365,72 @@ fn a_failure_is_told_without_secrets() {
 
 #[test]
 fn a_change_that_breaks_off_is_over_and_the_next_one_can_begin() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     docker.panics.store(true, Ordering::Relaxed);
-    // The scope passes the panic on when it ends, after the checks in here.
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with_page("panics", &docker, |page| {
-            let ended = act(page, r#"{"do":"stop_all"}"#);
-            assert!(ended["problem"].as_str().unwrap().contains("in the middle"));
-            docker.panics.store(false, Ordering::Relaxed);
-            assert_eq!(act(page, r#"{"do":"stop_all"}"#)["problem"], Value::Null);
-        });
-    }));
-    assert!(result.is_err());
+    with_page("panics", &docker, |page| {
+        let ended = act(page, r#"{"do":"stop_all"}"#);
+        assert!(ended["problem"].as_str().unwrap().contains("in the middle"));
+        assert_eq!(ended["finished"], Value::Null);
+        docker.panics.store(false, Ordering::Relaxed);
+        assert_eq!(act(page, r#"{"do":"stop_all"}"#)["problem"], Value::Null);
+        // Both are written down, the newest first.
+        let all = page("stacks/0/jobs", None).unwrap();
+        assert_eq!((&all[0]["id"], &all[1]["id"]), (&2.into(), &1.into()));
+        assert_eq!(all[0]["finished"], 1_800_000_000);
+        assert_eq!(all[1]["title"], "Stop everything");
+        assert!(all[1]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("in the middle"));
+        let old = page("stacks/0/job?id=1&after=0", None).unwrap();
+        assert_eq!(old["lines"], serde_json::json!(["> docker compose stop"]));
+        assert!(page("stacks/0/job?id=9", None).is_err());
+    });
     assert_eq!(docker.did().len(), 1);
 }
 
 #[test]
+fn a_page_that_comes_later_can_answer_the_question() {
+    let docker = Arc::<Docker>::default();
+    with_page("later", &docker, |page| {
+        act(page, r#"{"do":"update","version":"1.1"}"#);
+        let panel = Panel::new(
+            vec![(stack("later"), Shared(docker.clone()))],
+            Box::new(|_, _, _, _| panic!("nothing new begins")),
+        );
+        let later: Page = &|path, body| ask(&panel, path, body);
+        assert_eq!(job(later)["question"]["number"], 1);
+        let busy = later("stacks/0/act", Some(r#"{"do":"stop_all"}"#)).unwrap_err();
+        assert_eq!(busy.status, "409 Conflict");
+        later(
+            "stacks/0/reply",
+            Some(r#"{"job":1,"question":1,"yes":false}"#),
+        )
+        .unwrap();
+        assert_eq!(job(page)["problem"], "nothing was changed");
+    });
+}
+
+#[test]
+fn a_change_that_cannot_start_says_so_and_holds_nothing() {
+    let docker = Arc::<Docker>::default();
+    drop(std::fs::remove_dir_all(stack("launch").folder));
+    let panel = Panel::new(
+        vec![(stack("launch"), Shared(docker))],
+        Box::new(|_, _, _, _| Err(std::io::ErrorKind::NotFound.into())),
+    );
+    for _ in 0..2 {
+        let refused = ask(&panel, "stacks/0/act", Some(r#"{"do":"stop_all"}"#)).unwrap_err();
+        assert_eq!(refused.status, "503 Service Unavailable");
+    }
+    let job = ask(&panel, "stacks/0/job", None).unwrap();
+    assert_eq!((&job["id"], &job["running"]), (&2.into(), &false.into()));
+    drop(std::fs::remove_dir_all(stack("launch").folder));
+}
+
+#[test]
 fn an_update_asks_first_and_only_the_right_answer_counts() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("asks", &docker, |page| {
         let asked = act(page, r#"{"do":"update","version":"1.1"}"#);
         assert_eq!(asked["question"]["number"], 1, "{asked}");
@@ -394,7 +456,7 @@ fn an_update_asks_first_and_only_the_right_answer_counts() {
 
 #[test]
 fn nothing_starts_by_hand_while_an_update_is_unfinished() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     docker.history.lock().unwrap().push_str(
         r#"{"event":"started","time":100,"kind":"update","from":"1.0","to":"1.1","first":100,"before":null}
 {"event":"database_touched","time":110}
@@ -424,7 +486,7 @@ fn nothing_starts_by_hand_while_an_update_is_unfinished() {
 
 #[test]
 fn a_page_gets_only_the_lines_it_does_not_have() {
-    let docker = Docker::default();
+    let docker = Arc::<Docker>::default();
     with_page("lines", &docker, |page| {
         let ended = act(page, r#"{"do":"stop_all"}"#);
         assert_eq!(ended["lines"], serde_json::json!(["> docker compose stop"]));

@@ -9,6 +9,7 @@ pub mod compose;
 pub mod config;
 pub mod deploy;
 pub mod history;
+pub mod job;
 pub mod lock;
 pub mod machine;
 pub mod panel;

@@ -1,9 +1,11 @@
 //! The `mobydock` command.
 
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
+use std::os::fd::AsFd as _;
 use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -11,12 +13,12 @@ use mobydock::config::Stack;
 use mobydock::deploy::{DeployError, Plan, Server};
 use mobydock::history::{self, History};
 use mobydock::machine::{Local, Machine as _};
-use mobydock::panel::Panel;
+use mobydock::panel::{Launch, Panel};
 use mobydock::report::{Outcome, Report};
 use mobydock::update::{self, Database, Person, UpdateError};
 use mobydock::version::Version;
 use mobydock::watch::Watcher;
-use mobydock::{check, config, lock, status, web};
+use mobydock::{check, config, job, lock, status, web};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -92,9 +94,10 @@ enum Command {
     },
     /// A page in a browser on this machine: see, start, stop, update and read the logs of stacks
     Web {
-        /// The folders with a `mobydock.yaml`, one for each stack; found by itself when left out
+        /// The folders with a `mobydock.yaml`, one for each stack, such as `shop` or `shop:production`; found by itself
+        /// when left out
         stacks: Vec<PathBuf>,
-        /// The environment in the settings files; needed when one has more than one
+        /// The environment for the stacks that name none; needed when a settings file has more than one
         #[arg(long, short)]
         env: Option<String>,
         /// Open the page in the browser now
@@ -103,6 +106,16 @@ enum Command {
         /// The port on 127.0.0.1
         #[arg(long, default_value_t = web::PORT)]
         port: u16,
+    },
+    /// Carries out what was ordered on the page; `web` starts this
+    #[command(hide = true)]
+    Job {
+        /// The number of the change
+        number: u64,
+        /// The order, in JSON
+        order: String,
+        #[command(flatten)]
+        place: Place,
     },
 }
 
@@ -272,6 +285,15 @@ fn settings_file(path: &Path) -> PathBuf {
     }
 }
 
+/// Splits `shop:production`. A folder whose name has a colon itself is taken as it is.
+fn with_environment(asked: &Path) -> (&Path, Option<&str>) {
+    let parts = asked.to_str().and_then(|text| text.rsplit_once(':'));
+    match parts {
+        Some((path, env)) if !asked.exists() => (Path::new(path), Some(env)),
+        _ => (asked, None),
+    }
+}
+
 fn serve(
     stacks: &[PathBuf],
     env: Option<&str>,
@@ -287,9 +309,11 @@ fn serve(
     } else {
         stacks
             .iter()
-            .map(|path| {
-                open(&place(Some(settings_file(path))))
-                    .with_context(|| format!("cannot use {}", path.display()))
+            .map(|asked| {
+                let (path, own) = with_environment(asked);
+                let mut place = place(Some(settings_file(path)));
+                place.env = own.map(ToOwned::to_owned).or(place.env);
+                open(&place).with_context(|| format!("cannot use {}", asked.display()))
             })
             .collect::<Result<_, _>>()?
     };
@@ -314,7 +338,7 @@ fn serve(
         print(&format!(
             "\nOpen this link once; after that, http://127.0.0.1:{port} is enough in the same browser:\n\n  {}\n\n\
              It answers on this machine only. Who has the link can start and stop these stacks.\n\
-             Ctrl-C stops it, and also an update that was started from the page. Over SSH, use tmux.\n",
+             Ctrl-C stops the page; a change that runs goes on.\n",
             key.link(port)
         ))?;
     } else {
@@ -323,7 +347,46 @@ fn serve(
             file.display()
         ))?;
     }
-    web::serve(&listener, &Panel::new(stacks), &key);
+    web::serve(&listener, &Panel::new(stacks, launcher()?), &key);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Starts this program again for every order, in a process group of its own: Ctrl-C and a closed terminal
+/// stop the page, not the change.
+fn launcher() -> anyhow::Result<Launch> {
+    // Asked now: after an upgrade the path leads to the new program.
+    let program = std::env::current_exe().context("cannot find this program")?;
+    Ok(Box::new(move |stack, number, order, file| {
+        let mut child = std::process::Command::new(&program)
+            .arg("job")
+            .arg(number.to_string())
+            .arg(order)
+            .arg("--env")
+            .arg(&stack.environment)
+            .arg("--file")
+            .arg(&stack.file)
+            .stdin(Stdio::null())
+            .stdout(file)
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        // Somebody must ask for its end, or the system keeps a trace of it. The file tells how it went.
+        std::thread::spawn(move || drop(child.wait()));
+        Ok(())
+    }))
+}
+
+/// The other side of [`launcher`]. The file that it holds is its output.
+fn carry_out(place: &Place, number: u64, order: &str) -> anyhow::Result<ExitCode> {
+    let file = std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned()?);
+    let ready = open(place).and_then(|ready| Ok((ready, serde_json::from_str(order)?)));
+    match ready {
+        Ok(((stack, machine), order)) => job::work(&stack, &machine, number, &order, &file)?,
+        Err(error) => {
+            let now = Local::new(PathBuf::new()).now();
+            job::fail(&file, now, &format!("{error:#}"))?;
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -431,6 +494,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             open,
             port,
         } => serve(&stacks, env.as_deref(), port, open),
+        Command::Job {
+            number,
+            order,
+            place,
+        } => carry_out(&place, number, &order),
     }
 }
 
@@ -439,4 +507,21 @@ fn main() -> ExitCode {
         eprintln!("mobydock: {error:#}");
         ExitCode::from(2)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stack_can_name_its_environment() {
+        let split = |text| with_environment(Path::new(text));
+        assert_eq!(split("shop:dev"), (Path::new("shop"), Some("dev")));
+        assert_eq!(split("a:b/shop:dev"), (Path::new("a:b/shop"), Some("dev")));
+        assert_eq!(split("shop"), (Path::new("shop"), None));
+        let folder = std::env::temp_dir().join(format!("mobydock:{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(with_environment(&folder), (folder.as_path(), None));
+        std::fs::remove_dir(&folder).unwrap();
+    }
 }

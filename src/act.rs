@@ -1,6 +1,6 @@
 //! Starting and stopping what a stack already has. Going to another version is the work of `update`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::compose;
@@ -11,7 +11,7 @@ use crate::probe::{self, message_of};
 use crate::update::Person;
 
 /// What to do. A name is a container of the stack, or a service that has none yet.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     /// Start one.

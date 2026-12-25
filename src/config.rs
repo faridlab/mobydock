@@ -262,6 +262,8 @@ pub struct Stack {
     pub name: String,
     /// The name of the environment.
     pub environment: String,
+    /// The settings file.
+    pub file: PathBuf,
     /// The folder of the settings file; every path and command starts here.
     pub folder: PathBuf,
     /// The settings of the environment.
@@ -312,11 +314,10 @@ pub fn load(path: &Path, environment: Option<&str>) -> Result<Stack, ConfigError
             found: config.version,
         });
     }
-    let folder = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    pick(config, folder, environment)
+    pick(config, path, environment)
 }
 
-fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, ConfigError> {
+fn pick(config: Config, file: &Path, asked: Option<&str>) -> Result<Stack, ConfigError> {
     let known = config
         .environments
         .keys()
@@ -381,7 +382,8 @@ fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, C
     Ok(Stack {
         name: config.name,
         environment,
-        folder,
+        file: file.to_owned(),
+        folder: file.parent().unwrap_or(Path::new(".")).to_owned(),
         settings,
     })
 }
@@ -404,7 +406,7 @@ environments:
     fn stack(text: &str, environment: Option<&str>) -> Result<Stack, ConfigError> {
         pick(
             serde_saphyr::from_str(text).unwrap(),
-            PathBuf::from("/srv/shop"),
+            Path::new("/srv/shop/mobydock.yaml"),
             environment,
         )
     }
