@@ -1,6 +1,6 @@
 //! The rules of `docs/panel.md` about people, each on a real database.
 
-use std::sync::Barrier;
+use std::sync::{Arc, Barrier, Mutex};
 
 use rusqlite::params;
 
@@ -10,10 +10,10 @@ use super::*;
 use crate::asker::Asker;
 use crate::asker::Role;
 use crate::people::{
-    code_at, ApiKey, AppCode, Busy, DeviceToken, Gate, KeyName, LinkCode, Moment, Name,
+    code_at, ApiKey, AppCode, BucketKey, Busy, DeviceToken, Gate, KeyName, LinkCode, Moment, Name,
     NewPassword, Password, PersonId, SessionId, SessionToken, Standing,
 };
-use crate::secret::Vault;
+use crate::secret::{Place, Vault};
 
 const PASSWORD: &str = "correct horse battery";
 const OTHER: &str = "another long password";
@@ -210,6 +210,11 @@ impl World {
 
     fn link_works(&mut self, code: &LinkCode) -> bool {
         self.change(|change| change.look(code, T)).is_ok()
+    }
+
+    fn take_back(&mut self, who: &str) -> ResetLink {
+        self.change(|change| change.take_back_panel(Some(terminal()), &name(who), T))
+            .unwrap()
     }
 
     fn works(&mut self, member: &Member, now: Moment) -> bool {
@@ -703,9 +708,13 @@ fn after_five_wrong_tries_each_waits_twice_as_long_up_to_30_seconds() {
         let wrong = world.sign_in("ann", WRONG, None, None, now);
         assert!(matches!(refused(wrong), AccessError::Wrong), "{wait}");
     }
-    // A whole sign-in begins again at zero.
+    // A right sign-in takes back its own try and leaves the count.
     now = now.after(30);
     world.enter("ann", PASSWORD, now);
+    let early = world.sign_in("ann", WRONG, None, None, now);
+    assert!(matches!(refused(early), AccessError::Wait(30)));
+    // A day without tries begins again at zero.
+    now = now.after(25 * 3600);
     for _ in 0..5 {
         let wrong = world.sign_in("ann", WRONG, None, None, now);
         assert!(matches!(refused(wrong), AccessError::Wrong));
@@ -848,7 +857,7 @@ fn when_too_many_sign_in_the_next_one_is_told_busy_and_is_not_counted() {
     let (mut world, _) = World::new("busy");
     let gate = Gate::cheap();
     let places: Vec<_> = (0..6)
-        .map(|_| gate.enter(Standing::Known).unwrap())
+        .map(|_| gate.enter(Standing::Known(None)).unwrap())
         .collect();
     let given = password(PASSWORD);
     let ask = SignIn {
@@ -1680,4 +1689,277 @@ fn a_name_that_nobody_has_costs_a_computation_too() {
         world.refusal(who, T);
         assert_eq!(world.gate.computed(), before + 1, "{who:?}");
     }
+}
+
+// What a second review found.
+
+/// A name that is counted in the same bucket as this one, as a stranger can find by trying names.
+fn in_the_bucket_of(world: &World, name: &str) -> String {
+    let sealed: Vec<u8> = world
+        .store
+        .connection
+        .query_row("SELECT tries_key FROM panel", [], |row| row.get(0))
+        .unwrap();
+    let place = Place::new("panel", "tries_key", 1);
+    let key = BucketKey::from(world.vault.open(place, &sealed).unwrap());
+    let wanted = key.bucket(name).unwrap();
+    (0..u32::MAX)
+        .map(|number| format!("x{number}"))
+        .find(|other| key.bucket(other).unwrap() == wanted)
+        .unwrap()
+}
+
+#[test]
+fn a_right_sign_in_takes_back_only_its_own_try() {
+    let (mut world, ann) = World::new("own-try");
+    // The first try makes the key of the buckets.
+    world.refusal("nobody", T);
+    let other = in_the_bucket_of(&world, "ann");
+    world.add(&ann, &other, Role::Viewer);
+    for _ in 0..5 {
+        world.refusal("ann", T);
+    }
+    // That sign-in, after its wait, leaves the count of the bucket as it was.
+    for after in 1..4 {
+        world.enter(&other, PASSWORD, T.after(after));
+        let slowed = world.sign_in("ann", WRONG, None, None, T.after(after));
+        assert!(matches!(refused(slowed), AccessError::Wait(1)));
+    }
+}
+
+#[test]
+fn shutting_somebody_out_ends_the_links_for_them_of_the_page() {
+    let (mut world, ann) = World::new("links-for");
+    let invited = world.invite(&ann, "cas", Role::Viewer);
+    let bob = world.add(&ann, "bob", Role::Viewer);
+    let page = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    for person in [invited.person, bob.id] {
+        world
+            .change(|c| c.shut_out(ann.session, person, T))
+            .unwrap();
+    }
+    assert!(!world.link_works(&invited.code), "a leaked invitation");
+    assert!(!world.link_works(&page));
+    let terminal_link = world.terminal_reset("bob").code;
+    world
+        .change(|c| c.shut_out(ann.session, bob.id, T))
+        .unwrap();
+    assert!(world.link_works(&terminal_link));
+}
+
+/// Confirms once for each of these sessions, each within the computation of the one before, so
+/// that all are counted, and hold their places, before any is answered. Without a shared gate each
+/// has a gate of its own, so that only the count of the session limits them.
+fn confirm_within(
+    data: &std::path::Path,
+    shared: Option<Arc<Gate>>,
+    sessions: Vec<SessionId>,
+    given: &'static str,
+    answers: &Arc<Mutex<Vec<&'static str>>>,
+) {
+    let mut sessions = sessions.into_iter();
+    let Some(session) = sessions.next() else {
+        return;
+    };
+    let rest: Vec<_> = sessions.collect();
+    let gate = shared.clone().unwrap_or_else(|| Arc::new(Gate::cheap()));
+    let inner = (data.to_path_buf(), Arc::clone(answers));
+    gate.after_next(move || confirm_within(&inner.0, shared, rest, given, &inner.1));
+    let mut store = Store::create(data).unwrap();
+    let vault = Vault::random().unwrap();
+    let answer = match store.confirm(&gate, &vault, session, &password(given), None, T) {
+        Ok(Confirmed::Yes) => "yes",
+        Err(AccessError::Wrong) => "wrong",
+        Err(AccessError::Busy(Busy)) => "busy",
+        Err(AccessError::SignedOut) => "signed out",
+        other => panic!("{other:?}"),
+    };
+    answers.lock().unwrap().push(answer);
+}
+
+/// The answers, the innermost first.
+fn at_once(
+    world: &World,
+    shared: Option<Arc<Gate>>,
+    sessions: Vec<SessionId>,
+    given: &'static str,
+) -> Vec<&'static str> {
+    let answers = Arc::default();
+    confirm_within(&world.scratch.data(), shared, sessions, given, &answers);
+    let answers = answers.lock().unwrap().clone();
+    answers
+}
+
+#[test]
+fn right_confirmations_at_once_end_no_session() {
+    let (mut world, ann) = World::new("right-at-once");
+    let answers = at_once(&world, None, vec![ann.session; 6], PASSWORD);
+    assert_eq!(answers, ["busy", "yes", "yes", "yes", "yes", "yes"]);
+    assert!(world.works(&ann, T));
+    assert_eq!(world.count_of(What::SessionEnded), 0);
+}
+
+#[test]
+fn wrong_confirmations_at_once_get_five_tries_and_end_the_session() {
+    let (mut world, ann) = World::new("wrong-at-once");
+    let answers = at_once(&world, None, vec![ann.session; 6], WRONG);
+    assert_eq!(
+        answers,
+        ["busy", "wrong", "wrong", "wrong", "wrong", "wrong"]
+    );
+    assert!(!world.works(&ann, T));
+    assert_eq!(world.count_of(What::SessionEnded), 1);
+}
+
+#[test]
+fn one_person_holds_at_most_two_places() {
+    let (mut world, ann) = World::new("two-places");
+    let others: Vec<_> = (0..2).map(|_| world.enter("ann", PASSWORD, T)).collect();
+    let bob = world.add(&ann, "bob", Role::Viewer);
+    let gate = Arc::new(Gate::cheap());
+    let sessions = vec![ann.session, others[0].session, others[1].session];
+    let answers = at_once(&world, Some(Arc::clone(&gate)), sessions, PASSWORD);
+    assert_eq!(answers, ["busy", "yes", "yes"]);
+    // Somebody else is served meanwhile.
+    let sessions = vec![ann.session, others[0].session, bob.session];
+    let answers = at_once(&world, Some(gate), sessions, PASSWORD);
+    assert_eq!(answers, ["yes", "yes", "yes"]);
+}
+
+#[test]
+fn the_terminal_gets_the_panel_back_from_a_second_owner() {
+    let (mut world, ann) = World::new("take-back");
+    let thief = world.add(&ann, "eve", Role::Owner);
+    // The reset of one account leaves the second owner, who removes the first.
+    let reset = world.terminal_reset("ann");
+    assert_eq!(reset.other_owners, ["eve"]);
+    world
+        .change(|c| c.remove_person(thief.session, ann.id, T))
+        .unwrap();
+    let bob = world.add(&thief, "bob", Role::Operator);
+    let key = world.key(&thief, Role::Operator);
+    let invited = world.invite(&thief, "cas", Role::Owner);
+    let old = world.terminal_reset("bob").code;
+
+    let back = world.take_back("ann");
+    for member in [&thief, &bob] {
+        assert!(!world.works(member, T));
+    }
+    assert!(!world.key_works(&key, T));
+    for code in [&invited.code, &old] {
+        assert!(!world.link_works(code));
+    }
+    for who in ["eve", "bob"] {
+        assert!(matches!(
+            refused(world.sign_in(who, PASSWORD, None, None, T.after(60))),
+            AccessError::Wrong
+        ));
+    }
+    assert_eq!(world.number("SELECT count(*) FROM links"), 1);
+    assert_eq!(world.number("SELECT count(*) FROM devices"), 0);
+    assert_eq!(world.count_of(What::TakenBack), 1);
+    let start = world.use_link(&back.code, OTHER, T).unwrap();
+    let ann = world.member(start, T);
+    let people = world.change(|c| c.people(ann.session, T)).unwrap();
+    let ann_now = people.iter().find(|one| one.name == "ann").unwrap();
+    assert_eq!(ann_now.role, Role::Owner);
+    assert_eq!(people.len(), 4, "the others stay in the list");
+}
+
+#[test]
+fn taking_the_panel_back_makes_an_owner_of_any_name() {
+    let (mut world, ann) = World::new("take-back-name");
+    world.add(&ann, "bob", Role::Viewer);
+    for who in ["bob", "new"] {
+        let back = world.take_back(who);
+        let look = world.change(|c| c.look(&back.code, T)).unwrap();
+        assert_eq!((look.name.as_deref(), look.role), (Some(who), Role::Owner));
+    }
+    assert!(!world.works(&ann, T));
+}
+
+#[test]
+fn a_link_is_not_shown_to_take_the_panel_back_when_the_panel_does_not_answer() {
+    let (mut world, ann) = World::new("take-back-silent");
+    let by = Some(terminal());
+    let silent = take_back_panel(&mut world.store, &name("ann"), 7000, |_| false, by, T);
+    assert!(matches!(silent.unwrap_err(), LinkError::NoPanel(7000)));
+    assert!(world.works(&ann, T), "nothing changed");
+    let back = take_back_panel(&mut world.store, &name("ann"), 7000, |_| true, by, T).unwrap();
+    assert!(back
+        .link
+        .expose()
+        .starts_with("http://127.0.0.1:7000/#link="));
+}
+
+#[test]
+fn a_person_sees_until_when_a_link_of_the_terminal_works() {
+    let (mut world, ann) = World::new("terminal-link");
+    let bob = world.add(&ann, "bob", Role::Viewer);
+    let until = |world: &mut World| world.change(|c| c.terminal_link(bob.session, T)).unwrap();
+    assert_eq!(until(&mut world), None);
+    let page = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    assert_eq!(until(&mut world), None, "one of the page is not one");
+    // A reset in the terminal ends the sessions, so bob comes back with a link of the page.
+    world.terminal_reset("bob");
+    let again = world
+        .change(|c| c.new_link(ann.session, bob.id, T))
+        .unwrap();
+    let start = world.use_link(&again, OTHER, T).unwrap();
+    let back = world.member(start, T);
+    let found = world
+        .change(|c| c.terminal_link(back.session, T))
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, T.after(30 * 60));
+    assert!(!world.link_works(&page));
+}
+
+#[test]
+fn a_link_that_was_used_while_the_password_was_computed_works_only_once() {
+    let (mut world, ann) = World::new("link-used");
+    let invited = world.invite(&ann, "bob", Role::Viewer);
+    let code = LinkCode::from(invited.code.expose().to_owned());
+    meanwhile(&world, move |store| {
+        store
+            .use_link(&Gate::cheap(), &code, &new_password(OTHER), T)
+            .unwrap();
+    });
+    let late = world.use_link(&invited.code, PASSWORD, T);
+    assert!(matches!(late.unwrap_err(), AccessError::Link));
+}
+
+#[test]
+fn a_link_of_somebody_who_lost_the_role_while_the_password_was_computed_does_nothing() {
+    let (mut world, ann) = World::new("link-lowered");
+    let bob = world.add(&ann, "bob", Role::Admin);
+    let invited = world.invite(&bob, "cas", Role::Viewer);
+    meanwhile(&world, move |store| {
+        store
+            .change(|c| c.set_role(ann.session, bob.id, Role::Viewer, T))
+            .unwrap();
+    });
+    let late = world.use_link(&invited.code, PASSWORD, T);
+    assert!(matches!(late.unwrap_err(), AccessError::Link));
+    assert_eq!(world.number("SELECT count(password_hash) FROM people"), 2);
+}
+
+#[test]
+fn a_known_browser_keeps_its_count_when_it_signs_in() {
+    let (mut world, ann) = World::new("browser-count");
+    for _ in 0..5 {
+        let wrong = world.sign_in("ann", WRONG, None, Some(&ann.device), T);
+        assert!(matches!(refused(wrong), AccessError::Wrong));
+    }
+    let right = world.sign_in("ann", PASSWORD, None, Some(&ann.device), T.after(1));
+    let SignedIn::Session(start) = right.unwrap() else {
+        panic!("no session");
+    };
+    let new = Some(&start.device);
+    let slowed = world.sign_in("ann", WRONG, None, new, T.after(1));
+    assert!(matches!(refused(slowed), AccessError::Wait(1)));
 }

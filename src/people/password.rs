@@ -7,6 +7,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use super::PersonId;
 use crate::secret::{self, SealError};
 
 /// The shortest and the longest password, in characters.
@@ -21,6 +22,8 @@ const WAITING: usize = 4;
 /// How much of that strangers may have: one computation, and two places to wait.
 const STRANGERS_AT_ONCE: usize = 1;
 const STRANGERS_WAITING: usize = 2;
+/// How many places one person holds at most, whatever they ask from.
+const PER_PERSON: usize = 2;
 
 const SALT: usize = 16;
 const HASH: usize = 32;
@@ -132,13 +135,14 @@ pub struct Busy;
 pub(crate) enum Standing {
     /// Somebody who showed nothing but a name and a password.
     Stranger,
-    /// Somebody with a session, a known browser or a link that works.
-    Known,
+    /// Somebody with a session, a known browser or a link that works; the person, when there is one
+    /// yet.
+    Known(Option<PersonId>),
 }
 
 /// Lets at most two passwords be computed at the same time, and four wait, so that signing in cannot
 /// take all the memory and time of the panel. Strangers get at most one of the two and two of the
-/// four, so they cannot keep out who is known. One is shared by every thread of a program.
+/// four, so they cannot keep out who is known; and one person holds at most two places. One is shared by every thread of a program.
 pub struct Gate {
     cost: Cost,
     state: Mutex<State>,
@@ -157,6 +161,8 @@ struct State {
     running: usize,
     strangers: usize,
     strangers_running: usize,
+    /// The person of each place that has one.
+    persons: Vec<PersonId>,
 }
 
 impl fmt::Debug for Gate {
@@ -226,13 +232,20 @@ impl Gate {
     pub(crate) fn enter(&self, standing: Standing) -> Result<Place<'_>, Busy> {
         let mut state = self.state();
         let stranger = standing == Standing::Stranger;
+        let person = match standing {
+            Standing::Known(person) => person,
+            Standing::Stranger => None,
+        };
+        let held = |person| state.persons.iter().filter(|held| **held == person).count();
         if state.places >= AT_ONCE + WAITING
             || (stranger && state.strangers >= STRANGERS_AT_ONCE + STRANGERS_WAITING)
+            || person.is_some_and(|person| held(person) >= PER_PERSON)
         {
             return Err(Busy);
         }
         state.places += 1;
         state.strangers += usize::from(stranger);
+        state.persons.extend(person);
         Ok(Place {
             gate: self,
             standing,
@@ -251,8 +264,14 @@ impl Drop for Place<'_> {
     fn drop(&mut self) {
         let mut state = self.gate.state();
         state.places = state.places.saturating_sub(1);
-        if self.standing == Standing::Stranger {
-            state.strangers = state.strangers.saturating_sub(1);
+        match self.standing {
+            Standing::Stranger => state.strangers = state.strangers.saturating_sub(1),
+            Standing::Known(Some(person)) => {
+                if let Some(at) = state.persons.iter().position(|held| *held == person) {
+                    state.persons.swap_remove(at);
+                }
+            }
+            Standing::Known(None) => {}
         }
     }
 }
@@ -397,7 +416,7 @@ mod tests {
     #[test]
     fn a_password_is_kept_with_argon2id_19_mib_and_2_rounds() {
         let gate = Gate::default();
-        let place = gate.enter(Standing::Known).unwrap();
+        let place = gate.enter(Standing::Known(None)).unwrap();
         let password = NewPassword::parse("a long enough one".to_owned()).unwrap();
         let kept = place.hash(&password).unwrap();
         let cost = Cost {
@@ -417,7 +436,7 @@ mod tests {
         let password = NewPassword::parse("a long enough one".to_owned()).unwrap();
         let cheap = Gate::cheap();
         let kept = cheap
-            .enter(Standing::Known)
+            .enter(Standing::Known(None))
             .unwrap()
             .hash(&password)
             .unwrap();
@@ -426,7 +445,7 @@ mod tests {
             passes: 1,
             lanes: 1,
         });
-        let place = other.enter(Standing::Known).unwrap();
+        let place = other.enter(Standing::Known(None)).unwrap();
         assert!(place.is(password.password(), Some(&kept)).unwrap());
         let wrong = Password::from("a long enough two".to_owned());
         assert!(!place.is(&wrong, Some(&kept)).unwrap());
@@ -459,12 +478,15 @@ mod tests {
     fn two_passwords_are_computed_at_a_time_four_wait_and_more_are_turned_away() {
         let gate = Arc::new(Gate::cheap());
         let places: Vec<_> = (0..6)
-            .map(|_| gate.enter(Standing::Known).unwrap())
+            .map(|_| gate.enter(Standing::Known(None)).unwrap())
             .collect();
-        assert_eq!(gate.enter(Standing::Known).unwrap_err(), Busy);
+        assert_eq!(gate.enter(Standing::Known(None)).unwrap_err(), Busy);
         assert_eq!(gate.enter(Standing::Stranger).unwrap_err(), Busy);
         assert_eq!(most_at_once(places), 2);
-        assert!(gate.enter(Standing::Known).is_ok(), "places are given back");
+        assert!(
+            gate.enter(Standing::Known(None)).is_ok(),
+            "places are given back"
+        );
     }
 
     #[test]
@@ -475,9 +497,9 @@ mod tests {
             .collect();
         assert_eq!(gate.enter(Standing::Stranger).unwrap_err(), Busy);
         let known: Vec<_> = (0..3)
-            .map(|_| gate.enter(Standing::Known).unwrap())
+            .map(|_| gate.enter(Standing::Known(None)).unwrap())
             .collect();
-        assert_eq!(gate.enter(Standing::Known).unwrap_err(), Busy);
+        assert_eq!(gate.enter(Standing::Known(None)).unwrap_err(), Busy);
         drop(known);
         assert_eq!(most_at_once(strangers), 1);
         assert!(
@@ -487,10 +509,22 @@ mod tests {
     }
 
     #[test]
+    fn one_person_holds_at_most_two_places() {
+        let gate = Gate::cheap();
+        let ann = Standing::Known(Some(PersonId(1)));
+        let first = gate.enter(ann).unwrap();
+        let _second = gate.enter(ann).unwrap();
+        assert_eq!(gate.enter(ann).unwrap_err(), Busy);
+        assert!(gate.enter(Standing::Known(Some(PersonId(2)))).is_ok());
+        drop(first);
+        assert!(gate.enter(ann).is_ok(), "places are given back");
+    }
+
+    #[test]
     fn a_stranger_who_computes_leaves_a_turn_for_who_is_known() {
         let gate = Gate::cheap();
         let stranger = gate.enter(Standing::Stranger).unwrap();
-        let known = gate.enter(Standing::Known).unwrap();
+        let known = gate.enter(Standing::Known(None)).unwrap();
         // Would wait for ever if the stranger's computation kept the one who is known out.
         stranger.turn(|| known.turn(|| ()));
     }

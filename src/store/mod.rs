@@ -35,7 +35,7 @@ pub use links::{Invited, LinkKind, LinkLook, ResetLink};
 pub use people::{Person, Stopped};
 pub use sign_in::{Confirmed, PasswordChange, SessionInfo, SessionStart, SignIn, Signed, SignedIn};
 pub use stacks::{Entry, Number};
-pub use terminal::{reset_password, setup_link, LinkError, Reset, ShownLink};
+pub use terminal::{reset_password, setup_link, take_back_panel, LinkError, Reset, ShownLink};
 pub use vault::VaultError;
 
 /// The name of the database in the data folder.

@@ -11,7 +11,7 @@ use super::people::person_asking;
 use super::{AccessError, Change, KeyInfo, Store, StoreError, What};
 use crate::asker::Role;
 use crate::people::{
-    must_confirm, session_works, wait_after, AppCode, AuthenticatorSecret, BucketKey, Cost,
+    must_confirm, session_works, wait_after, AppCode, AuthenticatorSecret, BucketKey, Busy, Cost,
     DeviceToken, Gate, Hashed, Moment, Name, NewPassword, Password, PersonId, Place, SessionId,
     SessionToken, Standing, TokenHash, FREE_TRIES, SEEN_EVERY, SESSION_IDLE, SESSION_LONGEST,
     TRIES_FORGOTTEN_AFTER,
@@ -316,16 +316,20 @@ impl Change<'_> {
             "INSERT INTO sessions (hash, person, made, seen, confirmed) VALUES (?1, ?2, ?3, ?3, ?3)",
             params![start.token.hash().0, person, now],
         )?;
-        if let Some(old) = replaces {
+        // A browser that was known gets a new token and keeps its count of wrong tries.
+        let kept = match replaces {
+            Some(old) => self.run(
+                "UPDATE devices SET hash = ?1, made = ?4 WHERE hash = ?2 AND person = ?3",
+                params![start.device.hash().0, old.hash().0, person, now],
+            )?,
+            None => 0,
+        };
+        if kept == 0 {
             self.run(
-                "DELETE FROM devices WHERE hash = ?1 AND person = ?2",
-                params![old.hash().0, person],
+                "INSERT INTO devices (hash, person, made) VALUES (?1, ?2, ?3)",
+                params![start.device.hash().0, person, now],
             )?;
         }
-        self.run(
-            "INSERT INTO devices (hash, person, made) VALUES (?1, ?2, ?3)",
-            params![start.device.hash().0, person, now],
-        )?;
         self.run(
             "DELETE FROM devices WHERE hash IN
                 (SELECT hash FROM devices WHERE person = ?1
@@ -492,8 +496,6 @@ fn place(column: &'static str, person: PersonId) -> secret::Place {
 struct Tried {
     person: PersonId,
     name: String,
-    /// How many wrong ones there are with this one.
-    tries: u32,
     /// The password of the database that was right, or nothing.
     right: Option<Vec<u8>>,
 }
@@ -514,10 +516,11 @@ impl Store {
         let name = Name::counted_as(ask.name);
         let device = ask.device.map(DeviceToken::hash);
         // Who is known is decided here, from a browser token that the database has for this name.
-        let standing = match device {
-            Some(hash) if self.knows(hash, &name)? => Standing::Known,
-            _ => Standing::Stranger,
+        let known = match device {
+            Some(hash) => self.knows(hash, &name)?,
+            None => None,
         };
+        let standing = known.map_or(Standing::Stranger, |person| Standing::Known(Some(person)));
         // Taken first: nobody is counted who cannot be served.
         let turn = gate.enter(standing)?;
         let first = self.change(|change| {
@@ -572,9 +575,8 @@ impl Store {
                     return Ok(Err(AccessError::Wrong));
                 }
             }
-            if let Counter::Name(bucket) = counter {
-                change.run("DELETE FROM tries WHERE bucket = ?1", [bucket])?;
-            }
+            // Only its own try: a count can belong to more than one name.
+            change.take_back(counter)?;
             if let Some(renewed) = &renewed {
                 change.set_password(person.person, renewed)?;
             }
@@ -589,16 +591,14 @@ impl Store {
         })?
     }
 
-    /// Whether this browser signed in as this name before.
-    fn knows(&self, device: TokenHash, name: &str) -> Result<bool, StoreError> {
-        Ok(self
-            .read_one(
-                "SELECT 1 FROM devices d JOIN people p ON p.number = d.person
+    /// The person of this name, when this browser signed in as them before.
+    fn knows(&self, device: TokenHash, name: &str) -> Result<Option<PersonId>, StoreError> {
+        self.read_one(
+            "SELECT p.number FROM devices d JOIN people p ON p.number = d.person
                  WHERE d.hash = ?1 AND p.name = ?2",
-                params![device.0, name],
-                |_| Ok(()),
-            )?
-            .is_some())
+            params![device.0, name],
+            |row| row.get(0),
+        )
     }
 
     /// Who sends this token, when the session still works. It writes "last used" at most once an
@@ -658,27 +658,23 @@ impl Store {
         password: &Password,
         now: Moment,
     ) -> Result<Tried, AccessError> {
-        let counted = self.change(|change| {
+        let kept = self.change(|change| {
             let asker = change.session_of(by, now)?;
-            let tries: Option<u32> = change.one(
-                "UPDATE sessions SET wrong = wrong + 1 WHERE number = ?1 RETURNING wrong",
-                [by],
-                |row| row.get(0),
+            // Counted before it is checked: no more are checked at once than may still be wrong.
+            // One too many is turned away, and only wrong ones end the session.
+            let counted = change.run(
+                "UPDATE sessions SET trying = trying + 1 WHERE number = ?1 AND wrong + trying < ?2",
+                params![by, FREE_TRIES],
             )?;
-            let tries = tries.ok_or(AccessError::SignedOut)?;
-            if tries > FREE_TRIES {
-                change.run("DELETE FROM sessions WHERE number = ?1", [by])?;
-                return Ok::<_, AccessError>(None);
+            if counted == 0 {
+                return Err(AccessError::Busy(Busy));
             }
-            let kept = change.kept(&asker.name)?.ok_or(AccessError::SignedOut)?;
-            Ok(Some((kept, tries)))
+            change.kept(&asker.name)?.ok_or(AccessError::SignedOut)
         })?;
-        let (kept, tries) = counted.ok_or(AccessError::SignedOut)?;
         let right = turn.is(password, kept.hashed.as_ref())?;
         Ok(Tried {
             person: kept.person,
             name: kept.name,
-            tries,
             right: kept.hashed.filter(|_| right).map(|hashed| hashed.hash),
         })
     }
@@ -697,8 +693,8 @@ impl Store {
         code: Option<&AppCode>,
         now: Moment,
     ) -> Result<Confirmed, AccessError> {
-        self.change(|change| change.session_of(by, now).map(drop))?;
-        let turn = gate.enter(Standing::Known)?;
+        let person = self.change(|change| Ok::<_, AccessError>(change.session_of(by, now)?.id))?;
+        let turn = gate.enter(Standing::Known(Some(person)))?;
         let tried = self.try_password(&turn, by, password, now)?;
         drop(turn);
         self.change(|change| {
@@ -730,8 +726,8 @@ impl Store {
         code: Option<&AppCode>,
         now: Moment,
     ) -> Result<PasswordChange, AccessError> {
-        self.change(|change| change.asker(by, now).map(drop))?;
-        let turn = gate.enter(Standing::Known)?;
+        let person = self.change(|change| Ok::<_, AccessError>(change.asker(by, now)?.id))?;
+        let turn = gate.enter(Standing::Known(Some(person)))?;
         let tried = self.try_password(&turn, by, old, now)?;
         let judged = self.change(|change| change.judge(vault, by, &tried, code, now))??;
         let (Confirmed::Yes, Some(old_hash)) = (judged, &tried.right) else {
@@ -773,13 +769,13 @@ impl Change<'_> {
     ) -> Result<Result<Confirmed, AccessError>, AccessError> {
         // The session may have ended while the password was computed.
         self.session_of(by, now)?;
+        self.run(
+            "UPDATE sessions SET trying = max(trying - 1, 0) WHERE number = ?1",
+            [by],
+        )?;
         let mut right = tried.right.is_some();
         if right && self.has_authenticator(tried.person)? {
             let Some(code) = code else {
-                self.run(
-                    "UPDATE sessions SET wrong = max(wrong - 1, 0) WHERE number = ?1",
-                    [by],
-                )?;
                 return Ok(Ok(Confirmed::NeedsCode));
             };
             right = self.code_fits(vault, tried.person, "authenticator", code, now)?;
@@ -790,12 +786,18 @@ impl Change<'_> {
         if right {
             return Ok(Ok(Confirmed::Yes));
         }
-        self.end_after_five(by, tried, now)?;
+        self.count_wrong(by, tried, now)?;
         Ok(Err(AccessError::Wrong))
     }
 
-    fn end_after_five(&self, by: SessionId, tried: &Tried, now: Moment) -> Result<(), StoreError> {
-        if tried.tries < FREE_TRIES {
+    /// Counts a wrong confirmation; the fifth ends the session.
+    fn count_wrong(&self, by: SessionId, tried: &Tried, now: Moment) -> Result<(), StoreError> {
+        let wrong: Option<u32> = self.one(
+            "UPDATE sessions SET wrong = wrong + 1 WHERE number = ?1 RETURNING wrong",
+            [by],
+            |row| row.get(0),
+        )?;
+        if wrong.is_none_or(|wrong| wrong < FREE_TRIES) {
             return Ok(());
         }
         self.run("DELETE FROM sessions WHERE number = ?1", [by])?;
