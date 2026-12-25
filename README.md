@@ -74,6 +74,9 @@ Building also needs a C compiler, for the SQLite that goes into the program.
 
 It needs `docker` with the Compose plugin, `sh`, `df`, and `curl` for a health address. It runs on Linux and macOS.
 
+`orcargo serve`, started by systemd and waiting with no stack to watch, used 3.9 MB of memory and 0.013% of one processor core
+(6 minutes on 64-bit ARM Linux, systemd 252, in a container). Watched stacks, and the `docker` commands that look at them, come on top.
+
 ## Start
 
 ```sh
