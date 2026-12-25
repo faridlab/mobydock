@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use crate::compose::{self, Container};
 use crate::config::{BackupConfig, Stack};
+use crate::history::History;
 use crate::machine::Machine;
 use crate::probe::{self, message_of};
 use crate::report::{Finding, Outcome, Report, Service};
 use crate::settings::Settings;
 use crate::units::Length;
 
-/// Looks at the services, the disk, the application and the last backup.
+/// Looks at the services, the disk, the application, the last backup and the last update.
 #[must_use]
 pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
     let mut findings = Vec::new();
@@ -20,23 +21,8 @@ pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
         findings.push(Finding::new("settings", Outcome::Fail, error));
         Settings::default()
     });
-
-    let mut services = Vec::new();
     let engine = match probe::engine(machine) {
-        Ok(engine) => {
-            match services_of(stack, machine) {
-                Ok(found) if found.is_empty() => {
-                    findings.push(Finding::new("services", Outcome::Fail, "none"));
-                }
-                Ok(found) => services = found,
-                Err(error) => findings.push(Finding::new(
-                    "services",
-                    Outcome::Fail,
-                    message_of(&settings, &error),
-                )),
-            }
-            Some(engine)
-        }
+        Ok(engine) => Some(engine),
         Err(error) => {
             findings.push(Finding::new(
                 "docker",
@@ -46,15 +32,55 @@ pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
             None
         }
     };
-
     let least = stack.settings.check.min_free_disk;
     findings.push(probe::disk(stack, machine, engine.as_ref(), least));
+    // Without Docker there is one problem, not one for every question.
+    let services = if engine.is_some() {
+        let (services, found) = running(stack, machine, &settings);
+        findings.extend(found);
+        services
+    } else {
+        Vec::new()
+    };
+    findings.push(match &stack.settings.backup {
+        Some(backup) => last_backup(backup, machine, &settings),
+        None => Finding::new("backup", Outcome::Unknown, "no backup command is set"),
+    });
+    findings.extend(last_update(stack, machine));
+    Report::new(
+        "status",
+        &stack.name,
+        &stack.environment,
+        services,
+        findings,
+    )
+}
+
+/// The services and the application: what must be good before a new version counts as started.
+#[must_use]
+pub fn running(
+    stack: &Stack,
+    machine: &dyn Machine,
+    settings: &Settings,
+) -> (Vec<Service>, Vec<Finding>) {
+    let mut findings = Vec::new();
+    let services = services_of(stack, machine).unwrap_or_else(|error| {
+        findings.push(Finding::new(
+            "services",
+            Outcome::Fail,
+            message_of(settings, &error),
+        ));
+        Vec::new()
+    });
+    if services.is_empty() && findings.is_empty() {
+        findings.push(Finding::new("services", Outcome::Fail, "none"));
+    }
     let health = &stack.settings.health;
     if let Some(url) = &health.url {
         findings.push(probe::address(machine, url));
     }
     if let Some(line) = &health.command {
-        findings.push(probe::command(machine, &settings, "application", line));
+        findings.push(probe::command(machine, settings, "application", line));
     }
     if health.url.is_none() && health.command.is_none() {
         findings.push(Finding::new(
@@ -63,17 +89,26 @@ pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
             "no health address or command is set",
         ));
     }
-    findings.push(match &stack.settings.backup {
-        Some(backup) => last_backup(backup, machine, &settings),
-        None => Finding::new("backup", Outcome::Unknown, "no backup command is set"),
-    });
-    Report::new(
-        "status",
-        &stack.name,
-        &stack.environment,
-        services,
-        findings,
-    )
+    (services, findings)
+}
+
+/// An update that did not end well is a problem until it is finished or taken back.
+fn last_update(stack: &Stack, machine: &dyn Machine) -> Option<Finding> {
+    const LABEL: &str = "last update";
+    let history = match History::read(stack, machine) {
+        Ok(history) => history,
+        Err(error) => return Some(Finding::new(LABEL, Outcome::Unknown, error.to_string())),
+    };
+    let last = history.attempts.last()?;
+    Some(Finding::new(
+        LABEL,
+        if last.settled() {
+            Outcome::Ok
+        } else {
+            Outcome::Fail
+        },
+        last.sentence(),
+    ))
 }
 
 fn services_of(stack: &Stack, machine: &dyn Machine) -> Result<Vec<Service>, String> {
@@ -143,34 +178,51 @@ fn describe(container: &Container, optional: bool, finishing: &BTreeSet<&str>) -
 
 fn last_backup(backup: &BackupConfig, machine: &dyn Machine, settings: &Settings) -> Finding {
     const LABEL: &str = "backup";
-    let fail = |detail: String| Finding::new(LABEL, Outcome::Fail, detail);
-    let output = match machine.run(
-        "sh",
-        &["-c", &backup.last_backup_command],
-        Duration::from_secs(60),
-    ) {
-        Ok(output) => output,
-        Err(error) => return fail(error.to_string()),
+    let age = match backup_time(backup, machine, settings) {
+        Ok(made) => machine.now().checked_sub(made),
+        Err(error) => return Finding::new(LABEL, Outcome::Fail, error),
     };
+    let Some(age) = age else {
+        return Finding::new(
+            LABEL,
+            Outcome::Fail,
+            "the last backup has a time in the future",
+        );
+    };
+    let age = Length(Duration::from_secs(age));
+    if age > backup.max_age {
+        let detail = format!("{age} ago; it may be at most {} old", backup.max_age);
+        Finding::new(LABEL, Outcome::Fail, detail)
+    } else {
+        Finding::new(LABEL, Outcome::Ok, format!("{age} ago"))
+    }
+}
+
+/// When the last backup was made, in seconds since 1970.
+///
+/// # Errors
+/// Why the time is not known.
+pub fn backup_time(
+    backup: &BackupConfig,
+    machine: &dyn Machine,
+    settings: &Settings,
+) -> Result<u64, String> {
+    let output = machine
+        .run(
+            "sh",
+            &["-c", &backup.last_backup_command],
+            Duration::from_mins(1),
+        )
+        .map_err(|error| error.to_string())?;
     if !output.success {
-        return fail(format!(
+        return Err(format!(
             "the backup command failed: {}",
             message_of(settings, &output.stderr)
         ));
     }
-    let Ok(made) = output.stdout.trim().parse::<u64>() else {
-        return fail("the backup command must print a time in seconds since 1970".to_owned());
-    };
-    let Some(age) = machine.now().checked_sub(made) else {
-        return fail("the last backup has a time in the future".to_owned());
-    };
-    let age = Length(Duration::from_secs(age));
-    if age > backup.max_age {
-        fail(format!(
-            "{age} ago; it may be at most {} old",
-            backup.max_age
-        ))
-    } else {
-        Finding::new(LABEL, Outcome::Ok, format!("{age} ago"))
-    }
+    output
+        .stdout
+        .trim()
+        .parse()
+        .map_err(|_| "the backup command must print a time in seconds since 1970".to_owned())
 }

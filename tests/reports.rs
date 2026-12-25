@@ -18,6 +18,7 @@ struct Fake {
     answers: Vec<(&'static str, Output)>,
     files: HashMap<PathBuf, &'static str>,
     ports: Vec<u16>,
+    override_file: bool,
 }
 
 impl Machine for Fake {
@@ -35,8 +36,22 @@ impl Machine for Fake {
             .map(|text| (*text).to_owned())
             .ok_or_else(|| std::io::ErrorKind::NotFound.into())
     }
+    fn step(&self, _: &str, _: &[(&str, &str)], _: &mut dyn FnMut(&str)) -> Result<bool, RunError> {
+        unreachable!("check and status change nothing")
+    }
+    fn replace(&self, _: &Path, _: &str) -> std::io::Result<()> {
+        unreachable!("check and status change nothing")
+    }
+    fn append(&self, _: &Path, _: &str) -> std::io::Result<()> {
+        unreachable!("check and status change nothing")
+    }
+    fn has_variable(&self, _: &str) -> bool {
+        false
+    }
+    fn wait(&self, _: Duration) {}
     fn exists(&self, path: &Path) -> bool {
         path == Path::new("/var/lib/docker")
+            || (self.override_file && path == Path::new("/srv/shop/compose.override.yaml"))
     }
     fn port_in_use(&self, _: &str, port: u16) -> bool {
         self.ports.contains(&port)
@@ -99,6 +114,7 @@ fn machine(first: Vec<(&'static str, Output)>, ps: &[String]) -> Fake {
             ),
         ]),
         ports: Vec::new(),
+        override_file: false,
     }
 }
 
@@ -288,6 +304,16 @@ fn a_port_of_another_program_is_reported_and_our_own_is_not() {
         finding(&check::run(&stack(), &held), "port 8080").0,
         Outcome::Ok
     );
+}
+
+#[test]
+fn an_override_file_beside_the_compose_file_counts_as_it_does_for_compose() {
+    let with = "-f /srv/shop/compose.yaml -f /srv/shop/compose.override.yaml --env-file /srv/shop/.env ps -a";
+    let answers = || vec![(with, good(container("app", "running", "unhealthy", 0)))];
+    let mut machine = machine(answers(), &running());
+    assert_eq!(status::run(&stack(), &machine).outcome, Outcome::Ok);
+    machine.override_file = true;
+    assert_eq!(status::run(&stack(), &machine).outcome, Outcome::Fail);
 }
 
 #[test]

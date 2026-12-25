@@ -1,0 +1,521 @@
+//! `mobydock update` and `mobydock rollback`: the only commands that change something.
+//!
+//! One rule decides everything after a failure: while the database cannot have changed, the old
+//! version starts again by itself; once it may have changed, only a person decides.
+
+use std::time::Duration;
+
+use thiserror::Error;
+
+use crate::compose;
+use crate::config::{Stack, UpdateConfig};
+use crate::history::{self, Ending, Event, History, HistoryError, Kind};
+use crate::machine::Machine;
+use crate::probe::{self, message_of};
+use crate::report::{Outcome, Report};
+use crate::settings::Settings;
+use crate::time::utc;
+use crate::version::{self, Version, VersionError};
+use crate::{check, status};
+
+/// A new version must stay good this long, so one that starts and then crashes does not pass.
+const STEADY: Duration = Duration::from_secs(10);
+const PAUSE: Duration = Duration::from_secs(2);
+
+/// Why a change did not start, or how it failed.
+#[derive(Debug, Error)]
+pub enum UpdateError {
+    /// The settings file has no update steps.
+    #[error("no `update` steps are set for this environment")]
+    NotSet,
+    /// The version cannot be used or found.
+    #[error(transparent)]
+    Version(#[from] VersionError),
+    /// The history cannot be used.
+    #[error(transparent)]
+    History(#[from] HistoryError),
+    /// The env file cannot be read.
+    #[error("{0}")]
+    Settings(String),
+    /// The env file cannot be written.
+    #[error("cannot change the env file: {0}")]
+    Write(std::io::Error),
+    /// A variable of the shell wins over the env file, so changing the file would do nothing.
+    #[error("`{0}` is set in this shell and would win over the env file; run `unset {0}` first")]
+    Shell(String),
+    /// The version asked for is the one in use.
+    #[error("{0} is already the version in use")]
+    Same(Version),
+    /// There is nothing to go back to.
+    #[error("{0}")]
+    NothingBefore(String),
+    /// The machine is not ready.
+    #[error("the check found something to fix; nothing was changed")]
+    NotReady,
+    /// The person said no.
+    #[error("nothing was changed")]
+    Refused,
+    /// It failed, and the old version runs again.
+    #[error("{reason}\n\nThe database was not changed. Version {version} runs again.")]
+    Restored {
+        /// What went wrong.
+        reason: String,
+        /// The version that runs.
+        version: Version,
+    },
+    /// It failed, and a person must decide.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// What to do with the database when going back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Database {
+    /// Start the old version on the database as it is now.
+    Keep,
+    /// Put the database back first. Everything written since then is lost.
+    Restore,
+}
+
+/// The person at the keyboard.
+pub trait Person {
+    /// Shows a line.
+    fn show(&mut self, line: &str);
+    /// Asks to go on.
+    fn agrees(&mut self, question: &str) -> bool;
+}
+
+struct Change<'a> {
+    stack: &'a Stack,
+    machine: &'a dyn Machine,
+    person: &'a mut dyn Person,
+    settings: Settings,
+    setting: &'a str,
+    before: u64,
+}
+
+impl<'a> Change<'a> {
+    fn new(
+        stack: &'a Stack,
+        machine: &'a dyn Machine,
+        person: &'a mut dyn Person,
+    ) -> Result<(Self, &'a UpdateConfig), UpdateError> {
+        let (Some(steps), Some(setting)) =
+            (&stack.settings.update, &stack.settings.version_setting)
+        else {
+            return Err(UpdateError::NotSet);
+        };
+        if machine.has_variable(setting) {
+            return Err(UpdateError::Shell(setting.clone()));
+        }
+        let settings = probe::settings(stack, machine).map_err(UpdateError::Settings)?;
+        let change = Self {
+            stack,
+            machine,
+            person,
+            settings,
+            setting,
+            before: machine.now(),
+        };
+        Ok((change, steps))
+    }
+
+    fn write(&self, event: &Event) -> Result<(), HistoryError> {
+        history::write(self.stack, self.machine, event)
+    }
+
+    fn finish(&self, ending: Ending, message: &str) -> Result<(), HistoryError> {
+        self.write(&Event::Finished {
+            time: self.machine.now(),
+            ending,
+            message: message.to_owned(),
+        })
+    }
+
+    /// Writes the version in the env file.
+    fn set_version(&self, version: &Version) -> Result<(), UpdateError> {
+        let Some(path) = &self.stack.settings.env_file else {
+            return Err(UpdateError::NotSet);
+        };
+        let path = self.stack.path(path);
+        let text = self.machine.read(&path).map_err(UpdateError::Write)?;
+        let new = version::with(&text, self.setting, version)?;
+        self.machine
+            .replace(&path, &new)
+            .map_err(UpdateError::Write)
+    }
+
+    /// Runs the steps and stops at the first failure.
+    fn steps(&mut self, lines: &[String], version: &Version) -> Result<(), String> {
+        let version = version.to_string();
+        let before = utc(self.before);
+        for line in lines {
+            let shown = self.settings.hide(line);
+            self.person.show(&format!("\n> {shown}"));
+            let mut last = Vec::new();
+            let (settings, person) = (&self.settings, &mut *self.person);
+            let result = self.machine.step(
+                line,
+                &[("MOBYDOCK_VERSION", &version), ("MOBYDOCK_BEFORE", &before)],
+                &mut |text| {
+                    let text = probe::clean(settings, text);
+                    person.show(&format!("  {text}"));
+                    // Programs often end their message with empty lines.
+                    if text.trim().is_empty() {
+                        return;
+                    }
+                    if last.len() == 3 {
+                        last.remove(0);
+                    }
+                    last.push(text);
+                },
+            );
+            match result {
+                Ok(true) => {}
+                Ok(false) => {
+                    let said = message_of(&self.settings, &last.join("\n"));
+                    return Err(format!("`{shown}` failed: {said}"));
+                }
+                Err(error) => return Err(format!("`{shown}` failed: {error}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Starts a version whose number is in the env file already, and waits until it is healthy.
+    fn start(&mut self, version: &Version) -> Result<(), String> {
+        let lines = &self.stack.settings.rollback.start;
+        if lines.is_empty() {
+            self.person.show("\n> docker compose up -d");
+            compose::up(self.stack, self.machine).map_err(|error| {
+                format!("starting failed: {}", message_of(&self.settings, &error))
+            })?;
+        } else {
+            self.steps(lines, version)?;
+        }
+        self.wait_until_healthy(version)
+    }
+
+    fn wait_until_healthy(&mut self, version: &Version) -> Result<(), String> {
+        let limit = self.stack.settings.health.wait.0;
+        self.person.show(&format!(
+            "\nWaiting until {version} is healthy, at most {}.",
+            self.stack.settings.health.wait
+        ));
+        let mut waited = Duration::ZERO;
+        let mut good_since: Option<Duration> = None;
+        loop {
+            let begin = self.machine.now();
+            let problem = self.problem(version);
+            match (&problem, good_since) {
+                (None, Some(since)) if waited.saturating_sub(since) >= STEADY => return Ok(()),
+                (None, None) => good_since = Some(waited),
+                (None, Some(_)) => {}
+                (Some(_), _) => good_since = None,
+            }
+            // Something good at the limit may finish its steady time; something bad may not.
+            if let (Some(problem), true) = (problem, waited >= limit) {
+                return Err(format!("{version} did not become healthy: {problem}"));
+            }
+            self.machine.wait(PAUSE);
+            // The questions themselves take time too.
+            waited += Duration::from_secs(self.machine.now().saturating_sub(begin)).max(PAUSE);
+        }
+    }
+
+    /// The first thing that is not good yet. What cannot be checked does not hold up an update.
+    fn problem(&self, version: &Version) -> Option<String> {
+        let (services, findings) = status::running(self.stack, self.machine, &self.settings);
+        let service = services
+            .iter()
+            .find(|service| service.outcome > Outcome::Unknown)
+            .map(|service| {
+                format!(
+                    "{} is {}, {}",
+                    service.service, service.state, service.health
+                )
+            });
+        let finding = findings
+            .iter()
+            .find(|finding| finding.outcome > Outcome::Unknown)
+            .map(|finding| format!("{}: {}", finding.label, finding.detail));
+        let version = version.to_string();
+        let runs = services
+            .iter()
+            .any(|service| service.state == "running" && service.version.contains(&version));
+        service
+            .or(finding)
+            .or_else(|| (!runs).then(|| format!("no service runs version {version}")))
+    }
+
+    /// There must be a backup from after the moment to go back to. When an update is tried again after
+    /// a failed migration, that is the first backup: a new one would hold the changed database.
+    fn fresh_backup(&mut self) -> Result<(), String> {
+        let Some(backup) = &self.stack.settings.backup else {
+            return Ok(());
+        };
+        let made = status::backup_time(backup, self.machine, &self.settings)?;
+        if made < self.before {
+            return Err(format!(
+                "the steps before the migration made no new backup; the last one is from {}",
+                utc(made)
+            ));
+        }
+        self.person
+            .show(&format!("\nBackup made at {}.", utc(made)));
+        Ok(())
+    }
+}
+
+/// Brings the stack to another version.
+///
+/// # Errors
+/// Why nothing was changed, or what failed and what runs now.
+pub fn update(
+    stack: &Stack,
+    machine: &dyn Machine,
+    person: &mut dyn Person,
+    to: &Version,
+) -> Result<(), UpdateError> {
+    let (mut change, steps) = Change::new(stack, machine, person)?;
+    let written = version::current(&change.settings, change.setting)?;
+    let history = History::read(stack, machine)?;
+    // After a failure the env file can name a version that never worked. The last one that did, and
+    // what is known about the database, come from the unfinished attempt.
+    let open = history.attempts.last().filter(|last| !last.settled());
+    let (from, database_touched) = match open {
+        Some(last) => {
+            change.before = last.before;
+            let good = match last.kind {
+                Kind::Update => &last.from,
+                Kind::Rollback => &last.to,
+            };
+            (good.clone(), last.database_touched)
+        }
+        None => (written, false),
+    };
+    if open.is_none() && from == *to {
+        return Err(UpdateError::Same(from));
+    }
+
+    ready(&check::run(stack, machine), change.person)?;
+    change.person.show(&format!(
+        "\n{}, {}: from {from} to {to}.",
+        stack.name, stack.environment
+    ));
+    if stack.settings.backup.is_none() && !steps.migrate.is_empty() {
+        change
+            .person
+            .show("No `backup` is set, so Mobydock cannot check that a backup is made before the migration.");
+    }
+    if database_touched {
+        change.person.show(
+            "An earlier attempt may have changed the database, so the old version will not start by itself after a failure.",
+        );
+    }
+    if stack.settings.confirm
+        && !change
+            .person
+            .agrees("The stack may stop during the update. Go on?")
+    {
+        return Err(UpdateError::Refused);
+    }
+
+    let started = machine.now();
+    if !database_touched {
+        change.before = started;
+    }
+    change.write(&Event::Started {
+        time: started,
+        kind: Kind::Update,
+        from: from.clone(),
+        to: to.clone(),
+        before: change.before,
+        database_touched,
+    })?;
+
+    let prepared = change
+        .set_version(to)
+        .map_err(|error| error.to_string())
+        .and_then(|()| change.steps(&steps.before_migrate, to))
+        .and_then(|()| change.fresh_backup());
+    if let Err(reason) = prepared {
+        if database_touched {
+            return Err(stuck(&change, &from, &reason)?);
+        }
+        return Err(restore(&mut change, &from, reason)?);
+    }
+
+    change.write(&Event::DatabaseTouched {
+        time: machine.now(),
+    })?;
+    let result = change
+        .steps(&steps.migrate, to)
+        .and_then(|()| change.steps(&steps.after_migrate, to))
+        .and_then(|()| change.wait_until_healthy(to));
+    if let Err(reason) = result {
+        return Err(stuck(&change, &from, &reason)?);
+    }
+    change.finish(Ending::Succeeded, "")?;
+    change.person.show(&format!("\n{to} runs."));
+    Ok(())
+}
+
+fn ready(report: &Report, person: &mut dyn Person) -> Result<(), UpdateError> {
+    person.show(report.text().trim_end());
+    if report.outcome == Outcome::Fail {
+        return Err(UpdateError::NotReady);
+    }
+    Ok(())
+}
+
+/// Starts the old version again. Only for a failure before the database could change.
+fn restore(
+    change: &mut Change,
+    from: &Version,
+    reason: String,
+) -> Result<UpdateError, HistoryError> {
+    change.person.show(&format!(
+        "\n{reason}\n\nThe database was not changed. Starting {from} again."
+    ));
+    let started = change
+        .set_version(from)
+        .map_err(|error| error.to_string())
+        .and_then(|()| change.start(from));
+    match started {
+        Ok(()) => {
+            change.finish(Ending::Restored, &reason)?;
+            Ok(UpdateError::Restored {
+                reason,
+                version: from.clone(),
+            })
+        }
+        Err(second) => {
+            let message = format!("{reason}; then {from} did not start again: {second}");
+            change.finish(Ending::Failed, &message)?;
+            Ok(UpdateError::Failed(format!(
+                "{message}\n\nThe database was not changed. Fix the cause, then run `mobydock rollback` to start {from}."
+            )))
+        }
+    }
+}
+
+/// Records the failure and explains the choices. It changes nothing more.
+fn stuck(change: &Change, from: &Version, reason: &str) -> Result<UpdateError, HistoryError> {
+    change.finish(Ending::Failed, reason)?;
+    Ok(UpdateError::Failed(format!(
+        "{reason}\n\n\
+         The database may have changed, so Mobydock does not go back by itself. Choose:\n  \
+         1. Fix the cause and run the update again, to this version or a newer one.\n  \
+         2. mobydock rollback --database keep      {from} starts on the database as it is now.\n  \
+         3. mobydock rollback --database restore   The database goes back to {} first;\n     \
+         everything written since then is lost.",
+        utc(change.before)
+    )))
+}
+
+/// Brings the stack back to the version before the last update.
+///
+/// # Errors
+/// Why nothing was changed, or what failed.
+pub fn rollback(
+    stack: &Stack,
+    machine: &dyn Machine,
+    person: &mut dyn Person,
+    database: Option<Database>,
+) -> Result<(), UpdateError> {
+    let (mut change, _) = Change::new(stack, machine, person)?;
+    let history = History::read(stack, machine)?;
+    let nothing = |text: &str| UpdateError::NothingBefore(text.to_owned());
+    let last = history
+        .attempts
+        .last()
+        .ok_or_else(|| nothing("nothing was updated yet, so there is no version to go back to"))?;
+    let (from, to) = match (last.kind, last.ending) {
+        (Kind::Update, Some(Ending::Restored)) => {
+            return Err(nothing(&format!(
+                "the last update was taken back already; {} runs",
+                last.from
+            )));
+        }
+        (Kind::Rollback, Some(Ending::Succeeded)) => {
+            return Err(nothing(&format!(
+                "the last change already went back to {}; use `mobydock update <version>` for another one",
+                last.to
+            )));
+        }
+        (Kind::Update, _) => (last.to.clone(), last.from.clone()),
+        // An unfinished rollback goes on to where it was going.
+        (Kind::Rollback, _) => (last.from.clone(), last.to.clone()),
+    };
+    change.before = last.before;
+    let moment = utc(last.before);
+
+    change.person.show(&format!(
+        "\n{}, {}: back from {from} to {to}.",
+        stack.name, stack.environment
+    ));
+    let database = match (last.database_touched, database) {
+        (false, Some(Database::Restore)) => {
+            return Err(nothing(
+                "the update never reached the database, so there is nothing to put back; run `mobydock rollback`",
+            ));
+        }
+        (false, _) => Database::Keep,
+        (true, Some(database)) => database,
+        (true, None) => {
+            return Err(UpdateError::Failed(format!(
+                "The update may have changed the database, and going back changes the code, not the data. Choose:\n  \
+                 mobydock rollback --database keep      {to} starts on the database as it is now.\n                                         \
+                 Only when {to} can work with it, or after you put the database back yourself.\n  \
+                 mobydock rollback --database restore   The database goes back to {moment} first;\n                                         \
+                 everything written since then is lost."
+            )));
+        }
+    };
+    let restore = &stack.settings.rollback.restore_database;
+    let question = if database == Database::Restore {
+        if restore.is_empty() {
+            return Err(nothing(&format!(
+                "no `rollback.restore_database` steps are set; put the database back to {moment} by hand, \
+                 then run `mobydock rollback --database keep`"
+            )));
+        }
+        format!("Everything written to the database since {moment} will be LOST. Go on?")
+    } else {
+        "The stack may stop for a moment. Go on?".to_owned()
+    };
+    // Losing data is always asked, also where other changes are not.
+    let ask = stack.settings.confirm || database == Database::Restore;
+    if ask && !change.person.agrees(&question) {
+        return Err(UpdateError::Refused);
+    }
+
+    change.write(&Event::Started {
+        time: machine.now(),
+        kind: Kind::Rollback,
+        from,
+        to: to.clone(),
+        before: change.before,
+        database_touched: last.database_touched,
+    })?;
+    let steps: &[String] = if database == Database::Restore {
+        restore
+    } else {
+        &[]
+    };
+    let result = change
+        .set_version(&to)
+        .map_err(|error| error.to_string())
+        .and_then(|()| change.steps(steps, &to))
+        .and_then(|()| change.start(&to));
+    if let Err(reason) = result {
+        change.finish(Ending::Failed, &reason)?;
+        return Err(UpdateError::Failed(format!(
+            "{reason}\n\nGoing back did not finish. Fix the cause and run `mobydock rollback` again."
+        )));
+    }
+    change.finish(Ending::Succeeded, "")?;
+    change.person.show(&format!("\n{to} runs."));
+    Ok(())
+}

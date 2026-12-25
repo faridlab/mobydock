@@ -44,6 +44,14 @@ pub enum ConfigError {
     /// The health address is not a web address.
     #[error("the health address of `{0}` must start with http:// or https://")]
     HealthUrl(String),
+    /// The settings to update an environment are not complete.
+    #[error("`{environment}` cannot be updated: {reason}")]
+    Update {
+        /// The environment.
+        environment: String,
+        /// What is missing.
+        reason: &'static str,
+    },
     /// The environment asked for is not in the file.
     #[error("there is no environment `{asked}`; the file has: {known}")]
     UnknownEnvironment {
@@ -86,6 +94,45 @@ pub struct Environment {
     pub health: HealthConfig,
     /// How to learn when the last backup was made.
     pub backup: Option<BackupConfig>,
+    /// The setting in the env file that holds the version, or an image with its version.
+    pub version_setting: Option<String>,
+    /// Whether to ask before every change.
+    #[serde(default = "yes")]
+    pub confirm: bool,
+    /// The steps of an update.
+    pub update: Option<UpdateConfig>,
+    /// The steps of going back.
+    #[serde(default)]
+    pub rollback: RollbackConfig,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The steps of an update, in three parts, because what may happen after a failure depends on the part.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateConfig {
+    /// Fetch, stop, back up. After a failure here the old version starts again.
+    pub before_migrate: Vec<String>,
+    /// Change the database. From here on, only a person decides to go back.
+    #[serde(default)]
+    pub migrate: Vec<String>,
+    /// Start the new version.
+    pub after_migrate: Vec<String>,
+}
+
+/// The steps of going back.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackConfig {
+    /// Put the database back to the moment in `MOBYDOCK_BEFORE`. Empty when a person does that by hand.
+    #[serde(default)]
+    pub restore_database: Vec<String>,
+    /// Start the old version. Without it, `docker compose up -d` does.
+    #[serde(default)]
+    pub start: Vec<String>,
 }
 
 /// What `check` looks at besides the basics.
@@ -104,13 +151,30 @@ pub struct CheckConfig {
 }
 
 /// How to ask the application itself whether it is healthy.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HealthConfig {
     /// An address that answers with a success code while the application works.
     pub url: Option<String>,
     /// A command that succeeds while the application works.
     pub command: Option<String>,
+    /// How long a new version may take to become healthy.
+    #[serde(default = "two_minutes")]
+    pub wait: Length,
+}
+
+impl Default for HealthConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            command: None,
+            wait: two_minutes(),
+        }
+    }
+}
+
+fn two_minutes() -> Length {
+    Length(std::time::Duration::from_mins(2))
 }
 
 /// How to learn when the last backup was made.
@@ -211,6 +275,21 @@ fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, C
             return Err(ConfigError::HealthUrl(environment));
         }
     }
+    if settings.update.is_some() {
+        let reason = if settings.version_setting.is_none() {
+            Some("`version_setting` is missing")
+        } else if settings.env_file.is_none() {
+            Some("`env_file` is missing, and the version is kept there")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(ConfigError::Update {
+                environment,
+                reason,
+            });
+        }
+    }
     Ok(Stack {
         name: config.name,
         environment,
@@ -267,6 +346,16 @@ environments:
             .unwrap_err()
             .to_string();
         assert!(error.contains("envfile"), "{error}");
+    }
+
+    #[test]
+    fn an_update_needs_a_place_for_the_version() {
+        let text = TWO.replace(
+            "    env_file: .env\n",
+            "    env_file: .env\n    update: {before_migrate: [], after_migrate: []}\n",
+        );
+        let error = stack(&text, Some("production")).unwrap_err().to_string();
+        assert!(error.contains("version_setting"), "{error}");
     }
 
     #[test]
