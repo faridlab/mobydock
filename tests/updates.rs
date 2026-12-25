@@ -53,7 +53,13 @@ impl Server {
     fn written_version(&self) -> String {
         let files = self.files.borrow();
         let env = files.get(Path::new("/srv/shop/.env")).unwrap();
-        env.lines().next().unwrap().replace("IMAGE=shop:", "")
+        env.lines()
+            .next()
+            .unwrap()
+            .rsplit([':', '='])
+            .next()
+            .unwrap()
+            .to_owned()
     }
 
     fn up(&self) {
@@ -123,7 +129,7 @@ impl Machine for Server {
     ) -> Result<bool, RunError> {
         self.clock.set(self.clock.get() + 60);
         self.done.borrow_mut().push(line.to_owned());
-        show("working with topsecret");
+        show("working with topsecret, made for 1.0.0");
         if line.contains(*self.breaks.borrow()) {
             show("it broke");
             for _ in 0..5 {
@@ -480,6 +486,23 @@ fn neither_the_screen_nor_the_history_holds_the_value_of_a_setting() {
     assert!(
         all.contains("[hidden]") && !all.contains("topsecret"),
         "{all}"
+    );
+}
+
+#[test]
+fn a_setting_that_is_only_a_version_is_not_hidden() {
+    let server = Server::new();
+    server.files.borrow_mut().insert(
+        "/srv/shop/.env".into(),
+        "IMAGE=1.0.0\nKEY=topsecret\n".to_owned(),
+    );
+    *server.running.borrow_mut() = "1.0.0".to_owned();
+    let mut someone = yes();
+    update::update(&stack(), &server, &mut someone, &"1.1.0".parse().unwrap()).unwrap();
+    assert!(
+        someone.saw.contains("made for 1.0.0") && !someone.saw.contains("topsecret"),
+        "{}",
+        someone.saw
     );
 }
 

@@ -2,12 +2,18 @@
 
 use std::collections::BTreeMap;
 
+use crate::version::Version;
+
 /// Values shorter than this are not hidden: hiding `1` or `on` would make every message unreadable.
 const SHORTEST_HIDDEN: usize = 4;
 
 /// The settings of an env file. The values never leave this type.
 #[derive(Default)]
-pub struct Settings(BTreeMap<String, String>);
+pub struct Settings(
+    BTreeMap<String, String>,
+    /// The name of the setting that holds the version.
+    Option<String>,
+);
 
 impl std::fmt::Debug for Settings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -44,7 +50,15 @@ impl Settings {
             let value = value(rest.trim_start(), &mut lines);
             settings.insert(name.trim_end().to_owned(), value);
         }
-        Self(settings)
+        Self(settings, None)
+    }
+
+    /// Names the setting that holds the version. A bare version there is no secret, so messages keep
+    /// it; a value that is more than the version, such as an image with its version, stays hidden.
+    #[must_use]
+    pub(crate) fn with_version_in(mut self, name: Option<&str>) -> Self {
+        self.1 = name.map(ToOwned::to_owned);
+        self
     }
 
     /// The value of one setting, for the one place that may use it: the version.
@@ -83,7 +97,10 @@ impl Settings {
         let mut values: Vec<String> = self
             .0
             .iter()
-            .filter(|(name, value)| sounds_secret(name) || !is_plain_word(value))
+            .filter(|(name, value)| {
+                let version = self.1.as_ref() == Some(name) && value.parse::<Version>().is_ok();
+                !version && (sounds_secret(name) || !is_plain_word(value))
+            })
             .flat_map(|(_, value)| [value.clone(), without_escapes(value)])
             .chain(self.0.values().filter_map(|value| password_in(value)))
             .flat_map(|value| {

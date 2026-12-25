@@ -9,6 +9,8 @@ break something, and says so here.
   the folder `.mobydock` (the history) to `.orcargo`, and `MOBYDOCK_` to `ORCARGO_` in your steps. Do it while no update runs. The page
   makes a new key.
 - The licence is now Apache 2.0.
+- A version that stands alone in the env file, such as `APP_VERSION=1.4.0`, is no longer shown as `[hidden]` in the output
+  of steps and other programs.
 
 ## [0.3.0] - 2026-12-25
 

@@ -281,6 +281,11 @@ fn without_escapes(text: &str) -> String {
 /// # Errors
 /// Why the file cannot be read.
 pub fn settings(stack: &Stack, machine: &dyn Machine) -> Result<Settings, String> {
+    read_settings(stack, machine)
+        .map(|settings| settings.with_version_in(stack.settings.version_setting.as_deref()))
+}
+
+fn read_settings(stack: &Stack, machine: &dyn Machine) -> Result<Settings, String> {
     let Some(path) = &stack.settings.env_file else {
         let path = stack
             .path(&stack.settings.compose_file)
