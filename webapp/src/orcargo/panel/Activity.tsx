@@ -5,9 +5,11 @@ import { Card } from "@/components/page/Card";
 import { problemOf, send } from "../api";
 import s from "../page.module.css";
 import { Button, moment } from "../parts";
+import { hiddenOnce } from "../report";
 import { useLook } from "../useLook";
 import { atLeast } from "./session";
-import type { ActivityPage, Asker, Entry, Me } from "./types";
+import type { ActivityPage, Entry, Me } from "./types";
+import { who } from "./who";
 
 const read = (before?: string) =>
   send<ActivityPage>(before ? `activity?before=${before}` : "activity", "GET");
@@ -19,10 +21,13 @@ export function Activity({ me }: { me: Me }) {
   const [older, setOlder] = useState<ActivityPage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [kind, setKind] = useState<Kind>("all");
   const newest = first.seen?.value;
   const next = older ? older.next : (newest?.next ?? null);
   const entries = [...(newest?.entries ?? []), ...(older?.entries ?? [])];
   const unread = newest?.unread.length ?? 0;
+  const groups = together(entries.filter((entry) => kind === "all" || kindOf(entry) === kind));
+  const say = hiddenOnce();
 
   const more = async () => {
     if (!next) return;
@@ -66,19 +71,37 @@ export function Activity({ me }: { me: Me }) {
         </Callout>
       ) : null}
       {entries.length > 0 ? (
+        <fieldset className={s.filter}>
+          <legend className={s.hidden}>Show</legend>
+          {KINDS.map(([one, words]) => (
+            <Button key={one} aria-pressed={kind === one} onClick={() => setKind(one)}>
+              {words}
+            </Button>
+          ))}
+        </fieldset>
+      ) : null}
+      {kind !== "all" && entries.length > 0 ? (
+        <p className={s.quiet} role="status">
+          {groups.length === 0 ? "Nothing of this kind is loaded. " : ""}
+          Only what is loaded here is filtered{next ? "; Show older loads more" : ""}.
+        </p>
+      ) : null}
+      {groups.length > 0 ? (
         <Card flush aria-label="What was done">
           <ul className={s.rows}>
-            {entries.map((entry, place) => (
+            {groups.map(({ entry, times }, place) => (
               <Row
                 // biome-ignore lint/suspicious/noArrayIndexKey: two entries can be the same
                 key={`${entry.at}-${place}`}
                 entry={entry}
+                times={times}
+                say={say}
                 mayRead={atLeast(me.role, "operator")}
               />
             ))}
           </ul>
         </Card>
-      ) : newest ? (
+      ) : entries.length > 0 ? null : newest ? (
         <p className={s.quiet}>Nothing was done yet.</p>
       ) : first.problem ? null : (
         <p className={s.quiet} role="status">
@@ -101,19 +124,36 @@ export function Activity({ me }: { me: Me }) {
   );
 }
 
-export function who(by: Asker | null): string {
-  switch (by?.kind) {
-    case "person":
-      return by.name;
-    case "key":
-      return `The key “${by.name}” of ${by.person}`;
-    case "terminal":
-      return `${by.user}, in a terminal`;
-    case "web_key":
-      return "The page of orcargo web";
-    default:
-      return "Somebody unknown";
+type Kind = "all" | "stacks" | "people";
+
+const KINDS: [Kind, string][] = [
+  ["all", "Everything"],
+  ["stacks", "Changes of stacks"],
+  ["people", "People and sign-ins"],
+];
+
+function kindOf(entry: Entry): Kind {
+  return entry.source !== "panel" || entry.what.startsWith("stack_") ? "stacks" : "people";
+}
+
+/** Entries that say the same and follow each other are one, with the newest of them to show. */
+function together(entries: Entry[]): { entry: Entry; times: number }[] {
+  const groups: { entry: Entry; times: number; same: string }[] = [];
+  for (const entry of entries) {
+    const same = JSON.stringify(
+      entry.source === "panel"
+        ? [who(entry.by), entry.what, entry.about, entry.person]
+        : [who(entry.by), entry.stack, title(entry), ending(entry).word, message(entry)],
+    );
+    const last = groups.at(-1);
+    if (last?.same === same) last.times += 1;
+    else groups.push({ entry, times: 1, same });
   }
+  return groups;
+}
+
+function message(entry: Exclude<Entry, { source: "panel" }>): string | null {
+  return entry.source === "version" ? entry.message : entry.problem;
 }
 
 /** What happened to the panel, as words that follow who did it. */
@@ -195,7 +235,18 @@ function title(entry: Exclude<Entry, { source: "panel" }>): string {
   return `Back from ${entry.from} to ${entry.to}`;
 }
 
-function Row({ entry, mayRead }: { entry: Entry; mayRead: boolean }) {
+function Row({
+  entry,
+  times,
+  say,
+  mayRead,
+}: {
+  entry: Entry;
+  times: number;
+  say: ReturnType<typeof hiddenOnce>;
+  mayRead: boolean;
+}) {
+  const when = times > 1 ? `${times} times, last at ${moment(entry.at)}` : moment(entry.at);
   if (entry.source === "panel") {
     return (
       <li className={s.row}>
@@ -207,13 +258,13 @@ function Row({ entry, mayRead }: { entry: Entry; mayRead: boolean }) {
             {who(entry.by)}{" "}
             {deed(entry.what, entry.about, entry.person === who(entry.by) ? "" : entry.person)}
           </span>
-          <span className={s.quiet}>{moment(entry.at)}</span>
+          <span className={s.quiet}>{when}</span>
         </span>
       </li>
     );
   }
   const { word, tone } = ending(entry);
-  const message = entry.source === "version" ? entry.message : entry.problem;
+  const why = say(message(entry), word !== "Worked");
   const job = entry.job;
   return (
     <li className={s.row}>
@@ -223,12 +274,12 @@ function Row({ entry, mayRead }: { entry: Entry; mayRead: boolean }) {
       <span className={s.what}>
         <span className={s.name}>{title(entry)}</span>
         <span className={s.quiet}>
-          {who(entry.by)} · {moment(entry.at)} ·{" "}
+          {who(entry.by)} · {when} ·{" "}
           <a className={s.alertLink} href={`#/stacks/${entry.stack}`}>
             {entry.name} {entry.environment}
           </a>
         </span>
-        {message && word !== "Worked" ? <span className={s.quiet}>{message}</span> : null}
+        {why && word !== "Worked" ? <span className={s.quiet}>{why}</span> : null}
       </span>
       {mayRead && job !== null ? (
         <span className={s.actions}>

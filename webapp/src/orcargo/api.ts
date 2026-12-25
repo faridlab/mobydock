@@ -1,3 +1,4 @@
+import type { Asker } from "./panel/types";
 import type { Report } from "./report";
 
 /** One stack of the page, as `/api/v1/stacks` lists it. */
@@ -37,6 +38,8 @@ export interface Attempt {
   finished: number | null;
   ending: "succeeded" | "restored" | "failed" | null;
   message: string;
+  /** Who asked for it; left out when that was not written down. */
+  by?: Asker | null;
 }
 
 /** A change that was started from a page. Times are seconds since 1970. */
@@ -49,6 +52,7 @@ export interface JobHead {
   running: boolean;
   /** What went wrong; null while it runs and when it went well. */
   problem: string | null;
+  by?: Asker | null;
 }
 
 export interface Job extends JobHead {

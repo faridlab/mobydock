@@ -3,6 +3,7 @@ import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
 import s from "../page.module.css";
 import { Button, moment } from "../parts";
+import { hiddenOnce } from "../report";
 import type { Look } from "../useLook";
 import type { Watch } from "./types";
 
@@ -42,6 +43,8 @@ export function Problems({ look }: { look: Look<Watch[]> }) {
       {all?.length === 0 ? <p className={s.quiet}>There are no stacks to watch.</p> : null}
       {all?.map((one) => {
         const { word, tone } = state(one);
+        const say = hiddenOnce();
+        const why = say(one.why, one.watch !== "on");
         return (
           <Card
             key={one.number}
@@ -60,7 +63,7 @@ export function Problems({ look }: { look: Look<Watch[]> }) {
           >
             <div className={s.note}>
               <p>{WATCH[one.watch]}</p>
-              {one.why ? <p className={`${s.quiet} ${s.why}`}>{one.why}</p> : null}
+              {why ? <p className={`${s.quiet} ${s.why}`}>{why}</p> : null}
               {one.watch !== "unset" ? (
                 <p className={s.quiet}>
                   {one.looked === null ? "Never looked at." : `Last look: ${moment(one.looked)}.`}
@@ -76,7 +79,7 @@ export function Problems({ look }: { look: Look<Watch[]> }) {
                   <li key={problem.label} className={s.row}>
                     <span className={s.what}>
                       <span className={s.name}>{problem.label}</span>
-                      <span className={s.quiet}>{problem.detail}</span>
+                      <span className={s.quiet}>{say(problem.detail, true)}</span>
                       <span className={s.quiet}>Since {moment(problem.since)}</span>
                     </span>
                   </li>

@@ -15,8 +15,9 @@ import {
 import { JobWindow } from "./JobWindow";
 import { LogWindow } from "./LogWindow";
 import s from "./page.module.css";
+import { who } from "./panel/who";
 import { Button, Mark, moment, Window } from "./parts";
-import { type Report, type Service, summary } from "./report";
+import { hiddenOnce, type Report, type Service, summary } from "./report";
 import { useLook } from "./useLook";
 
 /** How long the page waits before it looks again. */
@@ -78,6 +79,7 @@ export function StackView({
   const last = attempts.at(-1);
   const unfinished =
     last !== undefined && last.ending !== "succeeded" && last.ending !== "restored";
+  const changes = changesOf(attempts, activity.seen?.value ?? []);
   const running = job.seen?.value.running ?? false;
   const old = status.problem !== null;
   // What was seen before a change ended says nothing about now.
@@ -249,28 +251,12 @@ export function StackView({
         ) : null}
         {report ? (
           <Card title="Machine and application" flush>
-            <Findings report={report} />
+            {/* The notice above already says why the last update did not finish. */}
+            <Findings report={report} told={unfinished && !running ? "last update" : undefined} />
           </Card>
         ) : null}
-        <Card title="Activity" flush>
-          {activity.problem ? (
-            <p className={s.empty}>{activity.problem}</p>
-          ) : activity.seen?.value.length === 0 ? (
-            <p className={s.empty}>Nothing was done from this page yet.</p>
-          ) : (
-            <ul className={s.rows}>
-              {activity.seen?.value.map((one) => (
-                <JobRow
-                  key={one.id}
-                  one={one}
-                  onOutput={mayOperate ? () => setOpen({ what: "job", only: one.id }) : undefined}
-                />
-              ))}
-            </ul>
-          )}
-        </Card>
         <Card
-          title="Versions"
+          title="Activity"
           flush
           actions={
             mayOperate &&
@@ -283,20 +269,22 @@ export function StackView({
             ) : null
           }
         >
-          {history.problem ? (
-            <p className={s.empty}>{history.problem}</p>
-          ) : attempts.length === 0 ? (
+          {activity.problem ? <p className={s.empty}>{activity.problem}</p> : null}
+          {history.problem ? <p className={s.empty}>{history.problem}</p> : null}
+          {changes.length > 0 ? (
+            <ChangeList
+              changes={changes}
+              told={unfinished && !running ? last?.started : undefined}
+              onOutput={mayOperate ? (job) => setOpen({ what: "job", only: job }) : undefined}
+            />
+          ) : activity.seen && history.seen ? (
+            <p className={s.empty}>Nothing was done yet.</p>
+          ) : null}
+          {stack.can_update ? null : (
             <p className={s.empty}>
-              {stack.can_update
-                ? "Nothing was updated yet."
-                : "Updates are not set up for this environment. Add `update` and `version_setting` to orcargo.yaml."}
+              Updates are not set up for this environment. Add `update` and `version_setting` to
+              orcargo.yaml.
             </p>
-          ) : (
-            <ul className={s.rows}>
-              {[...attempts].reverse().map((one) => (
-                <AttemptRow key={one.started} one={one} />
-              ))}
-            </ul>
           )}
         </Card>
       </div>
@@ -373,7 +361,10 @@ function ServiceRow({
         <Mark outcome={one.outcome} />
       </span>
       <span className={s.what}>
-        <span className={s.name}>{name}</span>
+        <span className={s.name}>
+          {one.service}
+          {one.container ? <span className={s.container}> {one.container}</span> : null}
+        </span>
         <span className={s.quiet}>
           {[one.version, one.state, one.health, one.since]
             .filter((w) => w && w !== "-")
@@ -428,7 +419,8 @@ function ServiceRow({
   );
 }
 
-function Findings({ report }: { report: Report }) {
+function Findings({ report, told }: { report: Report; told?: string }) {
+  const say = hiddenOnce();
   return (
     <ul className={s.rows}>
       {report.findings.map((one) => (
@@ -438,7 +430,9 @@ function Findings({ report }: { report: Report }) {
           </span>
           <span className={s.what}>
             <span className={s.name}>{one.label}</span>
-            <span className={s.quiet}>{one.detail}</span>
+            <span className={s.quiet}>
+              {one.label === told ? "See the notice above." : say(one.detail, one.outcome !== "ok")}
+            </span>
           </span>
         </li>
       ))}
@@ -453,53 +447,95 @@ const ENDINGS = {
   open: { word: "Not finished", tone: "crit" },
 } as const;
 
-function JobRow({ one, onOutput }: { one: JobHead; onOutput?: () => void }) {
-  const [word, tone] = one.running
-    ? (["Running", "warn"] as const)
-    : one.problem === null
-      ? (["Worked", "good"] as const)
-      : one.finished === null
-        ? (["Interrupted", "crit"] as const)
-        : (["Failed", "crit"] as const);
-  return (
-    <li className={s.row}>
-      <span className={s.mark}>
-        <ToneChip tone={tone}>{word}</ToneChip>
-      </span>
-      <span className={s.what}>
-        <span className={s.name}>{one.title}</span>
-        <span className={s.quiet}>{moment(one.started)}</span>
-      </span>
-      {onOutput ? (
-        <span className={s.actions}>
-          <Button aria-label={`Output of ${one.title}, ${moment(one.started)}`} onClick={onOutput}>
-            Output
-          </Button>
-        </span>
-      ) : null}
-    </li>
-  );
+/** One thing that was done with the stack: a change of its version, or an order from a page. */
+type Change = { at: number } & (
+  | { attempt: Attempt; job: number | undefined }
+  | { attempt?: undefined; order: JobHead }
+);
+
+/**
+ * Both lists as one, newest first. An update that a page ordered is in both; it is shown once, as the change of
+ * version, with the output of the order.
+ */
+function changesOf(attempts: Attempt[], jobs: JobHead[]): Change[] {
+  const orders = [...jobs];
+  const changes: Change[] = attempts.map((attempt) => {
+    const found = orders.findIndex(
+      (job) =>
+        job.by?.kind === attempt.by?.kind &&
+        job.started <= attempt.started &&
+        (job.finished === null || job.finished >= attempt.started),
+    );
+    const job = found < 0 ? undefined : orders.splice(found, 1)[0]?.id;
+    return { at: attempt.started, attempt, job };
+  });
+  changes.push(...orders.map((order) => ({ at: order.started, order })));
+  return changes.sort((a, b) => b.at - a.at);
 }
 
-function AttemptRow({ one }: { one: Attempt }) {
-  const { word, tone } = ENDINGS[one.ending ?? "open"];
-  const what =
-    one.kind === "install"
-      ? `First start of ${one.to}`
-      : one.kind === "update"
-        ? `Update from ${one.from} to ${one.to}`
-        : `Back from ${one.from} to ${one.to}`;
+function orderEnding(one: JobHead) {
+  if (one.running) return { word: "Running", tone: "warn" } as const;
+  if (one.problem === null) return { word: "Worked", tone: "good" } as const;
+  return { word: one.finished === null ? "Interrupted" : "Failed", tone: "crit" } as const;
+}
+
+function nameOf(one: Attempt): string {
+  if (one.kind === "install") return `First start of ${one.to}`;
+  if (one.kind === "update") return `Update from ${one.from} to ${one.to}`;
+  return `Back from ${one.from} to ${one.to}`;
+}
+
+function ChangeList({
+  changes,
+  told,
+  onOutput,
+}: {
+  changes: Change[];
+  /** When the change started whose reason is already said above. */
+  told: number | undefined;
+  onOutput?: (job: number) => void;
+}) {
+  const say = hiddenOnce();
   return (
-    <li className={s.row}>
-      <span className={s.mark}>
-        <ToneChip tone={tone}>{word}</ToneChip>
-      </span>
-      <span className={s.what}>
-        <span className={s.name}>{what}</span>
-        <span className={s.quiet}>{moment(one.started)}</span>
-        {one.message ? <span className={s.quiet}>{one.message}</span> : null}
-      </span>
-    </li>
+    <ul className={s.rows}>
+      {changes.map((change) => {
+        const { word, tone } = change.attempt
+          ? ENDINGS[change.attempt.ending ?? "open"]
+          : orderEnding(change.order);
+        const title = change.attempt ? nameOf(change.attempt) : change.order.title;
+        const by = change.attempt ? change.attempt.by : change.order.by;
+        const job = change.attempt ? change.job : change.order.id;
+        const why =
+          change.attempt && change.at !== told
+            ? say(change.attempt.message, word !== "Worked")
+            : null;
+        return (
+          <li key={`${change.at}-${title}`} className={s.row}>
+            <span className={s.mark}>
+              <ToneChip tone={tone}>{word}</ToneChip>
+            </span>
+            <span className={s.what}>
+              <span className={s.name}>{title}</span>
+              <span className={s.quiet}>
+                {by ? `${who(by)} · ` : ""}
+                {moment(change.at)}
+              </span>
+              {why ? <span className={s.quiet}>{why}</span> : null}
+            </span>
+            {onOutput && job !== undefined ? (
+              <span className={s.actions}>
+                <Button
+                  aria-label={`Output of ${title}, ${moment(change.at)}`}
+                  onClick={() => onOutput(job)}
+                >
+                  Output
+                </Button>
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

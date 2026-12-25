@@ -540,3 +540,51 @@
 .row .actions:empty {
   display: none;
 }
+
+/* The whole row opens what its link names. */
+.opens {
+  position: relative;
+}
+.opens:hover {
+  background: var(--bb-row-hover);
+}
+.opens .stackLink::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.opens .stackLink:focus-visible {
+  outline: none;
+}
+.opens .stackLink:focus-visible::after {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: -3px;
+}
+.container {
+  color: var(--bb-text);
+  font-size: 12px;
+  font-weight: 400;
+}
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.button[aria-pressed="true"] {
+  border-color: var(--bb-ink);
+  font-weight: 600;
+}
+.row .actions.narrow {
+  display: none;
+}
+@media (max-width: 719px) {
+  .row .actions.wide {
+    display: none;
+  }
+  .row .actions.narrow {
+    display: flex;
+  }
+}

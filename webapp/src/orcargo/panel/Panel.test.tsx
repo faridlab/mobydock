@@ -354,7 +354,13 @@ describe("the menu and the roles", () => {
       expect(menu.queryByRole("link", { name }) !== null).toBe(admin);
     }
     expect(screen.getByText(role)).toBeTruthy();
-    await screen.findByRole("link", { name: "shop dev" });
+    // The rarest act is not on the list, only on the page of the stack.
+    fireEvent.click(await screen.findByRole("link", { name: "shop dev" }));
+    none(/off the list/);
+    act(() => {
+      location.hash = "#/stacks/3";
+    });
+    await screen.findByRole("heading", { name: "shop, dev" });
     expect(screen.queryByRole("button", { name: /off the list/ }) !== null).toBe(admin);
   });
 
@@ -483,9 +489,9 @@ describe("an important act", () => {
       confirmed = true;
       return {};
     };
-    await signedIn("admin", "", { authenticator });
-    fireEvent.click(await screen.findByRole("button", { name: "Take shop dev off the list" }));
-    expect(screen.getByText(/Nothing of the stack is touched/)).toBeTruthy();
+    await signedIn("admin", "#/stacks/3", { authenticator });
+    fireEvent.click(await screen.findByRole("button", { name: "Take off the list…" }));
+    expect(dialog().getByText(/Nothing of the stack is touched/)).toBeTruthy();
     fireEvent.click(dialog().getByRole("button", { name: "Take it off" }));
     await screen.findByRole("dialog", { name: "Give your password again" });
   };
@@ -591,8 +597,19 @@ describe("people", () => {
     }
     expect(
       within(screen.getByRole("listitem", { name: "cat" })).getAllByRole("button"),
-    ).toHaveLength(4);
+      // Four for a wide screen, and the one that stands for them on a narrow one.
+    ).toHaveLength(5);
     expect(button("New link for new.one")).toBeTruthy();
+    click("Manage cat");
+    const manage = dialog();
+    expect(manage.getAllByRole("button").map((one) => one.textContent)).toEqual([
+      "Close",
+      "Role…",
+      "Reset link…",
+      "Shut out…",
+      "Remove…",
+    ]);
+    fireEvent.click(manage.getByRole("button", { name: "Close" }));
     click("Change the role of cat");
     expect(
       dialog()
@@ -844,6 +861,31 @@ describe("problems and activity", () => {
     none("Show older");
   });
 
+  it("puts equal entries together, and filters what is loaded", async () => {
+    const wrongTry = {
+      source: "panel",
+      by: null,
+      what: "wrong_try",
+      about: "a name nobody has",
+      person: "",
+    };
+    server["GET activity"] = {
+      entries: [{ ...wrongTry, at: 99 }, { ...wrongTry, at: 98 }, job],
+      next: null,
+      unread: [],
+    };
+    await signedIn("viewer", "#/activity");
+    await screen.findByText(/^2 times, last at/);
+    expect(screen.getAllByText(/gave a wrong password/)).toHaveLength(1);
+    click("Changes of stacks");
+    expect(screen.queryByText(/gave a wrong password/)).toBeNull();
+    expect(screen.getByText("Start everything")).toBeTruthy();
+    expect(screen.getByText(/Only what is loaded here is filtered/)).toBeTruthy();
+    click("People and sign-ins");
+    expect(screen.queryByText("Start everything")).toBeNull();
+    expect(button("People and sign-ins").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("opens no output for a viewer", async () => {
     server["GET activity"] = { entries: [job], next: null, unread: [] };
     await signedIn("viewer", "#/activity");
@@ -874,4 +916,90 @@ it("reads where it is from the address", () => {
   expect(routeOf("#/stacks/3/change/7")).toEqual({ screen: "stack", number: 3, change: 7 });
   expect(routeOf("#/stacks/x")).toEqual({ screen: "stacks" });
   expect(routeOf("#/account")).toEqual({ screen: "account" });
+});
+
+describe("the list and the page of a stack", () => {
+  const HIDDEN = "an operator can read why";
+  const service = (name: string, state: string, outcome: string) => ({
+    ...REPORT.services[0],
+    service: name,
+    container: `shop-${name}-1`,
+    state,
+    outcome,
+  });
+
+  it("names what stopped, and lists what needs fixing first", async () => {
+    server["GET stacks"] = [STACK, { ...STACK, number: 4, name: "zoo" }];
+    server["GET stacks/4/status"] = {
+      ...REPORT,
+      name: "zoo",
+      outcome: "fail",
+      services: [
+        service("app", "running", "ok"),
+        service("db", "exited", "fail"),
+        service("migrate", "exited", "ok"),
+      ],
+    };
+    await signedIn("viewer");
+    await screen.findByText("db has stopped");
+    expect(screen.getByText("1.4.0 · 1 of 2 services run")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getAllByRole("listitem").map((one) => one.getAttribute("aria-label"))).toEqual([
+        "zoo dev",
+        "shop dev",
+      ]),
+    );
+  });
+
+  it("tells a viewer once a card why something is kept from them, and never on what is good", async () => {
+    server["GET stacks/3/status"] = {
+      ...REPORT,
+      outcome: "fail",
+      findings: [
+        { label: "disk", outcome: "ok", detail: HIDDEN },
+        { label: "application", outcome: "fail", detail: HIDDEN },
+        { label: "certificate", outcome: "warn", detail: HIDDEN },
+      ],
+    };
+    await signedIn("viewer", "#/stacks/3");
+    await screen.findByText("disk");
+    expect(screen.getAllByText(HIDDEN)).toHaveLength(1);
+  });
+
+  it("shows an update of the page once, with who did it, and the reason only above", async () => {
+    const by = { kind: "person", id: 2, name: "olga" };
+    server["GET stacks/3/history"] = {
+      attempts: [
+        {
+          kind: "update",
+          from: "1.0",
+          to: "1.1",
+          started: 101,
+          before: null,
+          finished: 110,
+          ending: "failed",
+          message: "1.1 did not start",
+          by,
+        },
+      ],
+    };
+    server["GET stacks/3/jobs"] = [
+      {
+        id: 7,
+        title: "Update to 1.1",
+        started: 100,
+        finished: 111,
+        running: false,
+        problem: "1.1 did not start",
+        by,
+      },
+    ];
+    await signedIn("operator", "#/stacks/3");
+    await screen.findByText("Update from 1.0 to 1.1");
+    expect(screen.queryByText("Update to 1.1")).toBeNull();
+    expect(screen.getByText(/^olga · /)).toBeTruthy();
+    expect(screen.getAllByText(/1\.1 did not start/)).toHaveLength(1);
+    expect(button("Go back to 1.0…")).toBeTruthy();
+    expect(button(/^Output of Update from 1.0 to 1.1/)).toBeTruthy();
+  });
 });

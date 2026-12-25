@@ -83,7 +83,7 @@ export function Shell({
   } else if (route.screen === "account") {
     screen = <Account me={me} meChanged={meChanged} />;
   } else {
-    screen = <Stacks me={me} stacks={stacks} problems={problems.seen?.value} />;
+    screen = <Stacks stacks={stacks} problems={problems.seen?.value} />;
   }
 
   return (

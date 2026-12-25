@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ToneChip } from "@/components/desk/ToneChip";
 import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
 import { api, type Stack, send } from "../api";
 import s from "../page.module.css";
 import { Button, Mark } from "../parts";
-import { summary } from "../report";
+import { running, wrong } from "../report";
 import { EVERY, StackView } from "../StackView";
 import { type Look, useLook } from "../useLook";
 import { ActWindow } from "./ActWindow";
@@ -15,15 +15,19 @@ import type { Me, Watch } from "./types";
 
 /** Every stack, and at a glance which one is not well. */
 export function Stacks({
-  me,
   stacks,
   problems,
 }: {
-  me: Me;
   stacks: Look<Stack[]>;
   problems: Watch[] | undefined;
 }) {
   const all = stacks.seen?.value;
+  // What each row found: what needs fixing comes first. Rows of the same kind keep the order of the list.
+  const [ranks, setRanks] = useState<Record<number, number>>({});
+  const onRank = useCallback((number: number, rank: number) => {
+    setRanks((was) => (was[number] === rank ? was : { ...was, [number]: rank }));
+  }, []);
+  const rankOf = (one: Stack) => ranks[one.number] ?? UNKNOWN;
   return (
     <>
       <h1 className={s.title}>Stacks</h1>
@@ -43,15 +47,16 @@ export function Stacks({
       {all && all.length > 0 ? (
         <Card flush aria-label="Stacks">
           <ul className={s.rows}>
-            {all.map((one) => (
-              <StackRow
-                key={one.number}
-                me={me}
-                stack={one}
-                alerts={problems?.find((watch) => watch.number === one.number)?.problems.length}
-                onTakenOff={stacks.again}
-              />
-            ))}
+            {[...all]
+              .sort((a, b) => rankOf(a) - rankOf(b))
+              .map((one) => (
+                <StackRow
+                  key={one.number}
+                  stack={one}
+                  alerts={problems?.find((watch) => watch.number === one.number)?.problems.length}
+                  onRank={onRank}
+                />
+              ))}
           </ul>
         </Card>
       ) : null}
@@ -64,16 +69,20 @@ export function Stacks({
   );
 }
 
+const BROKEN = 0;
+const DOUBTFUL = 1;
+const UNKNOWN = 2;
+const WELL = 3;
+const RANK = { fail: BROKEN, warn: DOUBTFUL, unknown: UNKNOWN, ok: WELL };
+
 function StackRow({
-  me,
   stack,
   alerts,
-  onTakenOff,
+  onRank,
 }: {
-  me: Me;
   stack: Stack;
   alerts: number | undefined;
-  onTakenOff: () => void;
+  onRank: (number: number, rank: number) => void;
 }) {
   const unusable = stack.problem !== undefined;
   const status = useLook(
@@ -82,8 +91,10 @@ function StackRow({
   );
   const report = status.seen?.value;
   const old = status.problem !== null;
+  const rank = unusable || alerts ? BROKEN : report && !old ? RANK[report.outcome] : UNKNOWN;
+  useEffect(() => onRank(stack.number, rank), [onRank, stack.number, rank]);
   return (
-    <li className={s.row} aria-label={`${stack.name} ${stack.environment}`}>
+    <li className={`${s.row} ${s.opens}`} aria-label={`${stack.name} ${stack.environment}`}>
       <span className={s.mark}>
         {unusable ? (
           <ToneChip tone="crit">Cannot be used</ToneChip>
@@ -96,25 +107,26 @@ function StackRow({
         )}
       </span>
       <span className={s.what}>
+        {/* The link covers the whole row. */}
         <a className={s.stackLink} href={`#/stacks/${stack.number}`}>
           {stack.name} <span className={s.quiet}>{stack.environment}</span>
         </a>
         {unusable ? (
           <span className={`${s.quiet} ${s.why}`}>{stack.problem}</span>
         ) : (
-          <span className={s.quiet}>
-            {[stack.version, old ? status.problem : report ? summary(report) : null]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
+          <>
+            <span className={s.quiet}>
+              {[stack.version, report && !old ? running(report) : null].filter(Boolean).join(" · ")}
+            </span>
+            <span className={s.quiet}>{old ? status.problem : report ? wrong(report) : null}</span>
+          </>
         )}
         {alerts ? (
-          <a className={s.alertLink} href="#/problems">
-            The alerts see {alerts} {alerts === 1 ? "problem" : "problems"}
-          </a>
+          <span className={s.quiet}>
+            The alerts see {alerts} {alerts === 1 ? "problem" : "problems"}.
+          </span>
         ) : null}
       </span>
-      {atLeast(me.role, "admin") ? <TakeOff stack={stack} onDone={onTakenOff} /> : null}
     </li>
   );
 }
@@ -122,13 +134,15 @@ function StackRow({
 function TakeOff({ stack, onDone }: { stack: Stack; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <span className={s.actions}>
-      <Button
-        aria-label={`Take ${stack.name} ${stack.environment} off the list`}
-        onClick={() => setOpen(true)}
-      >
-        Take off the list…
-      </Button>
+    <Card title="Take off the list">
+      <p>
+        The stack leaves this page and its alerts stop. Nothing of the stack is touched: its
+        containers, files and data stay as they are, and <code>orcargo stacks add</code> puts it
+        back.
+      </p>
+      <div className={s.actions}>
+        <Button onClick={() => setOpen(true)}>Take off the list…</Button>
+      </div>
       {open ? (
         <ActWindow
           title={`Take ${stack.name}, ${stack.environment} off the list?`}
@@ -141,14 +155,10 @@ function TakeOff({ stack, onDone }: { stack: Stack; onDone: () => void }) {
             onDone();
           }}
         >
-          <p>
-            It leaves this page and its alerts stop. Nothing of the stack is touched: its
-            containers, files and data stay as they are, and <code>orcargo stacks add</code> puts it
-            back.
-          </p>
+          <p>Nothing of the stack is touched.</p>
         </ActWindow>
       ) : null}
-    </span>
+    </Card>
   );
 }
 
@@ -196,6 +206,16 @@ export function StackPage({
           onChangeClosed={() => go(`stacks/${stack.number}`)}
         />
       )}
+      {stack && atLeast(me.role, "admin") ? (
+        <TakeOff
+          key={stack.number}
+          stack={stack}
+          onDone={() => {
+            stacks.again();
+            go("stacks");
+          }}
+        />
+      ) : null}
     </>
   );
 }

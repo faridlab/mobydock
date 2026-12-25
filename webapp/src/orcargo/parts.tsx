@@ -38,7 +38,13 @@ export function Window({
       dialog.querySelector<HTMLElement>("[data-first]")?.focus();
     }
     // Closing before it leaves the page puts the keyboard back where it was.
-    return () => dialog?.close?.();
+    return () => {
+      dialog?.close?.();
+      // What opened it may be gone or off by now; then the keyboard goes on from the screen, not from the top.
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) document.querySelector("main")?.focus();
+      });
+    };
   }, []);
   return (
     <dialog

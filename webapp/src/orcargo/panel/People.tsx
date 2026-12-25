@@ -51,7 +51,21 @@ export function RoleField({
   );
 }
 
-type Act = { what: "invite" } | { what: "role" | "link" | "shut-out" | "remove"; person: Person };
+type Choice = "role" | "link" | "shut-out" | "remove";
+type Act = { what: "invite" } | { what: Choice | "manage"; person: Person };
+
+/** What can be done with a person, with the words of the button and its whole name. */
+function choices(person: Person): [Choice, string, string][] {
+  const all: [Choice, string, string][] = [
+    ["role", "Role…", `Change the role of ${person.name}`],
+    person.invited
+      ? ["link", "New link…", `New link for ${person.name}`]
+      : ["link", "Reset link…", `Reset link for ${person.name}`],
+    ["shut-out", "Shut out…", `Shut out ${person.name}`],
+    ["remove", "Remove…", `Remove ${person.name}`],
+  ];
+  return all.filter(([what]) => what !== "shut-out" || !person.shut_out);
+}
 
 /** A link to hand over. It is shown once and kept nowhere. */
 interface Made {
@@ -110,34 +124,27 @@ export function People({ me }: { me: Me }) {
                     </span>
                   </span>
                   {mine ? (
-                    <span className={s.actions}>
-                      <Button
-                        aria-label={`Change the role of ${one.name}`}
-                        onClick={() => setAct({ what: "role", person: one })}
-                      >
-                        Role…
-                      </Button>
-                      <Button
-                        aria-label={`${one.invited ? "New link" : "Reset link"} for ${one.name}`}
-                        onClick={() => setAct({ what: "link", person: one })}
-                      >
-                        {one.invited ? "New link…" : "Reset link…"}
-                      </Button>
-                      {one.shut_out ? null : (
+                    <>
+                      <span className={`${s.actions} ${s.wide}`}>
+                        {choices(one).map(([what, words, name]) => (
+                          <Button
+                            key={what}
+                            aria-label={name}
+                            onClick={() => setAct({ what, person: one })}
+                          >
+                            {words}
+                          </Button>
+                        ))}
+                      </span>
+                      <span className={`${s.actions} ${s.narrow}`}>
                         <Button
-                          aria-label={`Shut out ${one.name}`}
-                          onClick={() => setAct({ what: "shut-out", person: one })}
+                          aria-label={`Manage ${one.name}`}
+                          onClick={() => setAct({ what: "manage", person: one })}
                         >
-                          Shut out…
+                          Manage…
                         </Button>
-                      )}
-                      <Button
-                        aria-label={`Remove ${one.name}`}
-                        onClick={() => setAct({ what: "remove", person: one })}
-                      >
-                        Remove…
-                      </Button>
-                    </span>
+                      </span>
+                    </>
                   ) : null}
                 </li>
               );
@@ -159,6 +166,18 @@ export function People({ me }: { me: Me }) {
             done();
           }}
         />
+      ) : act?.what === "manage" ? (
+        <Window title={`Manage ${act.person.name}`} onClose={() => setAct(null)}>
+          {choices(act.person).map(([what, words, name]) => (
+            <Button
+              key={what}
+              aria-label={name}
+              onClick={() => setAct({ what, person: act.person })}
+            >
+              {words}
+            </Button>
+          ))}
+        </Window>
       ) : act?.what === "role" ? (
         <ChangeRole person={act.person} roles={roles} onClose={() => setAct(null)} onDone={done} />
       ) : act?.what === "link" ? (
