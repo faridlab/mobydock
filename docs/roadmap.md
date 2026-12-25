@@ -40,10 +40,10 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 ## 0.4.0: a new name, try it in five minutes, and join in
 
 - [x] **2.0** The new name and the Apache 2.0 licence. `core`
-- [ ] **2.1** CI runs `scripts/gate.sh` for every pull request, on Linux and macOS. `project`
+- [x] **2.1** CI runs `scripts/gate.sh` for every pull request, on Linux and macOS. `project`
   *Proof:* a hand-made change in `webapp/page/` fails.
-- [ ] **2.2** Releases built by CI as a draft, for Linux and Mac, with checksums and a proof of where they were built. `project`
-- [ ] **2.3** `brew install`, and an install script that checks the checksum. `project`
+- [x] **2.2** Releases built by CI as a draft, for Linux and Mac, with checksums and a proof of where they were built. `project`
+- [x] **2.3** `brew install`, and an install script that checks the checksum. `project`
 - [ ] **2.4** `orcargo init` writes a first `orcargo.yaml` from what it sees in the Compose file. `core`
 - [ ] **2.5** A demo stack in `examples/`: an application, PostgreSQL, a migration, backup and restore. `project`
 - [ ] **2.6** CI runs the demo with real Docker, through every failure of an update. `project`
