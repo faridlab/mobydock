@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::asker::Asker;
 use crate::compose;
 use crate::config::{Stack, UpdateConfig};
 use crate::history::{self, Ending, Event, History, HistoryError, Kind};
@@ -94,6 +95,10 @@ pub trait Person {
     fn show(&mut self, line: &str);
     /// Asks to go on.
     fn agrees(&mut self, question: &str) -> bool;
+    /// Who asks for the change, to be written into the history; nothing when that is not known.
+    fn asker(&self) -> Option<Asker> {
+        None
+    }
 }
 
 struct Change<'a> {
@@ -361,6 +366,7 @@ pub fn update(
         to: to.clone(),
         first: change.first,
         before: change.before,
+        by: change.person.asker(),
     })?;
 
     let prepared = change
@@ -436,6 +442,7 @@ pub fn install(
         to: version.clone(),
         first: now,
         before: None,
+        by: change.person.asker(),
     })?;
     let result = change
         .set_version(version)
@@ -609,6 +616,7 @@ pub fn rollback(
         to: to.clone(),
         first: change.first,
         before: change.before,
+        by: change.person.asker(),
     })?;
     let steps: &[String] = if database == Database::Restore {
         restore

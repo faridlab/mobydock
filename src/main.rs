@@ -6,23 +6,26 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
+use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use orcargo::asker::Asker;
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
-use orcargo::history::{self, History};
+use orcargo::history::History;
 use orcargo::http;
 use orcargo::init;
 use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
 use orcargo::report::{Outcome, Report};
+use orcargo::serve;
 use orcargo::stacks;
 use orcargo::store::{self, Store};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
-use orcargo::watch::Watcher;
-use orcargo::{check, config, job, lock, review, status};
+use orcargo::watch::{self, Watcher};
+use orcargo::{check, config, job, lock, review, status, trust};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -125,6 +128,12 @@ enum Command {
         #[arg(long, default_value_t = http::PORT)]
         port: u16,
     },
+    /// The page and the alerts for every stack of `orcargo stacks`, in one program that keeps running
+    Serve {
+        /// The port on 127.0.0.1
+        #[arg(long, default_value_t = http::PORT)]
+        port: u16,
+    },
     /// The stacks of this machine: list them, add one, remove one
     #[command(args_conflicts_with_subcommands = true)]
     Stacks {
@@ -141,6 +150,9 @@ enum Command {
         number: u64,
         /// The order, in JSON
         order: String,
+        /// The stack is one of the list, so its settings file is refused when others can change it
+        #[arg(long)]
+        listed: bool,
         #[command(flatten)]
         place: Place,
     },
@@ -214,9 +226,28 @@ fn open(place: &Place) -> anyhow::Result<(Stack, Local)> {
 
 struct Terminal {
     yes: bool,
+    asker: Option<Asker>,
+}
+
+impl Terminal {
+    /// The person at this terminal, by the name the system has for the user.
+    fn new(yes: bool, machine: &Local) -> Self {
+        let user = machine
+            .run("id", &["-un"], Duration::from_secs(10))
+            .ok()
+            .filter(|output| output.success)
+            .map(|output| output.stdout.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        let asker = user.map(|user| Asker::Terminal { user });
+        Self { yes, asker }
+    }
 }
 
 impl Person for Terminal {
+    fn asker(&self) -> Option<Asker> {
+        self.asker.clone()
+    }
+
     fn show(&mut self, line: &str) {
         // A closed terminal must not stop an update halfway.
         drop(writeln!(std::io::stdout(), "{line}"));
@@ -244,7 +275,7 @@ fn change(
 ) -> anyhow::Result<ExitCode> {
     let (stack, machine) = open(&options.place)?;
     let lock = lock::change(&stack)?;
-    let mut terminal = Terminal { yes: options.yes };
+    let mut terminal = Terminal::new(options.yes, &machine);
     if machine.has_variable("SSH_CONNECTION")
         && !machine.has_variable("TMUX")
         && !machine.has_variable("STY")
@@ -274,7 +305,7 @@ fn deploy(
 ) -> anyhow::Result<ExitCode> {
     let (stack, machine) = open(&options.place)?;
     let server = Server::new(&stack, &machine, address)?;
-    let mut terminal = Terminal { yes: options.yes };
+    let mut terminal = Terminal::new(options.yes, &machine);
     let result = match plan {
         Some(plan) if !follow => server.deploy(plan, &mut terminal),
         _ => server.follow(&mut terminal),
@@ -299,7 +330,7 @@ fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
     }
     let _lock = lock::hold(
         &stack,
-        &history::folder(&stack).join("watch.lock"),
+        &watch::lock_file(&stack),
         "another orcargo watches this environment already",
     )?;
     let every = stack.settings.watch.as_ref().map(|watch| watch.every);
@@ -339,7 +370,15 @@ fn with_environment(asked: &Path) -> (&Path, Option<&str>) {
     }
 }
 
-fn serve(
+/// What `web` shows.
+enum Shown {
+    /// The folders that were named, or the one here.
+    Folders(Vec<(Stack, Local)>),
+    /// The stacks of the list.
+    List(Vec<stacks::Listed>),
+}
+
+fn web(
     stacks: &[PathBuf],
     env: Option<&str>,
     port: u16,
@@ -349,10 +388,10 @@ fn serve(
         env: env.map(ToOwned::to_owned),
         file,
     };
-    let stacks: Vec<_> = if stacks.is_empty() {
+    let shown = if stacks.is_empty() {
         here_or_listed(&place(None))?
     } else {
-        stacks
+        let folders = stacks
             .iter()
             .map(|asked| {
                 let (path, own) = with_environment(asked);
@@ -360,30 +399,37 @@ fn serve(
                 place.env = own.map(ToOwned::to_owned).or(place.env);
                 open(&place).with_context(|| format!("cannot use {}", asked.display()))
             })
-            .collect::<Result<_, _>>()?
+            .collect::<Result<_, _>>()?;
+        Shown::Folders(folders)
     };
     let home = std::env::home_dir().context("this user has no home folder for the key")?;
     let folder = home.join(".config/orcargo");
     let file = folder.join("web.key");
-    let key = http::Key::of(&file)?;
-    let listener =
-        http::listen(port).with_context(|| format!("cannot use port {port} on 127.0.0.1"))?;
-    let port = listener
-        .local_addr()
-        .context("cannot read the port")?
-        .port();
-    for (stack, _) in &stacks {
-        print(&format!("{} {}\n", stack.name, stack.environment))?;
-    }
+    let (listener, port) = listen(port)?;
+    // Made once the port is ours, so a second start that fails leaves the key of the first.
+    let key = http::Key::fresh(&file)?;
+    let panel = match shown {
+        Shown::Folders(stacks) => {
+            for (stack, _) in &stacks {
+                print(&format!("{} {}\n", stack.name, stack.environment))?;
+            }
+            Panel::new(stacks, launcher(false)?)
+        }
+        Shown::List(list) => {
+            print(&stacks::text(&list))?;
+            let machine = |stack: &Stack| Local::new(stack.folder.clone());
+            Panel::listed(list, &machine, launcher(true)?)
+        }
+    };
     if browser {
         show_in_browser(&folder, &key.link(port))?;
     }
     // A log may be read by others, so the key goes to a terminal only.
     if std::io::stdout().is_terminal() {
         print(&format!(
-            "\nOpen this link once; after that, http://127.0.0.1:{port} is enough in the same browser:\n\n  {}\n\n\
+            "\nOpen this link; until Orcargo stops, http://127.0.0.1:{port} is then enough in the same browser:\n\n  {}\n\n\
              It answers on this machine only. Who has the link can start and stop these stacks.\n\
-             Ctrl-C stops the page; a change that runs goes on.\n",
+             Ctrl-C stops the page; a change that runs goes on. The next start makes a new key.\n",
             key.link(port)
         ))?;
     } else {
@@ -392,16 +438,52 @@ fn serve(
             file.display()
         ))?;
     }
-    http::serve(listener, Panel::new(stacks, launcher()?), key).context("the page stopped")?;
+    http::serve(listener, panel, key).context("the page stopped")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn listen(port: u16) -> anyhow::Result<(std::net::TcpListener, u16)> {
+    let listener =
+        http::listen(port).with_context(|| format!("cannot use port {port} on 127.0.0.1"))?;
+    let port = listener
+        .local_addr()
+        .context("cannot read the port")?
+        .port();
+    Ok((listener, port))
+}
+
+/// `orcargo serve`.
+fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
+    let data = store::data_folder_here()?;
+    let (listener, port) = listen(port)?;
+    // What a panic says may hold a value of a setting, so only its place is written.
+    std::panic::set_hook(Box::new(|panic| {
+        let place = panic
+            .location()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        eprintln!("orcargo: a part broke off at {place}");
+    }));
+    print(&format!(
+        "http://127.0.0.1:{port}, on this machine only, for the stacks of `orcargo stacks`.\n\
+         Nobody can sign in yet, so the page shows nothing. The alerts run.\n"
+    ))?;
+    let machine = |stack: &Stack| Local::new(stack.folder.clone());
+    let options = serve::Options {
+        data,
+        reread: serve::REREAD,
+        launch: launcher(true)?,
+    };
+    serve::run(listener, http::NoSignIn, options, machine).context("the panel stopped")?;
     Ok(ExitCode::SUCCESS)
 }
 
 /// What the page shows when no folder is named: the stack of the settings file here, and when there
 /// is none, the stacks of the list.
-fn here_or_listed(place: &Place) -> anyhow::Result<Vec<(Stack, Local)>> {
+fn here_or_listed(place: &Place) -> anyhow::Result<Shown> {
     let here = std::env::current_dir().context("cannot read the current folder")?;
     let Err(missing @ ConfigError::NotFound(_)) = config::find(&here) else {
-        return Ok(vec![open(place)?]);
+        return Ok(Shown::Folders(vec![open(place)?]));
     };
     let Some(store) = Store::existing(&store::data_folder_here()?)? else {
         return Err(missing.into());
@@ -410,26 +492,7 @@ fn here_or_listed(place: &Place) -> anyhow::Result<Vec<(Stack, Local)>> {
     if list.is_empty() {
         return Err(missing.into());
     }
-    let mut ready = Vec::new();
-    for listed in list {
-        if let Some(stack) = listed.stack {
-            let machine = Local::new(stack.folder.clone());
-            ready.push((stack, machine));
-        } else {
-            eprintln!(
-                "orcargo: not shown: number {} {} {} in {}: {}",
-                listed.number,
-                listed.name,
-                listed.environment,
-                listed.folder.display(),
-                listed.state.sentence().unwrap_or_default()
-            );
-        }
-    }
-    if ready.is_empty() {
-        bail!("no stack of the list can be shown; see `orcargo stacks`");
-    }
-    Ok(ready)
+    Ok(Shown::List(list))
 }
 
 /// `orcargo stacks`: the list, and the two changes to it.
@@ -483,7 +546,7 @@ fn list_stacks(action: Option<ListAction>, json: bool) -> anyhow::Result<ExitCod
 
 /// Starts this program again for every order, in a process group of its own: Ctrl-C and a closed terminal
 /// stop the page, not the change.
-fn launcher() -> anyhow::Result<Launch> {
+fn launcher(listed: bool) -> anyhow::Result<Launch> {
     // Asked now: after an upgrade the path leads to the new program.
     let program = std::env::current_exe().context("cannot find this program")?;
     Ok(Box::new(move |stack, number, order, file| {
@@ -495,6 +558,7 @@ fn launcher() -> anyhow::Result<Launch> {
             .arg(&stack.environment)
             .arg("--file")
             .arg(&stack.file)
+            .args(listed.then_some("--listed"))
             .stdin(Stdio::null())
             .stdout(file)
             .stderr(Stdio::null())
@@ -507,9 +571,18 @@ fn launcher() -> anyhow::Result<Launch> {
 }
 
 /// The other side of [`launcher`]. The file that it holds is its output.
-fn carry_out(place: &Place, number: u64, order: &str) -> anyhow::Result<ExitCode> {
+fn carry_out(place: &Place, number: u64, order: &str, listed: bool) -> anyhow::Result<ExitCode> {
     let file = std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned()?);
-    let ready = open(place).and_then(|ready| Ok((ready, serde_json::from_str(order)?)));
+    // Read again here, so checked again.
+    let trusted = || -> anyhow::Result<()> {
+        if listed {
+            trust::settings_file(&settings_path(place)?)?;
+        }
+        Ok(())
+    };
+    let ready = trusted()
+        .and_then(|()| open(place))
+        .and_then(|ready| Ok((ready, serde_json::from_str(order)?)));
     match ready {
         Ok(((stack, machine), order)) => job::work(&stack, &machine, number, &order, &file)?,
         Err(error) => {
@@ -652,13 +725,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             env,
             open,
             port,
-        } => serve(&stacks, env.as_deref(), port, open),
+        } => web(&stacks, env.as_deref(), port, open),
+        Command::Serve { port } => serve_all(port),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
             number,
             order,
+            listed,
             place,
-        } => carry_out(&place, number, &order),
+        } => carry_out(&place, number, &order, listed),
     }
 }
 

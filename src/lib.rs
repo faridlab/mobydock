@@ -4,6 +4,7 @@
 //! without Docker.
 
 pub mod act;
+pub mod asker;
 pub mod check;
 pub mod compose;
 pub mod config;
@@ -19,11 +20,13 @@ pub mod probe;
 pub mod report;
 pub mod review;
 pub mod secret;
+pub mod serve;
 pub mod settings;
 pub mod stacks;
 pub mod status;
 pub mod store;
 pub mod telegram;
+pub mod text;
 pub mod time;
 pub mod trust;
 pub mod units;

@@ -33,6 +33,7 @@ const REPORT: Report = {
   findings: [{ label: "backup", outcome: "unknown", detail: "no backup command is set" }],
 };
 const STACK = {
+  number: 0,
   name: "shop",
   environment: "dev",
   version: "1.4.0",
@@ -63,7 +64,7 @@ beforeEach(() => {
   setKey("ab");
   posted = [];
   server = {
-    stacks: [STACK, { ...STACK, name: "blog", can_update: false }],
+    stacks: [STACK, { ...STACK, number: 1, name: "blog", can_update: false }],
     "stacks/0/status": REPORT,
     "stacks/0/usage": [{ name: "shop-app-1", cpu: "0.07%", memory: "21MiB / 7.6GiB" }],
     "stacks/0/history": { attempts: [] },
@@ -162,6 +163,20 @@ describe("a stack", () => {
     await screen.findByText(/Updates are not set up/);
     expect(screen.queryByText("shop-app-1")).toBeNull();
     expect(screen.queryByRole("button", { name: "Update…" })).toBeNull();
+  });
+
+  it("asks by the number of a stack, and shows why one cannot be used", async () => {
+    server.stacks = [
+      { ...STACK, name: "gone", number: 4, problem: "the folder is not there" },
+      { ...STACK, name: "blog", number: 1 },
+    ];
+    render(<App />);
+    await screen.findByText("the folder is not there");
+    expect(screen.queryByRole("button", { name: "Update…" })).toBeNull();
+    click(/blog/);
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain("api/v1/stacks/1/status"),
+    );
   });
 
   it("offers nothing on top of an old answer, and does not show it as good", async () => {

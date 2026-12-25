@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use orcargo::asker::{Asker, Caller, Role};
 use orcargo::config::{self, Stack};
 use orcargo::job;
 use orcargo::machine::{Machine, Output, RunError};
@@ -186,10 +187,27 @@ fn launch(name: &str, docker: &Arc<Docker>) -> Launch {
     })
 }
 
+fn web() -> Caller {
+    Caller {
+        asker: Asker::WebKey,
+        role: Role::Operator,
+    }
+}
+
 fn ask(panel: &Panel<Shared>, path: &str, body: Option<&str>) -> Result<Value, Refusal> {
+    ask_as(&web(), panel, path, body)
+}
+
+fn ask_as(
+    caller: &Caller,
+    panel: &Panel<Shared>,
+    path: &str,
+    body: Option<&str>,
+) -> Result<Value, Refusal> {
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
     panel
         .answer(Ask {
+            caller,
             method: if body.is_some() { "POST" } else { "GET" },
             path,
             query,
@@ -501,5 +519,157 @@ fn a_page_gets_only_the_lines_it_does_not_have() {
         let rest = page(&format!("stacks/0/job?after={next}"), None).unwrap();
         assert_eq!(rest["lines"], serde_json::json!([]));
         assert!(page("stacks/0/job?after=99", None).is_ok());
+    });
+}
+
+fn viewer() -> Caller {
+    Caller {
+        asker: Asker::Person {
+            id: 9,
+            name: "vera".to_owned(),
+        },
+        role: Role::Viewer,
+    }
+}
+
+fn key_of(id: i64) -> Caller {
+    Caller {
+        asker: Asker::Key {
+            id,
+            name: "ci".to_owned(),
+            person_id: 1,
+            person: "olga".to_owned(),
+        },
+        role: Role::Operator,
+    }
+}
+
+#[test]
+fn a_viewer_gets_no_text_of_programs() {
+    // What the failing step and Docker print.
+    const MARKER: &str = "working with";
+    let docker = Arc::<Docker>::default();
+    drop(std::fs::remove_dir_all(stack("viewer").folder));
+    let panel = Panel::new(
+        vec![(stack("viewer"), Shared(docker.clone()))],
+        launch("viewer", &docker),
+    );
+    let page: Page = &|path, body| ask(&panel, path, body);
+    act(page, r#"{"do":"update","version":"1.1"}"#);
+    page(
+        "stacks/0/reply",
+        Some(r#"{"job":1,"question":1,"yes":true}"#),
+    )
+    .unwrap();
+    // The step shows its line, fails, and the history keeps why.
+    let until = Instant::now() + Duration::from_secs(10);
+    while page("stacks/0/job", None).unwrap()["running"] == true {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(page("stacks/0/job", None)
+        .unwrap()
+        .to_string()
+        .contains(MARKER));
+    let secret_of = |caller: &Caller, path: &str| {
+        ask_as(caller, &panel, path, None)
+            .map_or_else(|refusal| refusal.message, |value| value.to_string())
+    };
+    let history = secret_of(&web(), "stacks/0/history");
+    let why = serde_json::from_str::<Value>(&history).unwrap()["attempts"][0]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(why, "");
+    for path in [
+        "stacks",
+        "problems",
+        "stacks/0/status",
+        "stacks/0/history",
+        "stacks/0/jobs",
+        "stacks/0/job",
+    ] {
+        let seen = secret_of(&viewer(), path);
+        assert!(!seen.contains(MARKER), "{path}: {seen}");
+        assert!(!seen.contains(&why), "{path}: {seen}");
+    }
+    let seen = secret_of(&viewer(), "stacks/0/history");
+    assert!(seen.contains("an operator can read why"), "{seen}");
+    assert!(seen.contains("\"ending\":"), "how it ended stays: {seen}");
+    // An error on this side can hold what Docker said.
+    docker.refuses.store(true, Ordering::Relaxed);
+    assert!(!secret_of(&viewer(), "stacks/0/usage").contains("topsecret1"));
+    // Somebody else who may read it still does, also right after a viewer looked.
+    assert!(secret_of(&web(), "stacks/0/history").contains(&why));
+    drop(std::fs::remove_dir_all(stack("viewer").folder));
+}
+
+#[test]
+fn every_change_says_who_asked_and_who_answered() {
+    let docker = Arc::<Docker>::default();
+    drop(std::fs::remove_dir_all(stack("who").folder));
+    let panel = Panel::new(
+        vec![(stack("who"), Shared(docker.clone()))],
+        launch("who", &docker),
+    );
+    let page: Page = &|path, body| ask(&panel, path, body);
+    let act_as = |caller: &Caller, order: &str| {
+        ask_as(caller, &panel, "stacks/0/act", Some(order)).unwrap();
+        job(page)
+    };
+    let asked = act_as(&key_of(4), r#"{"do":"update","version":"1.1"}"#);
+    assert_eq!(asked["by"]["kind"], "key");
+    let answer = r#"{"job":1,"question":1,"yes":true}"#;
+    // Another key of the same person may not answer; a person may.
+    let refused = ask_as(&key_of(5), &panel, "stacks/0/reply", Some(answer)).unwrap_err();
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let person = Caller {
+        asker: Asker::Person {
+            id: 2,
+            name: "piet".to_owned(),
+        },
+        role: Role::Operator,
+    };
+    ask_as(&person, &panel, "stacks/0/reply", Some(answer)).unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    let ended = loop {
+        let ended = page("stacks/0/job", None).unwrap();
+        if ended["running"] == false {
+            break ended;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(ended["answered_by"][0]["name"], "piet");
+    let history = page("stacks/0/history", None).unwrap();
+    assert_eq!(history["attempts"][0]["by"]["id"], 4);
+    drop(std::fs::remove_dir_all(stack("who").folder));
+}
+
+#[test]
+fn what_an_older_orcargo_wrote_still_reads() {
+    let docker = Arc::<Docker>::default();
+    docker.history.lock().unwrap().push_str(
+        r#"{"event":"started","time":100,"kind":"update","from":"1.0","to":"1.1","first":100,"before":null}"#,
+    );
+    with_page("old", &docker, |page| {
+        let folder = stack("old").folder.join(".orcargo/dev/jobs");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("1.jsonl"),
+            "{\"event\":\"started\",\"time\":1,\"title\":\"Go back\"}\n\
+             {\"event\":\"asked\",\"number\":1,\"text\":\"Go on?\"}\n\
+             {\"event\":\"answered\"}\n\
+             {\"event\":\"ended\",\"time\":2,\"problem\":null}\n",
+        )
+        .unwrap();
+        let old = page("stacks/0/job?id=1", None).unwrap();
+        assert_eq!(
+            (&old["title"], &old["finished"]),
+            (&"Go back".into(), &2.into())
+        );
+        assert!(old.get("by").is_none());
+        let history = page("stacks/0/history", None).unwrap();
+        assert!(history["attempts"][0].get("by").is_none());
     });
 }

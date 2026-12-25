@@ -331,3 +331,9 @@
     min-height: 40px;
   }
 }
+
+/* Why a stack cannot be used: often a long path, and a few lines of a settings file. */
+.why {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

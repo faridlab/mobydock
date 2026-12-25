@@ -141,15 +141,17 @@ impl Page {
         let folder =
             std::env::temp_dir().join(format!("orcargo-http-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let key = Key::of(&folder.join("web.key")).unwrap();
+        let key = Key::fresh(&folder.join("web.key")).unwrap();
         let listener = http::listen(0).unwrap();
         let address = listener.local_addr().unwrap();
         assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
         let port = address.port();
         let given = key.link(port).split_once("key=").unwrap().1.to_owned();
         let docker = Arc::<Docker>::default();
+        // Four times the same, as one stack may take a quarter of the places only.
+        let stacks = (0..4).map(|_| (stack(&folder), Pretend(docker.clone())));
         let panel = Panel::new(
-            vec![(stack(&folder), Pretend(docker.clone()))],
+            stacks.collect(),
             Box::new(|_, _, _, _| unreachable!("nothing is changed here")),
         );
         std::thread::spawn(move || http::serve(listener, panel, key));
@@ -604,10 +606,10 @@ fn a_slow_docker_holds_up_nothing_else_and_its_work_keeps_its_place() {
     assert_eq!(page.get("/api/v1/stacks").status, 200);
     assert_eq!(page.get("/").status, 200);
     // Browsers that leave do not free a place while their work still runs.
-    let others: Vec<_> = (0..31)
-        .map(|_| {
+    let others: Vec<_> = (1..32)
+        .map(|number| {
             std::thread::sleep(Duration::from_millis(10));
-            page.begin("/api/v1/stacks/0/usage")
+            page.begin(&format!("/api/v1/stacks/{}/usage", number % 4))
         })
         .collect();
     std::thread::sleep(Duration::from_millis(500));

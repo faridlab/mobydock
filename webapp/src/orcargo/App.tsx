@@ -8,9 +8,9 @@ import { useLook } from "./useLook";
 /** Every stack this Orcargo serves, one at a time. */
 export function App() {
   const stacks = useLook(api.stacks, null);
-  const [chosen, setChosen] = useState(0);
+  const [chosen, setChosen] = useState<number | null>(null);
   const all = stacks.seen?.value ?? [];
-  const stack = all[chosen];
+  const stack = all.find((one) => one.number === chosen) ?? all[0];
 
   if (stacks.status === 401) return <KeyPage onKey={stacks.again} />;
   return (
@@ -18,14 +18,13 @@ export function App() {
       <header className={s.head}>
         <h1 className={s.title}>Orcargo</h1>
         <nav className={s.tabs} aria-label="Stacks">
-          {all.map((one, number) => (
+          {all.map((one) => (
             <button
-              // biome-ignore lint/suspicious/noArrayIndexKey: the place is the number of the stack, and never changes
-              key={number}
+              key={one.number}
               type="button"
               className={s.tab}
-              aria-current={number === chosen ? "page" : undefined}
-              onClick={() => setChosen(number)}
+              aria-current={one === stack ? "page" : undefined}
+              onClick={() => setChosen(one.number)}
             >
               <strong>{one.name}</strong> {one.environment}
               {one.version ? <span className={s.quiet}> {one.version}</span> : null}
@@ -38,8 +37,13 @@ export function App() {
           {stacks.problem}
         </Callout>
       ) : null}
-      {stack ? (
-        <StackView key={chosen} number={chosen} stack={stack} onChange={stacks.again} />
+      {stack?.problem ? (
+        <Callout tone="bad" title="This stack cannot be used" role="alert">
+          <span className={s.why}>{stack.problem}</span>
+        </Callout>
+      ) : null}
+      {stack && !stack.problem ? (
+        <StackView key={stack.number} number={stack.number} stack={stack} onChange={stacks.again} />
       ) : null}
     </main>
   );
@@ -59,7 +63,7 @@ function KeyPage({ onKey }: { onKey: () => void }) {
         <h1 className={s.title}>Orcargo</h1>
         <p>
           Open the link that <code>orcargo web</code> shows in its terminal, or paste the link or
-          its key here. This browser remembers it.
+          its key here. It works until Orcargo stops.
         </p>
         <label className={s.field}>
           <span>Link or key</span>

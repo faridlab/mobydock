@@ -14,10 +14,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::act::{self, Action};
+use crate::asker::Asker;
 use crate::config::Stack;
 use crate::history;
 use crate::lock;
 use crate::machine::Machine;
+use crate::text::ProgramText;
 use crate::update::{self, Database, Person};
 use crate::version::Version;
 
@@ -114,6 +116,8 @@ enum Event {
     Started {
         time: u64,
         title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Asker>,
     },
     Line {
         text: String,
@@ -122,7 +126,10 @@ enum Event {
         number: u64,
         text: String,
     },
-    Answered,
+    Answered {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Asker>,
+    },
     Ended {
         time: u64,
         problem: Option<String>,
@@ -141,7 +148,7 @@ pub struct Question {
     /// Which one of this change.
     pub number: u64,
     /// The question.
-    pub text: String,
+    pub text: ProgramText,
 }
 
 /// What a file says about its change.
@@ -161,9 +168,15 @@ pub struct Job {
     pub question: Option<Question>,
     /// Everything it showed.
     #[serde(skip)]
-    pub lines: Vec<String>,
+    pub lines: Vec<ProgramText>,
     /// What went wrong.
-    pub problem: Option<String>,
+    pub problem: Option<ProgramText>,
+    /// Who asked for it; absent when that was not written down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Asker>,
+    /// Who answered its questions, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answered_by: Vec<Asker>,
 }
 
 /// The changes of one stack.
@@ -258,20 +271,28 @@ impl Jobs {
                 continue;
             };
             match event {
-                Event::Started { time, title } => (job.started, job.title) = (time, title),
-                Event::Line { text } => job.lines.push(text),
-                Event::Asked { number, text } => job.question = Some(Question { number, text }),
-                Event::Answered => job.question = None,
+                Event::Started { time, title, by } => {
+                    (job.started, job.title, job.by) = (time, title, by);
+                }
+                Event::Line { text } => job.lines.push(text.into()),
+                Event::Asked { number, text } => {
+                    let text = text.into();
+                    job.question = Some(Question { number, text });
+                }
+                Event::Answered { by } => {
+                    job.question = None;
+                    job.answered_by.extend(by);
+                }
                 Event::Ended { time, problem } => {
                     ended = true;
                     job.finished = Some(time);
-                    job.problem = problem;
+                    job.problem = problem.map(Into::into);
                 }
             }
         }
         job.running = held && !ended;
         if !held && !ended {
-            job.problem = Some(INTERRUPTED.to_owned());
+            job.problem = Some(INTERRUPTED.into());
         }
         let running = job.running;
         job.question = job
@@ -284,7 +305,7 @@ impl Jobs {
     ///
     /// # Errors
     /// `AlreadyExists` when another page was faster, or why the file cannot be made.
-    pub fn begin(&self, title: &str, now: u64) -> io::Result<(u64, File)> {
+    pub fn begin(&self, title: &str, now: u64, by: Option<&Asker>) -> io::Result<(u64, File)> {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -302,6 +323,7 @@ impl Jobs {
             &Event::Started {
                 time: now,
                 title: title.to_owned(),
+                by: by.cloned(),
             },
         )?;
         file.sync_all()?;
@@ -328,17 +350,30 @@ impl Jobs {
         Ok(())
     }
 
-    /// Answers a question. The first answer counts.
+    /// Answers a question, and writes down who did. The first answer counts.
     ///
     /// # Errors
     /// `AlreadyExists` when it was answered before, or why the answer cannot be written.
-    pub fn reply(&self, number: u64, question: u64, yes: bool) -> io::Result<()> {
+    pub fn reply(
+        &self,
+        number: u64,
+        question: u64,
+        yes: bool,
+        by: Option<&Asker>,
+    ) -> io::Result<()> {
+        // One line, so it is read whole or not at all.
+        let mut line = if yes { "yes" } else { "no" }.to_owned();
+        if let Some(by) = by {
+            line.push(' ');
+            line.push_str(&serde_json::to_string(by)?);
+        }
+        line.push('\n');
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(self.reply_file(number, question))?
-            .write_all(if yes { b"yes\n" } else { b"no\n" })
+            .write_all(line.as_bytes())
     }
 }
 
@@ -367,8 +402,12 @@ pub fn work(
     order: &Order,
     file: &File,
 ) -> io::Result<()> {
+    let jobs = Jobs::of(stack);
+    // Written by whoever ordered it, before this program began.
+    let by = jobs.read(number)?.by;
     let mut recorder = Recorder {
-        jobs: Jobs::of(stack),
+        by,
+        jobs,
         number,
         file,
         asked: 0,
@@ -391,6 +430,7 @@ struct Recorder<'a> {
     file: &'a File,
     asked: u64,
     lines: usize,
+    by: Option<Asker>,
 }
 
 impl Recorder<'_> {
@@ -411,18 +451,26 @@ impl Recorder<'_> {
         });
     }
 
-    /// The answer of the page, once it is written completely.
-    fn answer(&self) -> Option<bool> {
+    /// The answer of the page and who gave it, once it is written completely.
+    fn answer(&self) -> Option<(bool, Option<Asker>)> {
         let path = self.jobs.reply_file(self.number, self.asked);
-        match std::fs::read_to_string(path).ok()?.as_str() {
-            "yes\n" => Some(true),
-            "no\n" => Some(false),
-            _ => None,
-        }
+        let text = std::fs::read_to_string(path).ok()?;
+        let line = text.strip_suffix('\n')?;
+        let (word, by) = line.split_once(' ').unwrap_or((line, ""));
+        let yes = match word {
+            "yes" => true,
+            "no" => false,
+            _ => return None,
+        };
+        Some((yes, serde_json::from_str(by).ok()))
     }
 }
 
 impl Person for Recorder<'_> {
+    fn asker(&self) -> Option<Asker> {
+        self.by.clone()
+    }
+
     fn show(&mut self, line: &str) {
         for line in line.split('\n') {
             self.line(line);
@@ -442,12 +490,13 @@ impl Person for Recorder<'_> {
             }
             if Instant::now() > until {
                 // Says no in the place of the person, unless the answer came just now.
-                drop(self.jobs.reply(self.number, self.asked, false));
-                break self.answer().filter(|yes| *yes);
+                drop(self.jobs.reply(self.number, self.asked, false, None));
+                break self.answer().filter(|(yes, _)| *yes);
             }
             std::thread::sleep(Duration::from_millis(100));
         };
-        self.write(&Event::Answered);
+        let (answer, by) = answer.map_or((None, None), |(yes, by)| (Some(yes), by));
+        self.write(&Event::Answered { by });
         let said = match answer {
             Some(true) => "yes",
             Some(false) => "no",
@@ -472,13 +521,13 @@ mod tests {
         assert_eq!(jobs.last().unwrap(), 0);
         assert!(!jobs.read(0).unwrap().running);
 
-        let (first, file) = jobs.begin("Stop everything", 100).unwrap();
+        let (first, file) = jobs.begin("Stop everything", 100, None).unwrap();
         // The program of the change gets the same open file, so the lock is its own too.
         let theirs = file.try_clone().unwrap();
         drop(file);
         assert!(jobs.read(first).unwrap().running);
         (&theirs).write_all(b"{\"event\":\"li").unwrap();
-        assert_eq!(jobs.read(first).unwrap().lines, Vec::<String>::new());
+        assert_eq!(jobs.read(first).unwrap().lines, Vec::<ProgramText>::new());
         drop(theirs);
         // Another test may start a program now, which has a copy of every open file for an instant.
         let until = Instant::now() + Duration::from_secs(5);
@@ -490,13 +539,13 @@ mod tests {
         assert_eq!(job.problem.as_deref(), Some(INTERRUPTED));
         assert_eq!((job.title.as_str(), job.started), ("Stop everything", 100));
 
-        jobs.reply(first, 1, true).unwrap();
+        jobs.reply(first, 1, true, None).unwrap();
         assert_eq!(
-            jobs.reply(first, 1, false).unwrap_err().kind(),
+            jobs.reply(first, 1, false, None).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
         for _ in 0..KEPT {
-            let (_, file) = jobs.begin("Go back", 200).unwrap();
+            let (_, file) = jobs.begin("Go back", 200, None).unwrap();
             fail(&file, 201, "no").unwrap();
         }
         assert_eq!(jobs.numbers().unwrap().len(), KEPT);
