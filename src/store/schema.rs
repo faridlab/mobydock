@@ -7,7 +7,8 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::{database, StoreError};
 
-pub(super) const STEPS: &[&str] = &["
+pub(super) const STEPS: &[&str] = &[
+    "
     CREATE TABLE stacks (
         -- AUTOINCREMENT: the number of a removed stack is never given to another one.
         number INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -24,7 +25,83 @@ pub(super) const STEPS: &[&str] = &["
         salt BLOB NOT NULL,
         sealed BLOB NOT NULL
     ) STRICT;
-"];
+",
+    "
+    -- Roles are 0 viewer, 1 operator, 2 admin, 3 owner. Moments are seconds since 1970.
+    CREATE TABLE people (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        role INTEGER NOT NULL CHECK (role BETWEEN 0 AND 3),
+        -- No password: invited, and the link is not used yet.
+        password_hash BLOB,
+        password_salt BLOB,
+        password_memory INTEGER,
+        password_passes INTEGER,
+        password_lanes INTEGER,
+        -- The secrets of an authenticator app, sealed: the one in use, and one being set up.
+        authenticator BLOB,
+        authenticator_new BLOB,
+        authenticator_step INTEGER NOT NULL DEFAULT 0,
+        seen INTEGER
+    ) STRICT;
+    CREATE TABLE sessions (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        hash BLOB NOT NULL UNIQUE,
+        person INTEGER NOT NULL REFERENCES people ON DELETE CASCADE,
+        made INTEGER NOT NULL,
+        seen INTEGER NOT NULL,
+        confirmed INTEGER NOT NULL,
+        wrong INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    -- Browsers that signed in once, each with its own count of wrong tries.
+    CREATE TABLE devices (
+        hash BLOB PRIMARY KEY,
+        person INTEGER NOT NULL REFERENCES people ON DELETE CASCADE,
+        made INTEGER NOT NULL,
+        wrong INTEGER NOT NULL DEFAULT 0,
+        last INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    -- Wrong tries of each name that was typed, whether somebody has it or not.
+    CREATE TABLE tries (
+        name TEXT PRIMARY KEY,
+        wrong INTEGER NOT NULL,
+        last INTEGER NOT NULL
+    ) STRICT;
+    -- Links that work once. No person: the first owner. No maker: made in the terminal.
+    CREATE TABLE links (
+        hash BLOB PRIMARY KEY,
+        person INTEGER REFERENCES people ON DELETE CASCADE,
+        maker INTEGER REFERENCES people ON DELETE CASCADE,
+        ends INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE keys (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        person INTEGER NOT NULL REFERENCES people ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        role INTEGER NOT NULL CHECK (role BETWEEN 0 AND 1),
+        hash BLOB NOT NULL UNIQUE,
+        made INTEGER NOT NULL,
+        ends INTEGER NOT NULL,
+        used INTEGER
+    ) STRICT;
+    -- The settings of the panel that are changed on the page.
+    CREATE TABLE panel (
+        one INTEGER PRIMARY KEY CHECK (one = 1),
+        authenticator_required INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO panel VALUES (1, 0);
+    CREATE TABLE activity (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        -- Signing in and wrong tries, which are kept apart so that they cannot push out changes.
+        signing INTEGER NOT NULL,
+        by TEXT NOT NULL,
+        what TEXT NOT NULL,
+        about TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX activity_kept ON activity (signing, number);
+",
+];
 
 fn version(connection: &Connection) -> rusqlite::Result<i64> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
@@ -102,6 +179,30 @@ mod tests {
         assert_eq!(count(&connection, "b").unwrap(), 0);
         // The earlier program now finds a newer database, and leaves it alone.
         let error = migrate(&mut connection, path, OLD).unwrap_err();
+        assert!(
+            matches!(error, StoreError::Newer { found: 2, .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_database_with_stacks_and_a_key_gets_the_tables_of_the_people() {
+        let path = Path::new("memory");
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, path, &STEPS[..1]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO stacks (folder, file, environment, name)
+                    VALUES ('/srv/shop', 'orcargo.yaml', 'dev', 'shop');
+                 INSERT INTO key_check VALUES (1, 'file', x'', x'01');",
+            )
+            .unwrap();
+        migrate(&mut connection, path, STEPS).unwrap();
+        for (table, rows) in [("stacks", 1), ("key_check", 1), ("people", 0), ("panel", 1)] {
+            assert_eq!(count(&connection, table).unwrap(), rows, "{table}");
+        }
+        // The program before this step leaves such a database alone.
+        let error = migrate(&mut connection, path, &STEPS[..1]).unwrap_err();
         assert!(
             matches!(error, StoreError::Newer { found: 2, .. }),
             "{error}"

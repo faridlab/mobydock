@@ -5,9 +5,19 @@
 //!
 //! Every write goes through [`Store::change`], one transaction that can read, decide and refuse.
 
+mod access;
+mod activity;
 mod folder;
+mod keys;
+mod links;
+mod people;
+mod rows;
+#[cfg(test)]
+mod rules_tests;
 mod schema;
+mod sign_in;
 mod stacks;
+mod terminal;
 mod vault;
 
 use std::path::{Path, PathBuf};
@@ -17,8 +27,15 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 use thiserror::Error;
 
+pub use access::AccessError;
+pub use activity::{Activity, What};
 pub use folder::{data_folder, data_folder_here, FOLDER_VARIABLE};
+pub use keys::{KeyHolder, KeyInfo};
+pub use links::{Invited, LinkKind, LinkLook};
+pub use people::Person;
+pub use sign_in::{Confirmed, SessionInfo, SessionStart, SignIn, Signed, SignedIn};
 pub use stacks::{Entry, Number};
+pub use terminal::{reset_password, setup_link, LinkError, ShownLink, Terminal};
 pub use vault::VaultError;
 
 /// The name of the database in the data folder.

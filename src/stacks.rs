@@ -7,7 +7,8 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::config::{self, ConfigError, Stack};
-use crate::store::{Entry, Number, Store, StoreError};
+use crate::people::Moment;
+use crate::store::{Entry, Number, Store, StoreError, Terminal, What};
 use crate::trust::{self, TrustError};
 
 /// Why the list cannot be changed.
@@ -163,10 +164,14 @@ pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<
     };
     let folder = text(&stack.folder)?;
     let name = text(Path::new(name))?;
+    let (by, now) = (Terminal::here(), now());
     let number = store.change(|change| {
-        change
+        let number = change
             .add_stack(&folder, &name, &stack.environment, &stack.name)?
-            .map_err(ListError::Already)
+            .map_err(ListError::Already)?;
+        let about = format!("{number}: {} {}", stack.name, stack.environment);
+        change.record(now, by.text(), What::StackAdded, &about)?;
+        Ok::<_, ListError>(number)
     })?;
     Ok(read(Entry {
         number,
@@ -200,8 +205,20 @@ pub fn remove(store: &mut Store, wanted: &str) -> Result<Listed, ListError> {
         return Err(ListError::Unknown(wanted.to_owned()));
     };
     // By its number, which no other stack ever gets.
-    store.change(|change| change.remove_stack(stack.number))?;
+    let (by, now) = (Terminal::here(), now());
+    store.change(|change| {
+        change.remove_stack(stack.number)?;
+        let about = format!("{}: {} {}", stack.number, stack.name, stack.environment);
+        change.record(now, by.text(), What::StackRemoved, &about)
+    })?;
     Ok(stack)
+}
+
+/// The time, for the activity. Adding and removing here are what a terminal does.
+fn now() -> Moment {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    // A clock before 1970 is wrong either way.
+    Moment(since.map_or(0, |since| since.as_secs()))
 }
 
 /// The list for a terminal.

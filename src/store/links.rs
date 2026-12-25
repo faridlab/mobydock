@@ -1,0 +1,295 @@
+//! Links that work once: for the first owner, for an invitation and for a reset.
+//!
+//! Only the hash of a code is stored. Nothing of a person changes until their link is used, and then
+//! all of it in one transaction.
+
+use rusqlite::params;
+use serde::Serialize;
+
+use super::{AccessError, Change, SessionStart, Store, StoreError, Terminal, What};
+use crate::people::{
+    Gate, LinkCode, Moment, Name, NewPassword, PersonId, Role, SessionId, INVITATION_FOR, RESET_FOR,
+};
+
+/// What a link does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    /// Makes the first owner.
+    FirstOwner,
+    /// Gives an invited person a password.
+    Invitation,
+    /// Gives a person a new password.
+    Reset,
+}
+
+/// Whose link a code is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkLook {
+    /// What it does.
+    pub kind: LinkKind,
+    /// The name of the person; none for the first owner, who chooses it.
+    pub name: Option<String>,
+    /// The role the person has, or gets.
+    pub role: Role,
+}
+
+/// A person who was invited, and the code of their link.
+#[derive(Debug)]
+pub struct Invited {
+    /// Their number.
+    pub person: PersonId,
+    /// The code of the link, to show once.
+    pub code: LinkCode,
+}
+
+/// A link that works.
+struct Link {
+    look: LinkLook,
+    person: Option<PersonId>,
+}
+
+impl Change<'_> {
+    /// Stores a new link, which ends the older ones for the same person.
+    fn link(
+        &self,
+        person: Option<PersonId>,
+        maker: Option<PersonId>,
+        ends: Moment,
+    ) -> Result<LinkCode, AccessError> {
+        let code = LinkCode::fresh()?;
+        self.run("DELETE FROM links WHERE person IS ?1", [person])?;
+        self.run(
+            "INSERT INTO links (hash, person, maker, ends) VALUES (?1, ?2, ?3, ?4)",
+            params![code.hash().0, person, maker, ends],
+        )?;
+        Ok(code)
+    }
+
+    fn has_people(&self) -> Result<bool, StoreError> {
+        Ok(self.one("SELECT 1 FROM people", [], |_| Ok(()))?.is_some())
+    }
+
+    /// The link of this code, when it still works.
+    fn working(&self, code: &LinkCode, now: Moment) -> Result<Link, AccessError> {
+        let found = self.one(
+            "SELECT person, maker FROM links WHERE hash = ?1 AND ends > ?2",
+            params![code.hash().0, now],
+            |row| Ok((row.get::<_, Option<PersonId>>(0)?, row.get(1)?)),
+        )?;
+        let (person, maker): (_, Option<PersonId>) = found.ok_or(AccessError::Link)?;
+        let Some(id) = person else {
+            if self.has_people()? {
+                return Err(AccessError::Link);
+            }
+            let look = LinkLook {
+                kind: LinkKind::FirstOwner,
+                name: None,
+                role: Role::Owner,
+            };
+            return Ok(Link { look, person });
+        };
+        let other = self.person(id)?.ok_or(AccessError::Link)?;
+        // Who made it must still be allowed to manage this person.
+        if let Some(maker) = maker {
+            let may = self
+                .person(maker)?
+                .is_some_and(|maker| maker.role.manages(other.role));
+            if !may {
+                return Err(AccessError::Link);
+            }
+        }
+        let kind = if other.invited {
+            LinkKind::Invitation
+        } else {
+            LinkKind::Reset
+        };
+        let look = LinkLook {
+            kind,
+            name: Some(other.name),
+            role: other.role,
+        };
+        Ok(Link { look, person })
+    }
+
+    /// Whose link this is.
+    ///
+    /// # Errors
+    /// `Link` when it does not work.
+    pub fn look(&self, code: &LinkCode, now: Moment) -> Result<LinkLook, AccessError> {
+        Ok(self.working(code, now)?.look)
+    }
+
+    /// Makes the link for the first owner, which works once, for 30 minutes, while there are no
+    /// people. A new one ends the old one.
+    ///
+    /// # Errors
+    /// `NotFirst` when there are people.
+    pub fn first_owner_link(&self, by: &Terminal, now: Moment) -> Result<LinkCode, AccessError> {
+        if self.has_people()? {
+            return Err(AccessError::NotFirst);
+        }
+        let code = self.link(None, None, now.after(RESET_FOR))?;
+        self.record(now, by.text(), What::SetupLink, "the first owner")?;
+        Ok(code)
+    }
+
+    /// A reset link for somebody who is locked out, made in the terminal of the machine.
+    ///
+    /// # Errors
+    /// `NotFound` when nobody has this name.
+    pub fn reset_link(
+        &self,
+        by: &Terminal,
+        name: &Name,
+        now: Moment,
+    ) -> Result<LinkCode, AccessError> {
+        let person = self
+            .one(
+                "SELECT number FROM people WHERE name = ?1",
+                [name.text()],
+                |row| row.get(0),
+            )?
+            .ok_or(AccessError::NotFound)?;
+        let code = self.link(Some(person), None, now.after(RESET_FOR))?;
+        self.record(now, by.text(), What::LinkMade, name.text())?;
+        Ok(code)
+    }
+
+    /// Invites somebody with a role that the one who asks may give.
+    ///
+    /// # Errors
+    /// Why it is refused.
+    pub fn invite(
+        &self,
+        by: SessionId,
+        name: &Name,
+        role: Role,
+        now: Moment,
+    ) -> Result<Invited, AccessError> {
+        let asker = self.important(by, Role::Admin, now)?;
+        if !asker.role.manages(role) {
+            return Err(AccessError::NotAllowed);
+        }
+        let added = self.run(
+            "INSERT INTO people (name, role) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
+            params![name.text(), role],
+        )?;
+        if added == 0 {
+            return Err(AccessError::NameTaken);
+        }
+        let person = PersonId(self.added());
+        let code = self.link(Some(person), Some(asker.id), now.after(INVITATION_FOR))?;
+        let about = format!("{name} as {role}");
+        self.record(now, &asker.name, What::Invited, &about)?;
+        Ok(Invited { person, code })
+    }
+
+    /// A new link for somebody: a reset, or another invitation for who never used theirs. Nothing
+    /// changes for them until they use it.
+    ///
+    /// # Errors
+    /// Why it is refused.
+    pub fn new_link(
+        &self,
+        by: SessionId,
+        person: PersonId,
+        now: Moment,
+    ) -> Result<LinkCode, AccessError> {
+        let (asker, other) = self.about(by, person, now)?;
+        let lasts = if other.invited {
+            INVITATION_FOR
+        } else {
+            RESET_FOR
+        };
+        let code = self.link(Some(person), Some(asker.id), now.after(lasts))?;
+        self.record(now, &asker.name, What::LinkMade, &other.name)?;
+        Ok(code)
+    }
+}
+
+impl Store {
+    /// Whether anybody is there yet; the page shows another sign-in when not.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn has_people(&self) -> Result<bool, StoreError> {
+        Ok(self
+            .read_one("SELECT 1 FROM people", [], |_| Ok(()))?
+            .is_some())
+    }
+
+    /// Makes the first owner with the code of the link, and signs them in. Blocks the thread.
+    ///
+    /// # Errors
+    /// `Link` when the code does not work, or `Busy`.
+    pub fn first_owner(
+        &mut self,
+        gate: &Gate,
+        code: &LinkCode,
+        name: &Name,
+        password: &NewPassword,
+        now: Moment,
+    ) -> Result<SessionStart, AccessError> {
+        let turn = gate.enter()?;
+        // Looked at first, so that nothing is computed for a code that does not work.
+        self.change(|change| match change.working(code, now)?.person {
+            None => Ok::<_, AccessError>(()),
+            Some(_) => Err(AccessError::Link),
+        })?;
+        let hashed = turn.hash(password)?;
+        drop(turn);
+        self.change(|change| {
+            if change.working(code, now)?.person.is_some() {
+                return Err(AccessError::Link);
+            }
+            change.run(
+                "INSERT INTO people (name, role) VALUES (?1, ?2)",
+                params![name.text(), Role::Owner],
+            )?;
+            let person = PersonId(change.added());
+            change.set_password(person, &hashed)?;
+            change.run("DELETE FROM links", [])?;
+            change.record(now, name.text(), What::FirstOwner, name.text())?;
+            change.begin_session(person, None, now)
+        })
+    }
+
+    /// Sets the password of the person of an invitation or a reset. Their authenticator app, all
+    /// their sessions, keys and links end with it. Answers with their name. Blocks the thread.
+    ///
+    /// # Errors
+    /// `Link` when the code does not work, or `Busy`.
+    pub fn use_link(
+        &mut self,
+        gate: &Gate,
+        code: &LinkCode,
+        password: &NewPassword,
+        now: Moment,
+    ) -> Result<String, AccessError> {
+        let turn = gate.enter()?;
+        self.change(|change| match change.working(code, now)?.person {
+            Some(_) => Ok::<_, AccessError>(()),
+            None => Err(AccessError::Link),
+        })?;
+        let hashed = turn.hash(password)?;
+        drop(turn);
+        self.change(|change| {
+            let link = change.working(code, now)?;
+            let (Some(person), Some(name)) = (link.person, link.look.name) else {
+                return Err(AccessError::Link);
+            };
+            change.set_password(person, &hashed)?;
+            change.run(
+                "UPDATE people SET authenticator = NULL, authenticator_new = NULL WHERE number = ?1",
+                [person],
+            )?;
+            for table in ["sessions", "keys", "devices", "links"] {
+                change.run(&format!("DELETE FROM {table} WHERE person = ?1"), [person])?;
+            }
+            change.run("DELETE FROM tries WHERE name = ?1", [&name])?;
+            change.record(now, &name, What::LinkUsed, &name)?;
+            Ok(name)
+        })
+    }
+}

@@ -230,3 +230,24 @@ fn the_page_shows_the_list_where_there_is_no_settings_file() {
     assert!(!shown.contains("gone dev"), "{shown}");
     assert!(told.contains("not shown: number 1 gone dev"), "{told}");
 }
+
+#[test]
+fn what_a_terminal_does_to_the_list_is_in_the_activity_by_the_user_of_the_system() {
+    use orcargo::people::Role;
+    use orcargo::store::{Store, What};
+
+    let machine = Machine::new("activity");
+    let folder = machine.stack("shop", "shop");
+    let shop = format!("{}:dev", folder.display());
+    assert_eq!(machine.run(&["stacks", "add", &shop]).0, 0);
+    assert_eq!(machine.run(&["stacks", "remove", "shop"]).0, 0);
+    let store = Store::create(&machine.0.join("data")).unwrap();
+    let entries = store.activity(Role::Viewer, None, 10).unwrap();
+    let what: Vec<_> = entries.iter().map(|entry| entry.what).collect();
+    assert_eq!(what, [What::StackRemoved, What::StackAdded]);
+    for entry in &entries {
+        assert!(entry.by.starts_with("terminal: "), "{}", entry.by);
+        assert_eq!(entry.about, "1: shop dev");
+        assert!(entry.at.0 > 1_700_000_000);
+    }
+}
