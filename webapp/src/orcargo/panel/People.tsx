@@ -4,7 +4,7 @@ import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
 import { send } from "../api";
 import s from "../page.module.css";
-import { Button, Copy, moment, Window } from "../parts";
+import { Button, Copy, moment, toScreen, Window } from "../parts";
 import { useLook } from "../useLook";
 import { ActWindow } from "./ActWindow";
 import { Field } from "./fields";
@@ -224,6 +224,7 @@ export function People({ me }: { me: Me }) {
           work={async () => {
             await send(`people/${act.person.id}`, "DELETE");
             done();
+            toScreen();
           }}
         >
           <p>

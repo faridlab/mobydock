@@ -57,17 +57,21 @@ export function NewPasswordFields({
   again,
   onAgain,
   label = "Password",
+  first,
 }: {
   value: string;
   onChange: (value: string) => void;
   again: string;
   onAgain: (value: string) => void;
   label?: string;
+  /** The keyboard starts here: there is nothing to fill in before it. */
+  first?: boolean;
 }) {
   return (
     <>
       <Field
         label={label}
+        autoFocus={first}
         type="password"
         value={value}
         onChange={(event) => onChange(event.target.value)}

@@ -289,6 +289,21 @@ describe("a link", () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain("abc");
   });
 
+  it("starts at the password, and after it at the screen", async () => {
+    server["POST link/look"] = { kind: "invitation", name: "olga", role: "operator" };
+    server["POST link"] = { token: "s2", device: "d2" };
+    history.replaceState(null, "", "/#link=c0de");
+    takeCode();
+    render(<Root />);
+    const password = await screen.findByLabelText("Password");
+    expect(document.activeElement).toBe(password);
+    type("Password", "a passphrase of words");
+    type("Password, once more", "a passphrase of words");
+    click("Save and sign in");
+    await screen.findByRole("heading", { name: "Stacks" });
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
   it("lets an invited person choose a password, twice the same", async () => {
     server["POST link/look"] = { kind: "invitation", name: "vic", role: "viewer" };
     server["POST link"] = { token: "s2", device: "d2" };

@@ -519,7 +519,9 @@
   .menu[data-open] {
     display: flex;
   }
+  /* As wide as the screen, also when what is on it is short. */
   .content {
+    margin: 0;
     padding: 20px 14px 40px;
   }
   .note {
@@ -580,11 +582,22 @@
 .row .actions.narrow {
   display: none;
 }
+/* A card with words and a button under them. */
+.said {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
 @media (max-width: 719px) {
   .row .actions.wide {
     display: none;
   }
   .row .actions.narrow {
     display: flex;
+  }
+  .page .empty,
+  .content .empty {
+    padding-inline: 16px;
   }
 }

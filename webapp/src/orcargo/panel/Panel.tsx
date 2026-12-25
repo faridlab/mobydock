@@ -22,6 +22,8 @@ export function Panel({ setup }: { setup: boolean }) {
   const [token, setToken] = useState(sessionToken);
   const [ended, setEnded] = useState(false);
   const [first, setFirst] = useState(setup);
+  // Whether the screens follow a form of this page, not a load of it.
+  const [entered, setEntered] = useState(false);
 
   // Another tab signed in or out.
   useEffect(() => {
@@ -43,6 +45,7 @@ export function Panel({ setup }: { setup: boolean }) {
   const enter = () => {
     setEnded(false);
     setFirst(false);
+    setEntered(true);
     setToken(sessionToken());
   };
 
@@ -64,6 +67,7 @@ export function Panel({ setup }: { setup: boolean }) {
   }
   return (
     <Signed
+      entered={entered}
       onOut={() => {
         setEnded(false);
         setToken("");
@@ -74,7 +78,7 @@ export function Panel({ setup }: { setup: boolean }) {
 
 export type SignOut = () => Promise<void>;
 
-function Signed({ onOut }: { onOut: () => void }) {
+function Signed({ entered, onOut }: { entered: boolean; onOut: () => void }) {
   const me = useLook(() => send<Me>("me", "GET"), ME_EVERY);
   const [asking, setAsking] = useState(false);
   const waiting = useRef<{ done: () => void; no: (why: Error) => void }[]>([]);
@@ -124,7 +128,7 @@ function Signed({ onOut }: { onOut: () => void }) {
         <SetUp me={who} onDone={me.again} onSignOut={signOut} />
       ) : (
         // Keyed by the person, so that nothing of one is shown to the next.
-        <Shell key={who.id} me={who} meChanged={me.again} onSignOut={signOut} />
+        <Shell key={who.id} me={who} entered={entered} meChanged={me.again} onSignOut={signOut} />
       )}
       {asking ? (
         <ConfirmWindow

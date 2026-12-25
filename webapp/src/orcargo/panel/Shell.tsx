@@ -31,10 +31,13 @@ const TITLES: Record<Route["screen"], string> = {
 /** The menu and the screen that it is at. */
 export function Shell({
   me,
+  entered,
   meChanged,
   onSignOut,
 }: {
   me: Me;
+  /** The person just signed in: the form that had the keyboard is gone. */
+  entered: boolean;
   meChanged: () => void;
   onSignOut: SignOut;
 }) {
@@ -57,11 +60,11 @@ export function Shell({
   useEffect(() => {
     setMenu(false);
     if (at !== "stack") document.title = `${TITLES[at]} · Orcargo`;
-    if (first.current) first.current = false;
-    else main.current?.focus();
+    if (!first.current || entered) main.current?.focus();
+    first.current = false;
     // The number too: from one stack to another is a new screen.
     void place;
-  }, [place, at]);
+  }, [place, at, entered]);
 
   let screen: ReactNode;
   if ((route.screen === "people" || route.screen === "settings") && !admin) {

@@ -3,7 +3,7 @@ import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
 import { send } from "../api";
 import s from "../page.module.css";
-import { Button, Copy, moment, Window } from "../parts";
+import { Button, Copy, moment, toScreen, Window } from "../parts";
 import { useLook } from "../useLook";
 import { ActWindow } from "./ActWindow";
 import { Authenticator } from "./Authenticator";
@@ -152,6 +152,7 @@ function Sessions({ me, onChanged }: { me: Me; onChanged: () => void }) {
             await send("me/sessions", "DELETE");
             setAsking(false);
             onChanged();
+            toScreen();
           }}
         >
           <p>This browser stays signed in. Every other one has to sign in again.</p>
@@ -242,6 +243,7 @@ function Keys({
             await send(`keys/${ending.id}`, "DELETE");
             setEnding(null);
             onChanged();
+            toScreen();
           }}
         >
           <p>Programs that use it get no answer any more. It cannot be brought back.</p>

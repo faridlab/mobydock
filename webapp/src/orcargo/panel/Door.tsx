@@ -270,6 +270,7 @@ export function Arrive({
           onChange={setPassword}
           again={again}
           onAgain={setAgain}
+          first={!first}
         />
         <Busy is={busy} />
         <Problem state={sending} />

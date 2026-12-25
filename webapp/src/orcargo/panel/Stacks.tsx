@@ -135,29 +135,31 @@ function TakeOff({ stack, onDone }: { stack: Stack; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <Card title="Take off the list">
-      <p>
-        The stack leaves this page and its alerts stop. Nothing of the stack is touched: its
-        containers, files and data stay as they are, and <code>orcargo stacks add</code> puts it
-        back.
-      </p>
-      <div className={s.actions}>
-        <Button onClick={() => setOpen(true)}>Take off the list…</Button>
+      <div className={s.said}>
+        <p>
+          The stack leaves this page and its alerts stop. Nothing of the stack is touched: its
+          containers, files and data stay as they are, and <code>orcargo stacks add</code> puts it
+          back.
+        </p>
+        <div className={s.actions}>
+          <Button onClick={() => setOpen(true)}>Take off the list…</Button>
+        </div>
+        {open ? (
+          <ActWindow
+            title={`Take ${stack.name}, ${stack.environment} off the list?`}
+            yes="Take it off"
+            danger
+            onClose={() => setOpen(false)}
+            work={async () => {
+              await send(`stacks/${stack.number}`, "DELETE");
+              setOpen(false);
+              onDone();
+            }}
+          >
+            <p>Nothing of the stack is touched.</p>
+          </ActWindow>
+        ) : null}
       </div>
-      {open ? (
-        <ActWindow
-          title={`Take ${stack.name}, ${stack.environment} off the list?`}
-          yes="Take it off"
-          danger
-          onClose={() => setOpen(false)}
-          work={async () => {
-            await send(`stacks/${stack.number}`, "DELETE");
-            setOpen(false);
-            onDone();
-          }}
-        >
-          <p>Nothing of the stack is touched.</p>
-        </ActWindow>
-      ) : null}
     </Card>
   );
 }
