@@ -1,7 +1,6 @@
 //! `/api/v1/`: what the page asks and orders. The [`Panel`] knows the addresses about stacks, and
 //! [`crate::accounts`] those about people.
 
-use std::any::Any;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
@@ -10,21 +9,21 @@ use axum::http::header::{HeaderValue, RETRY_AFTER};
 use axum::http::{Method, Response, StatusCode, Uri};
 use axum::routing::any;
 use axum::Router;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, TryAcquireError};
 
 use super::entry::{busy, refused, text, Known, PLAIN};
 use super::rules::Endpoint;
-use super::server::Place;
+use super::server::{Held, Slot};
 use crate::accounts::{self, Accounts};
 use crate::asker::{without_other_names, Asker, Caller};
 use crate::machine::Machine;
-use crate::panel::{Ask, Panel, Refusal};
+use crate::panel::{refuse, Ask, Panel, Refusal};
 
 const BASE: &str = "/api/v1/";
 
 /// How many strangers' requests of one kind are in work at a time. Such work goes on when its
-/// connection is closed, so it holds none of the places of the server: a stranger who connects again
-/// and again cannot take the places that are kept for who is signed in. A request that brings a
+/// connection is closed, so it takes none of the places of who is signed in: a stranger who connects
+/// again and again cannot take them. A request that brings a
 /// link that waits, or comes from a browser that signed in before, is not a stranger's.
 const FOR_STRANGERS: usize = 8;
 
@@ -53,8 +52,9 @@ struct Served<M> {
 }
 
 impl<M> Served<M> {
-    /// What a request of a stranger holds while it is in work; nothing when there is no room.
-    fn room_for(&self, endpoint: Endpoint) -> Option<Box<dyn Any + Send>> {
+    /// What a request of a stranger holds while it is in work, which is nothing when it costs
+    /// nothing; an error when there is no room.
+    fn room_for(&self, endpoint: Endpoint) -> Result<Option<Held>, TryAcquireError> {
         let kind = match endpoint {
             // Answered from memory once there are people.
             Endpoint::Hello
@@ -63,14 +63,13 @@ impl<M> Served<M> {
                     .as_ref()
                     .is_none_or(|accounts| accounts.knows_of_people()) =>
             {
-                return Some(Box::new(()))
+                return Ok(None)
             }
             Endpoint::Hello => &self.strangers.hello,
             Endpoint::SignIn => &self.strangers.sign_in,
             _ => &self.strangers.links,
         };
-        let permit = kind.clone().try_acquire_owned().ok()?;
-        Some(Box::new(permit))
+        Ok(Some(Arc::new(kind.clone().try_acquire_owned()?)))
     }
 }
 
@@ -96,7 +95,7 @@ where
 )]
 async fn ask<M>(
     State(served): State<Arc<Served<M>>>,
-    Extension(place): Extension<Place>,
+    Extension(slot): Extension<Slot>,
     Extension(endpoint): Extension<Endpoint>,
     caller: Option<Extension<Caller>>,
     known: Option<Extension<Arc<Known>>>,
@@ -120,14 +119,17 @@ where
         );
     }
     let caller = caller.map(|Extension(caller)| caller);
-    // Held for as long as the work runs, also when the browser left.
-    let held: Box<dyn Any + Send> = match known {
-        Some(Extension(known)) => Box::new((place, known)),
+    // Held for as long as the work runs, also when the browser left, and until the answer is written.
+    let held: Option<Held> = match known {
+        Some(Extension(known)) => Some(known),
         None => match served.room_for(endpoint) {
-            Some(held) => held,
-            None => return busy("too many are asking at this moment; try again"),
+            Ok(held) => held,
+            Err(_) => return busy("too many are asking at this moment; try again"),
         },
     };
+    if let Some(held) = &held {
+        slot.hold(held.clone());
+    }
     let key_of = match &caller {
         Some(Caller {
             asker: Asker::Key { person_id, .. },
@@ -140,7 +142,7 @@ where
         let _held = held;
         let path = uri.path().strip_prefix(BASE).unwrap_or_default();
         let query = uri.query().unwrap_or_default();
-        match (endpoint, &caller) {
+        let answer = match (endpoint, &caller) {
             (Endpoint::Stacks, Some(caller)) => served.panel.answer(Ask {
                 caller,
                 method: method.as_str(),
@@ -158,13 +160,15 @@ where
                     body: &body,
                 },
             ),
+        };
+        // Also here: a large answer must not hold up the thread of the server.
+        match key_of {
+            Some(own) => answer.and_then(|json| for_key(&json, own)),
+            None => answer,
         }
     });
     match work.await {
-        Ok(Ok(json)) => match key_of {
-            Some(own) => for_key(&json, own),
-            None => text(StatusCode::OK, "application/json", json),
-        },
+        Ok(Ok(json)) => text(StatusCode::OK, "application/json", json),
         Ok(Err(refusal)) => answer(refusal),
         // It panicked; what it says may hold a value of a setting, so it is not passed on.
         Err(_) => refused(StatusCode::INTERNAL_SERVER_ERROR),
@@ -172,12 +176,11 @@ where
 }
 
 /// An answer for a key, without the names of others.
-fn for_key(json: &str, own: i64) -> Response<Body> {
-    let Ok(mut value) = serde_json::from_str(json) else {
-        return refused(StatusCode::INTERNAL_SERVER_ERROR);
-    };
+fn for_key(json: &str, own: i64) -> Result<String, Refusal> {
+    let mut value = serde_json::from_str(json)
+        .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     without_other_names(&mut value, own);
-    text(StatusCode::OK, "application/json", value.to_string())
+    Ok(value.to_string())
 }
 
 fn answer(refusal: Refusal) -> Response<Body> {

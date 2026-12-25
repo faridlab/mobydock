@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orcargo::lock;
 use orcargo::people::Moment;
+use orcargo::store::DATABASE;
 use orcargo::store::{self, Store};
 use serde_json::{json, Value};
 
@@ -258,6 +259,56 @@ fn a_second_panel_on_the_same_data_folder_is_refused_and_ends_no_session() {
     assert_eq!(lock::panel_port(&data.0).unwrap(), Some(serving.port));
     serving.end();
     assert_eq!(lock::panel_port(&data.0).unwrap(), None);
+}
+
+#[test]
+fn a_panel_is_refused_before_the_database_is_touched() {
+    let data = Data::new("untouched");
+    Store::make_folder(&data.0).unwrap();
+    let _held = lock::panel(&data.0, 7410).unwrap();
+    let child = data
+        .program(&["serve", "--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let done = ended(child);
+    let errors = String::from_utf8(done.stderr).unwrap();
+    assert!(errors.contains("already runs"), "{errors}");
+    assert!(!data.0.join(DATABASE).exists());
+}
+
+#[test]
+fn a_panel_that_stops_is_not_found_from_the_moment_its_port_closes() {
+    let data = Data::new("stops");
+    let mut serving = Serving::start(&data);
+    let database = rusqlite::Connection::open(data.0.join(DATABASE)).unwrap();
+    database.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // A request whose work waits for the database, so that the program ends late.
+    let body = json!({ "name": "ann", "password": PASSWORD }).to_string();
+    let mut waits = TcpStream::connect(("127.0.0.1", serving.port)).unwrap();
+    write!(
+        waits,
+        "POST /api/v1/session HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let stop = Command::new("kill")
+        .arg(serving.child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(stop.success());
+    let limit = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", serving.port)).is_ok() {
+        assert!(Instant::now() < limit);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(serving.child.try_wait().unwrap(), None, "it ended already");
+    assert_eq!(lock::panel_port(&data.0).unwrap(), None);
+    // It still holds the folder: no second panel beside it.
+    assert!(lock::panel(&data.0, 7410).is_err());
 }
 
 #[test]

@@ -175,6 +175,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
         reread: Duration::from_secs(1),
         launch: Box::new(|_, _, _, _| unreachable!()),
         port,
+        stopping: Box::new(|| {}),
         accounts: Some(accounts.clone()),
     };
     let (ended, end) = mpsc::channel();

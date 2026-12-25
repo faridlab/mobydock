@@ -20,7 +20,9 @@ break something, and says so here.
   is required. Each role sees only what it may do, and a viewer reads no logs. It works on a phone, and an address inside it
   stays after a reload. `orcargo web` shows the same page with its key as before.
 - One `serve` for one data folder: a second one is refused. A person, with all their sessions and keys, has at most 8 requests
-  in work at a time, and a flood from strangers does not keep out who is signed in or has a link.
+  in work at a time, 4 of them by keys, and a flood from strangers does not keep out who is signed in or has a link.
+- `web` and `serve` let many connections wait without holding a place, so idle ones no longer keep out who has the key.
+- The page's history comes 50 changes at a time, and a change shows the newest 256 KiB of its lines.
 - `web` makes a new key at every start. Open the new link after a restart; `~/.config/orcargo/web.key` holds the current one.
 - A stack of the list that cannot be used is now shown on the page with why, not left out.
 - Every change writes down who asked for it: the name of your system user in a terminal, "web key" from the page. `history --json`

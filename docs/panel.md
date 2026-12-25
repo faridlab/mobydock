@@ -62,7 +62,9 @@ Both are the same server and the same rules. They differ in one part: what answe
   make one owner. A link is shown in a terminal and nowhere else: when the output is a pipe, a file or a service's log, the
   command refuses before it changes anything, and `serve` only says which command to run. Over SSH that is `ssh -t`.
 - **The terminal finds the panel by what it holds.** For as long as it runs, `serve` holds a lock on `serve.lock` in the data
-  folder, taken after its port is open, and writes that port in it. Only the panel's user can write there, so nothing else can
+  folder, taken after its port is open and before the database is opened, and writes that port in it. When it is told to stop, it
+  empties the file before its port closes, and keeps the lock until it ends. The file is opened only as a regular file, never
+  through a link. Only the panel's user can write there, so nothing else can
   claim to be the panel. `orcargo setup-link` and `reset-password` read the port from it and need no connection, so they work
   also while the panel is flooded. When nothing holds the lock, the panel does not run and no link is made. So they run as the
   panel's user, with its data folder. A second `serve` on the same folder is refused before it ends a session.
@@ -85,23 +87,29 @@ Both are the same server and the same rules. They differ in one part: what answe
   its person in all the same. A flood of sign-ins with invented names can hold out every browser that never signed in, for all
   names, and a flood of `POST setup` or `POST link` with made-up codes and names can delay who uses a real link; a browser that
   signed in before and who is signed in are not held out by either. Four people or more who misuse their access together can
-  fill all 32 places. A connection of a stranger can be dropped before its request was read, to make room, so a page tries again.
-  Connections that come faster than the panel takes them wait in a queue of the system (128 on a Mac); when that is full, the
-  system drops a connection before the panel sees it. Measured on a Mac: with 120 connections that flood every address at once,
-  who is signed in got all of 25 answers; with 240, about one in three.
+  fill all 32 places. A stranger's connection can be dropped before its request was read, when 256 newer ones came in between,
+  so a page tries again. Measured on a Mac with up to 320 connections that flood: who is signed in got every answer. A far
+  larger flood can still keep a connection out, in the program or in the queue of the system (128 on a Mac).
   A limit for each address belongs in the proxy in front, when there is one.
 - **Names do not leak.** A name that does not exist costs the same time and follows the same rules.
 - **Sign-in cannot stop the panel.** Two passwords are computed at the same time and four may wait; more get `503`. A stranger (no
   session, known browser or working link) gets at most one of the two and two of the four, so strangers cannot fill what the others
   need. One person holds at most two places, however many sessions and browsers they use. The panel decides who is a stranger from
   what it checked itself.
-- **Places.** Of the 32 requests at a time, eight are kept for those who are not strangers. One person, with all their sessions and
-  keys together, holds at most 8, until the work ends and not only the connection; more get `429`. Strangers never have more than
-  24 connections: a new one makes room by dropping the one that waited longest (never one that came less than 20 ms ago), and
-  when all are being looked up, it waits.
-  What strangers ask for runs at most eight at a time, apart for `hello`, signing in and links, so that a flood of one does not
-  stop the others; `hello` needs none of them once there are people. A request with a link that waits, or from a browser that
-  signed in before, is not one of them.
+- **A connection is not work.** Up to 256 connections may wait: still sending, being looked up, or refused. When there is no
+  room, the one that waited longest is closed; taking connections never waits for anything else. Each has five seconds to send
+  its request. The program raises its limit of open files to 1024, as far as the system lets it, and keeps the room at a quarter
+  of that limit, so at the 256 files that a Mac gives a program by itself it is 64.
+- **Places.** A request takes one of 32 places only when it is all here and it is known who asks. One person, with all their
+  sessions and keys together, holds at most 8, and their keys at most 4 of those, so that a key in wrong hands leaves them room.
+  A place is held until the work has ended and the answer is written or given up; more get `429`.
+  What strangers ask for takes none of the 32. It runs at most eight at a time, apart for `hello`, signing in and links, so that
+  a flood of one does not stop the others; `hello` needs none of them once there are people. A request with a link that waits,
+  or from a browser that signed in before, is not one of them. Four callers are looked up at a time, as each opens the database.
+- **A stack that hangs** has at most four requests in work that ask its programs (status, check, usage, logs), two of one
+  person. Reading its files, ordering a change and answering a question are not held up by them.
+- **A large answer comes in parts.** The history holds the newest 50 changes and says what to ask for the older ones; a change
+  holds the newest 256 KiB of what it showed and says how many lines it left out.
 - **A look that fails is not a refusal.** When the database cannot say who asks, the answer is `503`, so that a page keeps its
   session.
 - **No other website can send anything.** Everything that changes needs `Content-Type: application/json`, and an `Origin`, when there is

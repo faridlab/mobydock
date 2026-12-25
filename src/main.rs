@@ -483,9 +483,11 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
         let (listener, port) = listen(port)?;
         (listener, port, serve::Port::Own)
     };
-    // One panel for a data folder. Held until this program ends, and taken before anything is changed.
+    // One panel for a data folder, held until this program ends. Taken before the database is
+    // opened, so that a second one, maybe newer, changes nothing in it.
+    Store::make_folder(&data)?;
+    let alone = Arc::new(lock::panel(&data, port)?);
     Store::create(&data)?;
-    let _alone = lock::panel(&data, port)?;
     // What a panic says may hold a value of a setting, so only its place is written.
     std::panic::set_hook(Box::new(|panic| {
         let place = panic
@@ -508,6 +510,14 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
         launch: launcher(true)?,
         accounts: Some(accounts.clone()),
         port: from,
+        stopping: Box::new({
+            let alone = alone.clone();
+            move || {
+                if let Err(error) = alone.retire() {
+                    eprintln!("orcargo: {error}");
+                }
+            }
+        }),
     };
     serve::run(listener, accounts, options, machine).context("the panel stopped")?;
     Ok(ExitCode::SUCCESS)

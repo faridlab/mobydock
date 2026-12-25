@@ -38,13 +38,19 @@ pub const PORT: u16 = 7410;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// The largest request that is read, headers included. The page sends far less.
 const LARGEST: usize = 16 * 1024;
-/// How many requests are answered at the same time. Without an end to it, a program that only opens
-/// connections would take the file handles that a running update needs.
+/// How many requests are in work at the same time, for those we know. Without an end to it, a program
+/// that only asks would take the file handles that a running update needs.
 const MOST: usize = 32;
 /// How many of the [`MOST`] one person may hold, with all their keys and sessions together.
 const OF_ONE_PERSON: usize = 8;
-/// How many of those may be callers without the key, so that the rest stays free for the others.
-const STRANGERS: usize = 24;
+/// How many of those all keys of one person may hold, so that a key in wrong hands leaves them room.
+const OF_ONE_PERSONS_KEYS: usize = 4;
+/// How many callers are looked up at the same time; each opens the database.
+const LOOKUPS: usize = 4;
+/// The open files the program asks the system for.
+const FILES: u64 = 1024;
+/// The most connections that wait to be read.
+const MOST_WAITING: usize = 256;
 
 /// Listens on this machine only; no setting can open it to the network.
 ///
@@ -110,13 +116,16 @@ impl Identity for Key {
     }
 }
 
+/// What runs when the server is told to stop, while its port is still open.
+pub(crate) type Stopping = Box<dyn FnOnce() + Send>;
+
 /// When the server ends.
-#[derive(Debug)]
 pub(crate) enum Until {
     /// When the program is killed.
     Killed,
-    /// At `SIGTERM` or `SIGINT`, after which the caller goes on.
-    Signal,
+    /// At `SIGTERM` or `SIGINT`, after which the caller goes on. What is given runs before the port
+    /// closes.
+    Signal(Stopping),
     /// When a test says so, or forgets the server.
     #[cfg(test)]
     Told(tokio::sync::oneshot::Receiver<()>),
@@ -126,9 +135,10 @@ impl Until {
     fn signals(self) -> io::Result<Stop> {
         Ok(match self {
             Self::Killed => Stop::Never,
-            Self::Signal => Stop::Signals(
+            Self::Signal(stopping) => Stop::Signals(
                 signal(SignalKind::terminate())?,
                 signal(SignalKind::interrupt())?,
+                stopping,
             ),
             #[cfg(test)]
             Self::Told(told) => Stop::Told(told),
@@ -139,21 +149,28 @@ impl Until {
 /// What the server waits for to end.
 pub(crate) enum Stop {
     Never,
-    Signals(Signal, Signal),
+    Signals(Signal, Signal, Stopping),
     #[cfg(test)]
     Told(tokio::sync::oneshot::Receiver<()>),
 }
 
 impl Stop {
-    async fn wait(self) {
+    /// Waits for the end; what is returned is run before the port closes.
+    async fn wait(self) -> Stopping {
         match self {
             Self::Never => std::future::pending().await,
-            Self::Signals(mut terminate, mut interrupt) => tokio::select! {
-                _ = terminate.recv() => {}
-                _ = interrupt.recv() => {}
-            },
+            Self::Signals(mut terminate, mut interrupt, stopping) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+                stopping
+            }
             #[cfg(test)]
-            Self::Told(told) => drop(told.await),
+            Self::Told(told) => {
+                drop(told.await);
+                Box::new(|| {})
+            }
         }
     }
 }
@@ -196,12 +213,18 @@ pub(crate) fn serve_until_signal<M>(
     panel: Arc<Panel<M>>,
     identity: impl Identity,
     accounts: Option<Arc<Accounts>>,
+    stopping: Stopping,
 ) -> io::Result<()>
 where
     M: Machine + Send + Sync + 'static,
 {
     let router = api::router(panel, accounts);
-    server::run(listener, Arc::new(identity), router, Until::Signal)
+    server::run(
+        listener,
+        Arc::new(identity),
+        router,
+        Until::Signal(stopping),
+    )
 }
 
 #[cfg(test)]

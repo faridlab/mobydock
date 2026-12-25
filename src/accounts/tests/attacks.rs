@@ -1,6 +1,7 @@
 //! What a stranger, or somebody with a little access, tries against a running panel: to keep others
 //! out, or to learn more than they may. Asked over real connections only.
 
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::net::TcpStream;
 use std::time::Duration;
@@ -8,18 +9,44 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{Member, World, PASSWORD};
-use crate::asker::Role::{Admin, Operator, Viewer};
+use crate::asker::Role::{Admin, Operator};
 
-/// Sends the head of a request and one byte of the body it announces, and leaves it open.
-fn half_sent(world: &World, bearer: &str) -> TcpStream {
+/// Asks for a large answer and reads none of it, so that the server cannot finish writing it.
+fn unread(world: &World, bearer: &str) -> TcpStream {
+    // One after the other, so that the work of each is over before the next comes.
+    std::thread::sleep(Duration::from_millis(100));
     let mut stream = TcpStream::connect(("127.0.0.1", world.server.port)).unwrap();
+    // So that the system keeps little of the answer for it.
+    rustix::net::sockopt::set_socket_recv_buffer_size(&stream, 4096).unwrap();
     write!(
         stream,
-        "GET /api/v1/stacks HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\n\
-         Content-Length: 100\r\n\r\n{{"
+        "GET /api/v1/stacks/0/history HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+         Authorization: Bearer {bearer}\r\n\r\n"
     )
     .unwrap();
     stream
+}
+
+/// A history whose newest changes are far larger together than what the system keeps for a
+/// connection.
+fn large_history(world: &World) {
+    let message = "x".repeat(200 * 1024);
+    let mut text = String::new();
+    for time in 0..60 {
+        writeln!(
+            text,
+            r#"{{"event":"started","time":{time},"kind":"update","from":"1.0","to":"1.1","first":{time},"before":null}}"#
+        )
+        .unwrap();
+        writeln!(
+            text,
+            r#"{{"event":"finished","time":{time},"ending":"failed","message":"{message}"}}"#
+        )
+        .unwrap();
+    }
+    let folder = world.folder.0.join(".orcargo/dev");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("history.jsonl"), text).unwrap();
 }
 
 /// Sends a whole request and does not wait for the answer.
@@ -48,35 +75,72 @@ fn a_moment() {
 }
 
 #[test]
-fn one_person_holds_no_more_than_8_places_with_all_their_keys_and_sessions() {
+fn one_person_holds_8_places_until_the_answers_are_written_and_their_keys_4_of_them() {
     let world = World::empty();
     let ann = world.owner("ann");
-    let vic = world.add(&ann, "vic", Operator);
     let bob = world.add(&ann, "bob", Admin);
-    let (key, _) = world.key(&vic, Viewer);
-    let (other, _) = world.key(&vic, Viewer);
-    let held: Vec<TcpStream> = (0..34)
-        .map(|number| {
-            // One after the other, so that each is looked up before the next comes.
-            std::thread::sleep(Duration::from_millis(10));
-            half_sent(&world, if number % 2 == 0 { &key } else { &other })
-        })
+    let (key, _) = world.key(&ann, Operator);
+    let (other, _) = world.key(&ann, Operator);
+    large_history(&world);
+    // All keys of one person together.
+    let by_keys: Vec<TcpStream> = (0..4)
+        .map(|number| unread(&world, if number % 2 == 0 { &key } else { &other }))
         .collect();
     a_moment();
-    for who in [&ann, &bob] {
-        assert_eq!(
-            world.send("GET", "me", Some(&who.token), "").status,
-            200,
-            "others are served"
-        );
-    }
-    // The person themselves, also signed in, is told to wait.
-    let refused = world.send("GET", "me", Some(&vic.token), "");
+    let refused = world.send("GET", "stacks", Some(&other), "");
     assert_eq!(refused.status, 429, "{}", refused.body);
     assert_eq!(refused.retry_after(), Some(1));
-    drop(held);
+    // Who is signed in as that person still has the rest.
+    assert_eq!(world.send("GET", "me", Some(&ann.token), "").status, 200);
+    let by_session: Vec<TcpStream> = (0..4).map(|_| unread(&world, &ann.token)).collect();
     a_moment();
-    assert_eq!(world.send("GET", "me", Some(&vic.token), "").status, 200);
+    let refused = world.send("GET", "me", Some(&ann.token), "");
+    assert_eq!(refused.status, 429, "{}", refused.body);
+    // Others are served.
+    assert_eq!(world.send("GET", "me", Some(&bob.token), "").status, 200);
+    drop((by_keys, by_session));
+    a_moment();
+    assert_eq!(world.send("GET", "me", Some(&ann.token), "").status, 200);
+}
+
+#[test]
+fn the_history_and_what_a_change_showed_are_answered_in_parts() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    large_history(&world);
+    let page = world
+        .send("GET", "stacks/0/history", Some(&ann.token), "")
+        .json();
+    let attempts = page["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 50);
+    assert_eq!(
+        (
+            &attempts[0]["started"],
+            &attempts[49]["started"],
+            &page["next"]
+        ),
+        (&json!(10), &json!(59), &json!(10))
+    );
+    let older = world
+        .send("GET", "stacks/0/history?before=10", Some(&ann.token), "")
+        .json();
+    assert_eq!(older["attempts"].as_array().unwrap().len(), 10);
+    assert_eq!(older["next"], Value::Null);
+
+    std::fs::create_dir_all(world.folder.0.join(".orcargo/dev/jobs")).unwrap();
+    let mut text = concat!(r#"{"event":"started","time":7,"title":"Restart"}"#, "\n").to_owned();
+    for number in 0..100 {
+        let line = format!("{number:03}{}", "x".repeat(10 * 1024));
+        writeln!(text, r#"{{"event":"line","text":"{line}"}}"#).unwrap();
+    }
+    std::fs::write(world.folder.0.join(".orcargo/dev/jobs/1.jsonl"), text).unwrap();
+    let reply = world.send("GET", "stacks/0/job?id=1", Some(&ann.token), "");
+    let job = reply.json();
+    let lines = job["lines"].as_array().unwrap();
+    assert!(reply.body.len() < 300 * 1024, "{}", reply.body.len());
+    assert_eq!(job["next"], 100);
+    assert_eq!(job["left_out"].as_u64().unwrap() + lines.len() as u64, 100);
+    assert!(lines.last().unwrap().as_str().unwrap().starts_with("099"));
 }
 
 #[test]

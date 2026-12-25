@@ -43,6 +43,8 @@ pub struct Options {
     pub accounts: Option<Arc<Accounts>>,
     /// Who opened the port.
     pub port: Port,
+    /// What runs when it is told to stop, before its port closes.
+    pub stopping: Box<dyn FnOnce() + Send>,
 }
 
 /// Who opened the port that is served.
@@ -75,6 +77,7 @@ where
         launch,
         accounts,
         port,
+        stopping,
     } = options;
     // Before the first request is answered: another program could have held the port while this one
     // was down, and received the sessions that browsers sent.
@@ -91,7 +94,7 @@ where
             .name("alerts".to_owned())
             .spawn(move || supervise(&data, &panel, &machine, reread, &stopped))?
     };
-    let result = http::serve_until_signal(listener, panel, identity, accounts);
+    let result = http::serve_until_signal(listener, panel, identity, accounts, stopping);
     drop(stop);
     // It ends every watcher before it ends itself. Its panic was written by the hook.
     drop(supervisor.join());
