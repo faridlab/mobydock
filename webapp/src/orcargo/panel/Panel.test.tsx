@@ -1328,6 +1328,10 @@ describe("addresses", () => {
     click("Go on");
     await screen.findByText("The name stops answering.");
     expect(sent("DELETE addresses/7")).toHaveLength(2);
+    // The button that was pressed is gone, so the keyboard goes on from a control that shows it.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add an address…" })),
+    );
   });
 
   it("give a free name to the stack that waits for it", async () => {

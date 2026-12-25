@@ -74,11 +74,12 @@ export function Window({
 }
 
 /**
- * For an act that takes away what the keyboard was on, once the list is read again: it goes on from the screen.
+ * For an act that takes away what the keyboard was on, once the list is read again: it goes on from the screen,
+ * or from a control of it that is named.
  */
-export function toScreen(): void {
+export function toScreen(at = "main"): void {
   // After the next picture: a window that closes first would give the keyboard back to what is going.
-  requestAnimationFrame(() => setTimeout(() => document.querySelector("main")?.focus()));
+  requestAnimationFrame(() => setTimeout(() => document.querySelector<HTMLElement>(at)?.focus()));
 }
 
 /** Text that grows at its end. It stays at the end, unless the person scrolled up to read. */

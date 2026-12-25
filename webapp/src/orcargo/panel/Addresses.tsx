@@ -66,6 +66,7 @@ export function Addresses({
           </Button>
           {admin ? (
             <Button
+              id="add-address"
               tone="main"
               disabled={!names}
               onClick={() => {
@@ -160,7 +161,7 @@ export function Addresses({
           work={async () => {
             const kept = await send<Kept>(`addresses/${act.one.id}`, "DELETE");
             done(`Removed ${act.one.name}`, kept);
-            toScreen();
+            toScreen("#add-address");
           }}
         >
           <p>
@@ -177,7 +178,7 @@ export function Addresses({
             const body = { stack: act.one.stack.number, name: act.one.name };
             const kept = await send<Kept>("addresses/give", "POST", body);
             done(`${called(act.one.stack)} has ${act.one.name} now`, kept);
-            toScreen();
+            toScreen("#add-address");
           }}
         >
           <p>
