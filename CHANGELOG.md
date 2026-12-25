@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for people who use Mobydock. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version may
+What changed for people who use Orcargo. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version may
 break something, and says so here.
 
 ## [Unreleased]
@@ -13,6 +13,8 @@ break something, and says so here.
   works and one that fails. `scripts/demo.sh` runs it through every way an update can end and checks each result.
 - A version that stands alone in the env file, such as `APP_VERSION=1.4.0`, is no longer shown as `[hidden]` in the output
   of steps and other programs.
+- Programs for Mac, an install script that compares the checksum, and `brew install faridlab/tap/orcargo`. GitHub builds the files
+  of a release from its tag and signs where they come from.
 
 ## [0.3.0] - 2026-12-25
 
