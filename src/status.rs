@@ -1,4 +1,4 @@
-//! `mobydock status`: how is the stack now? It changes nothing.
+//! `orcargo status`: how is the stack now? It changes nothing.
 
 use std::collections::BTreeSet;
 use std::time::Duration;

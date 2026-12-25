@@ -1,7 +1,7 @@
 # CLAUDE.md — Backbone Admin Webapp
 
-> **In Mobydock this folder is a public copy of the skeleton.** Mobydock's own page is `src/mobydock/`, built by
-> `vite.mobydock.config.ts` into `page/`; read the `CLAUDE.md` of the repository first. Change the rest only to take over a
+> **In Orcargo this folder is a public copy of the skeleton.** Orcargo's own page is `src/orcargo/`, built by
+> `vite.orcargo.config.ts` into `page/`; read the `CLAUDE.md` of the repository first. Change the rest only to take over a
 > newer skeleton, and keep product names out. "This repo" below means the skeleton.
 
 Behavior rules for working in this repo. Lean and prescriptive. Read it fully

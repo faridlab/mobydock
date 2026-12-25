@@ -1,6 +1,6 @@
 import type { DeskTone } from "@/components/desk/ToneChip";
 
-/** How one thing stands, as `mobydock status --json` says it. */
+/** How one thing stands, as `orcargo status --json` says it. */
 export type Outcome = "ok" | "unknown" | "warn" | "fail";
 
 export interface Service {
@@ -39,7 +39,7 @@ export const OUTCOMES: Record<Outcome, { word: string; tone: DeskTone }> = {
   fail: { word: "Fix this", tone: "crit" },
 };
 
-/** The last line of `mobydock status`, in the same words. */
+/** The last line of `orcargo status`, in the same words. */
 export function summary(report: Report): string {
   const all = [...(report.services ?? []), ...report.findings];
   const count = (outcome: Outcome) => all.filter((one) => one.outcome === outcome).length;

@@ -111,11 +111,11 @@ describe("the key", () => {
     expect(location.hash).toBe("");
     render(<App />);
     await screen.findByText("shop-app-1");
-    expect(localStorage.getItem("mobydock.key")).toBe("cafe");
+    expect(localStorage.getItem("orcargo.key")).toBe("cafe");
   });
 
   it("that works is not lost to a link with a wrong one", async () => {
-    localStorage.setItem("mobydock.key", "cafe");
+    localStorage.setItem("orcargo.key", "cafe");
     server.stacks = () => {
       const [, init] = vi.mocked(fetch).mock.lastCall as unknown as [string, RequestInit];
       const good = JSON.stringify(init.headers).includes("cafe");
@@ -125,7 +125,7 @@ describe("the key", () => {
     takeKey();
     render(<App />);
     await screen.findByText("shop-app-1");
-    expect(localStorage.getItem("mobydock.key")).toBe("cafe");
+    expect(localStorage.getItem("orcargo.key")).toBe("cafe");
   });
 
   it("is asked for when it is wrong, and may come as the whole link", async () => {

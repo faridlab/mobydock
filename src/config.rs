@@ -1,4 +1,4 @@
-//! The settings file, `mobydock.yaml`.
+//! The settings file, `orcargo.yaml`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use thiserror::Error;
 use crate::units::{Bytes, Length};
 
 /// The name of the settings file.
-pub const FILE_NAME: &str = "mobydock.yaml";
+pub const FILE_NAME: &str = "orcargo.yaml";
 
 /// Why the settings file cannot be used.
 #[derive(Debug, Error)]
@@ -34,7 +34,7 @@ pub enum ConfigError {
         source: Box<serde_saphyr::Error>,
     },
     /// The file was written for another version of this tool.
-    #[error("{path} says version {found}; this mobydock reads version 1")]
+    #[error("{path} says version {found}; this orcargo reads version 1")]
     Version {
         /// The file.
         path: PathBuf,
@@ -406,7 +406,7 @@ environments:
     fn stack(text: &str, environment: Option<&str>) -> Result<Stack, ConfigError> {
         pick(
             serde_saphyr::from_str(text).unwrap(),
-            Path::new("/srv/shop/mobydock.yaml"),
+            Path::new("/srv/shop/orcargo.yaml"),
             environment,
         )
     }

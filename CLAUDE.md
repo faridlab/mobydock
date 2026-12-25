@@ -1,4 +1,4 @@
-# Mobydock
+# Orcargo
 
 A command that checks, shows and updates Docker Compose stacks. Read `docs/design.md` before changing what it does.
 
@@ -12,7 +12,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - A secret never goes into the arguments of a program; `Machine::feed` gives it as input.
 - Everything that touches the machine goes through the `Machine` trait, so tests need no Docker.
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
-- The page is `webapp/src/mobydock/`; the rest of `webapp/` is a copy of our React base. Rust reads the built files in
+- The page is `webapp/src/orcargo/`; the rest of `webapp/` is a copy of our React base. Rust reads the built files in
   `webapp/page/`, which are committed: run `scripts/page.sh` after a change and commit both.
 - `web` listens on `127.0.0.1` only, and every answer except the page itself needs the key. A new order from the page goes into
   `Order` in `src/job.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
@@ -24,7 +24,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 
 | File | What |
 |---|---|
-| `src/config.rs` | `mobydock.yaml` |
+| `src/config.rs` | `orcargo.yaml` |
 | `src/settings.rs` | The env file: comparing, and hiding values |
 | `src/compose.rs` | Reading what Docker Compose answers |
 | `src/probe.rs` | Questions both commands ask |

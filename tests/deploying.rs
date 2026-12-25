@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use mobydock::config::{self, Stack};
-use mobydock::deploy::{DeployError, Plan, Server};
-use mobydock::machine::{Local, Machine, Output, RunError};
-use mobydock::update::Person;
+use orcargo::config::{self, Stack};
+use orcargo::deploy::{DeployError, Plan, Server};
+use orcargo::machine::{Local, Machine, Output, RunError};
+use orcargo::update::Person;
 
 /// A laptop with a repository, and a "server" that is another folder with a quote in its name.
 struct World {
@@ -31,7 +31,7 @@ fn program(path: &Path, text: &str) {
 
 impl World {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("mobydock-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("orcargo-{name}-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&root));
         let stack = root.join("repo/deployment");
         std::fs::create_dir_all(&stack).unwrap();
@@ -45,7 +45,7 @@ impl World {
         program(&root.join("bin/docker"), "exit 0");
         program(
             &root.join("sent-program"),
-            "[ \"$1\" = --version ] && exit 0\necho \"ran $* with $(cat .env) detached=$MOBYDOCK_DETACHED\"\n[ ! -e broken ]",
+            "[ \"$1\" = --version ] && exit 0\necho \"ran $* with $(cat .env) detached=$ORCARGO_DETACHED\"\n[ ! -e broken ]",
         );
         std::fs::write(stack.join("compose.yaml"), "one").unwrap();
         std::fs::write(stack.join(".env.example"), "KEY=\n").unwrap();
@@ -193,7 +193,7 @@ fn a_new_server_gets_the_files_of_the_tag_and_the_settings() {
     assert!(!world.server().join("outside").exists());
     let ran = "ran install 1.0 --env production --yes with KEY=secret-value detached=1";
     assert!(person.saw.contains(ran), "{}", person.saw);
-    assert!(!person.saw.contains("mobydock-exit"), "{}", person.saw);
+    assert!(!person.saw.contains("orcargo-exit"), "{}", person.saw);
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn nothing_is_sent_without_a_yes_a_tag_or_good_settings() {
 #[test]
 fn a_running_deploy_is_not_disturbed() {
     let world = World::new("busy");
-    let state = world.server().join(".mobydock/production");
+    let state = world.server().join(".orcargo/production");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(world.server().join(".env"), "KEY=its-own").unwrap();
     std::fs::write(state.join("deploy.pid"), std::process::id().to_string()).unwrap();

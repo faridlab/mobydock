@@ -22,7 +22,7 @@ export interface LogLine {
   text: string;
 }
 
-/** One update, rollback or first start, as `mobydock history --json` prints it. Times are seconds since 1970. */
+/** One update, rollback or first start, as `orcargo history --json` prints it. Times are seconds since 1970. */
 export interface Attempt {
   kind: "update" | "rollback" | "install";
   from: string;
@@ -60,7 +60,7 @@ export type Order =
   | { do: "update"; version: string }
   | { do: "rollback"; database: "keep" | "restore" | null };
 
-/** Mobydock answered, and said no. */
+/** Orcargo answered, and said no. */
 export class Refused extends Error {
   constructor(
     readonly status: number,
@@ -70,7 +70,7 @@ export class Refused extends Error {
   }
 }
 
-const KEEP = "mobydock.key";
+const KEEP = "orcargo.key";
 let key = "";
 
 /** Takes the key out of the address, where a link or a screenshot could show it, and keeps it in this browser. */
@@ -140,5 +140,5 @@ export const api = {
 export function problemOf(error: unknown): string {
   return error instanceof Refused
     ? error.message
-    : "Mobydock gives no answer. Is it still running, and the SSH tunnel open?";
+    : "Orcargo gives no answer. Is it still running, and the SSH tunnel open?";
 }

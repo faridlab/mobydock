@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mobydock::config::{self, Stack};
-use mobydock::history::{Ending, History};
-use mobydock::machine::{Machine, Output, RunError};
-use mobydock::update::{self, Database, Person, UpdateError};
+use orcargo::config::{self, Stack};
+use orcargo::history::{Ending, History};
+use orcargo::machine::{Machine, Output, RunError};
+use orcargo::update::{self, Database, Person, UpdateError};
 
 const START: u64 = 1_800_000_000;
 
@@ -141,7 +141,7 @@ impl Machine for Server {
             "restore" => {
                 let before = variables
                     .iter()
-                    .find(|(name, _)| *name == "MOBYDOCK_BEFORE")
+                    .find(|(name, _)| *name == "ORCARGO_BEFORE")
                     .unwrap()
                     .1;
                 self.done.borrow_mut().push(format!("to {before}"));
@@ -212,7 +212,7 @@ impl Person for Someone {
 
 fn stack() -> Stack {
     let folder =
-        std::env::temp_dir().join(format!("mobydock-update-{:?}", std::thread::current().id()));
+        std::env::temp_dir().join(format!("orcargo-update-{:?}", std::thread::current().id()));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(config::FILE_NAME);
     std::fs::write(
@@ -383,7 +383,7 @@ fn an_interrupted_update_can_be_run_again_or_taken_back() {
         let line = r#"{"event":"started","time":1,"kind":"update","from":"1.0","to":"1.1","first":1,"before":null}"#;
         server
             .append(
-                Path::new("/srv/shop/.mobydock/production/history.jsonl"),
+                Path::new("/srv/shop/.orcargo/production/history.jsonl"),
                 line,
             )
             .unwrap();

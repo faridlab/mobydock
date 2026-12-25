@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mobydock::config::{self, Stack};
-use mobydock::machine::{Machine, Output, RunError};
-use mobydock::watch::{WatchError, Watcher};
+use orcargo::config::{self, Stack};
+use orcargo::machine::{Machine, Output, RunError};
+use orcargo::watch::{WatchError, Watcher};
 
 const START: u64 = 1_800_000_000;
 const TOKEN: &str = "123:bot-secret";
@@ -165,7 +165,7 @@ impl Machine for Server {
     }
 
     fn locked(&self, path: &Path) -> bool {
-        assert_eq!(path, Path::new("/srv/shop/.mobydock/production/lock"));
+        assert_eq!(path, Path::new("/srv/shop/.orcargo/production/lock"));
         self.updating.get()
     }
 
@@ -186,7 +186,7 @@ impl Machine for Server {
 
 fn stack_with(watch: &str) -> Stack {
     let folder =
-        std::env::temp_dir().join(format!("mobydock-watch-{:?}", std::thread::current().id()));
+        std::env::temp_dir().join(format!("orcargo-watch-{:?}", std::thread::current().id()));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(config::FILE_NAME);
     let text = format!(

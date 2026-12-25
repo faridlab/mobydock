@@ -8,7 +8,7 @@ import { Button, Lines, Window } from "./parts";
 export const JOB_EVERY = 700;
 
 /**
- * What a change does, while it does it. Closing the window does not stop the change, and stopping Mobydock
+ * What a change does, while it does it. Closing the window does not stop the change, and stopping Orcargo
  * does not either: it is a program of its own.
  */
 export function JobWindow({

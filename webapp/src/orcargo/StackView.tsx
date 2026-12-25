@@ -248,7 +248,7 @@ export function StackView({
             <p className={s.empty}>
               {stack.can_update
                 ? "Nothing was updated yet."
-                : "Updates are not set up for this environment. Add `update` and `version_setting` to mobydock.yaml."}
+                : "Updates are not set up for this environment. Add `update` and `version_setting` to orcargo.yaml."}
             </p>
           ) : (
             <ul className={s.rows}>
@@ -529,8 +529,8 @@ function UpdateWindow({
         </label>
         {stack.version ? <p className={s.quiet}>The env file names {stack.version} now.</p> : null}
         <p>
-          Mobydock checks the machine, backs up, migrates and starts the new version with the steps
-          in mobydock.yaml. The stack may stop meanwhile. When it fails before the database can
+          Orcargo checks the machine, backs up, migrates and starts the new version with the steps
+          in orcargo.yaml. The stack may stop meanwhile. When it fails before the database can
           change, the old version starts again by itself.
         </p>
       </form>
@@ -576,8 +576,8 @@ function RollbackWindow({
             <strong>Put the database back to {moment(last.before)}</strong>
             <p>
               {stack.can_restore
-                ? "Everything written since then is lost. Mobydock asks once more."
-                : "Not possible here: mobydock.yaml has no `rollback.restore_database` steps."}
+                ? "Everything written since then is lost. Orcargo asks once more."
+                : "Not possible here: orcargo.yaml has no `rollback.restore_database` steps."}
             </p>
             <Button tone="danger" disabled={!stack.can_restore} onClick={() => go("restore")}>
               Go back, lose what is newer
