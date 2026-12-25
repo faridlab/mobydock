@@ -2,7 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -129,6 +129,21 @@ pub trait Machine {
 
     /// Seconds since 1970.
     fn now(&self) -> u64;
+
+    /// Every address this machine's resolver gives for a name, `A` and `AAAA`. It has no time limit
+    /// of its own, so it is asked on a thread that nothing waits for without end.
+    ///
+    /// # Errors
+    /// Why the name has no answer, or that this machine cannot be asked.
+    fn resolve(&self, _name: &str) -> Result<Vec<IpAddr>, String> {
+        Err("cannot ask DNS".to_owned())
+    }
+
+    /// The address this machine would send from to reach `to`. It is `to` itself when that is an
+    /// address of this machine. Nothing is sent.
+    fn source_address(&self, _to: IpAddr) -> Option<IpAddr> {
+        None
+    }
 }
 
 /// What `serve` needs besides, to hear what happens: a program that runs for as long as it is
@@ -441,6 +456,29 @@ impl Machine for Local {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_secs())
+    }
+
+    fn resolve(&self, name: &str) -> Result<Vec<IpAddr>, String> {
+        // The dot at the end keeps the search list of the machine out of it.
+        let asked = format!("{name}.");
+        let found = (asked.as_str(), 0)
+            .to_socket_addrs()
+            .map_err(|error| error.to_string())?;
+        let mut all: Vec<IpAddr> = found.map(|address| address.ip()).collect();
+        all.sort_unstable();
+        all.dedup();
+        Ok(all)
+    }
+
+    fn source_address(&self, to: IpAddr) -> Option<IpAddr> {
+        // Connecting a datagram socket only chooses a route; no packet leaves.
+        let from: IpAddr = match to {
+            IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+            IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+        };
+        let socket = UdpSocket::bind((from, 0)).ok()?;
+        socket.connect((to, 9)).ok()?;
+        socket.local_addr().ok().map(|address| address.ip())
     }
 }
 

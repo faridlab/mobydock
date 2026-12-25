@@ -25,6 +25,8 @@ pub const MARK: &str = "io.github.faridlab.orcargo.gateway";
 const PORT_LABEL: &str = "io.github.faridlab.orcargo.port";
 const IMAGE_LABEL: &str = "io.github.faridlab.orcargo.image";
 const ADDRESS_LABEL: &str = "io.github.faridlab.orcargo.address";
+/// The https port of a public gateway; a local one does not have the label.
+const HTTPS_LABEL: &str = "io.github.faridlab.orcargo.https";
 /// The last configuration that Caddy accepted, in the volume.
 const CONFIG: &str = "/data/orcargo/caddy.json";
 /// Small networks in a little-used private range, tried in this order for the gateway's own.
@@ -63,6 +65,8 @@ pub struct Row {
     pub address: Option<Ipv4Addr>,
     /// The ports of the machine it holds, as Docker writes them.
     pub ports: String,
+    /// The https port a public gateway of ours was made for; nothing for a local one.
+    pub https: Option<NonZeroU16>,
 }
 
 fn said(text: &str) -> String {
@@ -123,6 +127,7 @@ pub fn containers(machine: &dyn Machine) -> Result<Vec<Row>, String> {
         label(IMAGE_LABEL),
         label(ADDRESS_LABEL),
         "{{.Ports}}".to_owned(),
+        label(HTTPS_LABEL),
     ]
     .join("\t");
     let args = ["ps", "-a", "--no-trunc", "--format", &format];
@@ -155,6 +160,7 @@ fn row(line: &str) -> Option<Row> {
         image: next()?,
         address: next()?.parse().ok(),
         ports: next()?,
+        https: next()?.parse().ok(),
     })
 }
 
@@ -416,14 +422,17 @@ pub fn seed(machine: &dyn Machine, config: &str) -> Result<(), String> {
 pub struct Made<'a> {
     /// The data folder that writes its configuration.
     pub data: &'a str,
-    /// The port on this machine.
+    /// The port on this machine for http.
     pub port: NonZeroU16,
+    /// For a public gateway, the port for https.
+    pub https: Option<NonZeroU16>,
     /// Its address in its own network.
     pub address: Ipv4Addr,
 }
 
-/// Makes the container and starts it: it listens on this machine only, passes on no packets, and
-/// gets nothing but a place for its certificates and the right to listen on a low port.
+/// Makes the container and starts it. It listens on this machine only, unless it is public. It
+/// passes on no packets, and gets nothing but a place for its certificates and the right to listen
+/// on a low port.
 ///
 /// # Errors
 /// What Docker says.
@@ -431,6 +440,7 @@ pub fn start(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<(), S
     let Made {
         data,
         port,
+        https,
         address,
     } = made;
     let mark = format!("{MARK}={data}");
@@ -438,8 +448,25 @@ pub fn start(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<(), S
     let image_label = format!("{IMAGE_LABEL}={IMAGE}");
     let address_label = format!("{ADDRESS_LABEL}={address}");
     let address = address.to_string();
-    let v4 = format!("127.0.0.1:{port}:80");
-    let v6 = format!("[::1]:{port}:80");
+    let publish = match https {
+        None => {
+            let mut publish = vec![format!("127.0.0.1:{port}:80")];
+            if ipv6 {
+                publish.push(format!("[::1]:{port}:80"));
+            }
+            publish
+        }
+        // Without an address Docker listens on all of them, IPv4 and IPv6.
+        Some(https) => {
+            let mut publish = vec![format!("{port}:80"), format!("{https}:443")];
+            // HTTP/3 is offered on 443 only; see the configuration.
+            if https.get() == 443 {
+                publish.push("443:443/udp".to_owned());
+            }
+            publish
+        }
+    };
+    let https_label = https.map(|https| format!("{HTTPS_LABEL}={https}"));
     let volume = format!("{NAME}:/data");
     let mut args = vec![
         "run",
@@ -477,14 +504,25 @@ pub fn start(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<(), S
         "no-new-privileges",
         "--volume",
         &volume,
-        "--publish",
-        &v4,
     ];
-    if ipv6 {
-        args.extend(["--publish", v6.as_str()]);
+    for one in &publish {
+        args.extend(["--publish", one.as_str()]);
+    }
+    if let Some(label) = &https_label {
+        args.extend(["--label", label.as_str()]);
     }
     args.extend([IMAGE, "caddy", "run", "--config", CONFIG]);
     output(machine, &args, CHANGE).map(drop)
+}
+
+/// What the gateway wrote in the last two hours.
+///
+/// # Errors
+/// What Docker says.
+pub fn log(machine: &dyn Machine) -> Result<String, String> {
+    let args = ["logs", "--since", "2h", "--tail", "2000", NAME];
+    let answer = run(machine, &args, QUICK)?;
+    Ok(answer.stderr)
 }
 
 /// Removes the container; its volume stays.

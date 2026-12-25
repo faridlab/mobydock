@@ -127,6 +127,13 @@ pub(super) const STEPS: &[&str] = &[
         port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
         upstreams TEXT NOT NULL
     ) STRICT;
+    -- Public names on their way to a certificate. `told`: a person said that the name leads here.
+    -- `given`: when the name was first given to Caddy, which stays so.
+    CREATE TABLE certificates (
+        name TEXT PRIMARY KEY,
+        told INTEGER NOT NULL DEFAULT 0,
+        given INTEGER
+    ) STRICT;
 ",
 ];
 

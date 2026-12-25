@@ -176,6 +176,15 @@ pub fn address(machine: &dyn Machine, url: &str) -> Finding {
 /// How long the certificate of a web address is still valid. Two weeks leave time to repair a renewal
 /// that stopped working.
 pub fn certificate(machine: &dyn Machine, address: &str) -> Finding {
+    certificate_at(machine, address, None)
+}
+
+/// The same, asking where `resolve` says (`name:port:address`) instead of where DNS does.
+pub(crate) fn certificate_at(
+    machine: &dyn Machine,
+    address: &str,
+    resolve: Option<&str>,
+) -> Finding {
     const LABEL: &str = "certificate";
     const LEAST: Duration = Duration::from_hours(14 * 24);
     if !address.starts_with("https://") {
@@ -185,7 +194,7 @@ pub fn certificate(machine: &dyn Machine, address: &str) -> Finding {
             "the address does not start with https://",
         );
     }
-    let args = [
+    let mut args = vec![
         "--silent",
         "--verbose",
         "--head",
@@ -195,9 +204,11 @@ pub fn certificate(machine: &dyn Machine, address: &str) -> Finding {
         "10",
         "--proto",
         "=https",
-        "--url",
-        address,
     ];
+    if let Some(resolve) = resolve {
+        args.extend(["--noproxy", "*", "--resolve", resolve]);
+    }
+    args.extend(["--url", address]);
     let output = match machine.run("curl", &args, QUICK) {
         Ok(output) => output,
         Err(error) => return Finding::new(LABEL, Outcome::Unknown, error.to_string()),

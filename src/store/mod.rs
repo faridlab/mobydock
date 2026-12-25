@@ -31,7 +31,7 @@ use thiserror::Error;
 pub use access::AccessError;
 pub use activity::{Activity, What};
 pub use folder::{data_folder, data_folder_here, FOLDER_VARIABLE};
-pub use gateway::Added;
+pub use gateway::{Added, Certificate};
 pub use keys::{KeyHolder, KeyInfo};
 pub use links::{Invited, LinkKind, LinkLook, ResetLink};
 pub use people::{Person, Stopped};

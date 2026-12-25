@@ -9,6 +9,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::file::Question;
+use super::leads::{self, Leads};
+use super::name::Name;
 use super::plan::{Project, Service};
 use crate::compose;
 use crate::config::Stack;
@@ -20,6 +23,11 @@ use crate::store::Number;
 const AGAIN: Duration = Duration::from_mins(5);
 /// After a failure, sooner.
 const AGAIN_AFTER_FAILURE: Duration = Duration::from_secs(30);
+
+/// One question about each name in this long.
+const ASK_AGAIN: Duration = Duration::from_mins(1);
+/// A command waits this long for DNS and the answers of a name.
+const LONGEST_LOOK: Duration = Duration::from_secs(30);
 
 type Answer = Result<Project, String>;
 
@@ -44,10 +52,18 @@ impl Slot {
     }
 }
 
-/// What is known about the stacks.
+/// Whether one public name leads here.
+struct Lead {
+    asked: Instant,
+    answer: Option<Leads>,
+    waiting: Option<Receiver<Leads>>,
+}
+
+/// What is known about the stacks, and whether their public names lead here.
 pub struct Projects<M> {
     machine: Box<dyn Fn(&Stack) -> M + Send>,
     slots: HashMap<i64, Slot>,
+    leads: HashMap<Name, Lead>,
 }
 
 /// Changes when a setting of the stack, or a file Compose reads for it, changes.
@@ -122,6 +138,60 @@ impl<M: Machine + Send + 'static> Projects<M> {
         Self {
             machine: Box::new(machine),
             slots: HashMap::new(),
+            leads: HashMap::new(),
+        }
+    }
+
+    /// Takes what has answered about a name, and asks again after a minute. It does not wait. DNS
+    /// and the question go out on a thread of their own.
+    pub fn lead(&mut self, name: &Name, stack: &Stack, question: Option<&Question>, ipv6: bool) {
+        let lead = self.leads.entry(name.clone()).or_insert(Lead {
+            asked: Instant::now(),
+            answer: None,
+            waiting: None,
+        });
+        if let Some(waiting) = &lead.waiting {
+            match waiting.try_recv() {
+                Ok(answer) => (lead.answer, lead.waiting) = (Some(answer), None),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => lead.waiting = None,
+            }
+        }
+        let due = lead.answer.is_none() || lead.asked.elapsed() >= ASK_AGAIN;
+        if lead.waiting.is_some() || !due {
+            return;
+        }
+        let machine = (self.machine)(stack);
+        let (sender, receiver) = mpsc::channel();
+        let (name, question) = (name.clone(), question.cloned());
+        let thread = std::thread::Builder::new().name(format!("dns {name}"));
+        let asked = thread.spawn(move || {
+            // Nobody listens when the name is gone meanwhile.
+            drop(sender.send(leads::look(&machine, &name, question.as_ref(), ipv6)));
+        });
+        // Without a thread the name is asked about at the next round.
+        if asked.is_ok() {
+            lead.asked = Instant::now();
+            lead.waiting = Some(receiver);
+        }
+    }
+
+    /// The last answer about a name.
+    #[must_use]
+    pub fn leads(&self, name: &Name) -> Option<Leads> {
+        self.leads.get(name)?.answer.clone()
+    }
+
+    /// Waits for the names that are being looked up, a limited time: a resolver may never answer.
+    pub fn wait_for_names(&mut self) {
+        let until = Instant::now() + LONGEST_LOOK;
+        for lead in self.leads.values_mut() {
+            if let Some(waiting) = &lead.waiting {
+                let left = until.saturating_duration_since(Instant::now());
+                if let Ok(answer) = waiting.recv_timeout(left) {
+                    (lead.answer, lead.waiting) = (Some(answer), None);
+                }
+            }
         }
     }
 
