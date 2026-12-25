@@ -228,6 +228,39 @@ fn collect(stream: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io
 }
 
 /// Sends every line of a stream as soon as it is there.
+/// The longest a line of a followed program can be; what comes after it in the same line is dropped.
+const LONGEST_FOLLOWED: u64 = 4096;
+
+/// Sends the lines of a program that runs for as long as it is wanted, each at most
+/// `LONGEST_FOLLOWED` long, so that one without an end does not fill the memory.
+fn stream_short_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender<String>) {
+    std::thread::spawn(move || {
+        let Some(stream) = stream else { return };
+        let mut stream = BufReader::new(stream);
+        loop {
+            let mut line = Vec::new();
+            // A stream that breaks ends the output, as its end does.
+            let Ok(1..) = (&mut stream)
+                .take(LONGEST_FOLLOWED)
+                .read_until(b'\n', &mut line)
+            else {
+                return;
+            };
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            } else if line.len() as u64 == LONGEST_FOLLOWED && stream.skip_until(b'\n').is_err() {
+                return;
+            }
+            if sender
+                .send(String::from_utf8_lossy(&line).into_owned())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+}
+
 fn stream_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender<String>) {
     std::thread::spawn(move || {
         let Some(stream) = stream else { return };
@@ -517,7 +550,7 @@ impl Follow for Local {
                 },
             })?;
         let (sender, lines) = mpsc::channel();
-        stream_lines(child.stdout.take(), sender);
+        stream_short_lines(child.stdout.take(), sender);
         let followed = Followed(child);
         std::thread::spawn(move || {
             for text in lines {
@@ -602,6 +635,30 @@ mod tests {
         assert_eq!(next().as_deref(), Some("two"));
         drop(followed);
         assert_eq!(next(), None);
+    }
+
+    #[test]
+    fn a_followed_line_has_a_longest_length() {
+        let machine = Local::new(std::env::temp_dir());
+        let (sender, lines) = mpsc::channel();
+        let _followed = machine
+            .follow(
+                "sh",
+                &[
+                    "-c",
+                    "head -c 1000000 /dev/zero | tr '\\0' x; echo; echo next",
+                ],
+                Box::new(move |line| drop(sender.send(line))),
+            )
+            .unwrap();
+        let next = || {
+            lines
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .unwrap()
+        };
+        assert!(next().len() <= 4096);
+        assert_eq!(next(), "next");
     }
 
     #[test]

@@ -41,7 +41,9 @@ fn certificates(connection: &Connection) -> rusqlite::Result<BTreeMap<Name, Cert
         .query_map([], |row| {
             let certificate = Certificate {
                 told: row.get(1)?,
-                given: row.get::<_, Option<i64>>(2)?.map(|at| at.max(0).unsigned_abs()),
+                given: row
+                    .get::<_, Option<i64>>(2)?
+                    .map(|at| at.max(0).unsigned_abs()),
             };
             Ok((name(row, 0)?, certificate))
         })?

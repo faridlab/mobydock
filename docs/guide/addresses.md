@@ -99,6 +99,10 @@ The gateway joins the network of each stack that has a name.
   If `up` failed already, the containers are cut off from their network, and a second `up` fails with "is not connected to
   network". Run `docker compose down`, then `docker compose up -d`.
 
+- **Keep fetching and starting in two steps.** `update` asks before each step whether the next `up` would make the network anew.
+  A single line such as `git pull && docker compose up -d` leaves no moment to ask: the gateway can then be in the way, and
+  the failure says how to repair it.
+
 ## What to know
 
 - An app sees every visitor come from a private address. A rule such as "trust the internal network" lets everybody in.
@@ -109,6 +113,7 @@ The gateway joins the network of each stack that has a name.
   `host.docker.internal` on a Mac, and the gateway's port is one of them.
 - A service with several containers gets the visitors spread over them.
 - A service on the network of the host cannot have a name.
+- Ending `orcargo serve` with `kill -9` leaves its `docker events` running until the next event of Docker.
 - Orcargo keeps no log of visitors.
 
 ## Moving from a proxy of your own

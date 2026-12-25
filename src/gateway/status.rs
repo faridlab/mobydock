@@ -17,8 +17,8 @@ use super::{
 };
 use crate::machine::Machine;
 use crate::probe::message_of;
-use crate::settings::Settings;
 use crate::report::Outcome;
+use crate::settings::Settings;
 use crate::store::{Certificate, Number, Store};
 use crate::text::ProgramText;
 
@@ -277,8 +277,7 @@ fn visit(
 /// Why the certificate authority gave no certificate for a name, as Caddy last wrote it.
 fn failure(log: &str, name: &str) -> Option<String> {
     let lines = log.lines().rev();
-    let mut entries =
-        lines.filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+    let mut entries = lines.filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
     entries.find_map(|entry| {
         let text = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
         let about = text("level") == Some("error")
@@ -312,7 +311,12 @@ struct Said {
 }
 
 /// How a public name stands that was not given to Caddy yet.
-fn before_certificate(leads: Option<Leads>, told: bool, now: &Now<'_>, said: &mut Said) -> AddressState {
+fn before_certificate(
+    leads: Option<Leads>,
+    told: bool,
+    now: &Now<'_>,
+    said: &mut Said,
+) -> AddressState {
     let leads = if told { Some(Leads::Here) } else { leads };
     match leads {
         Some(Leads::Here) => {
@@ -428,11 +432,7 @@ fn view<M: Machine + Send + 'static>(
         id: one.claim.added,
         name: name.to_string(),
         decoded: name.decoded(),
-        url: url(
-            name,
-            now.state.port,
-            now.https.map_or(0, NonZeroU16::get),
-        ),
+        url: url(name, now.state.port, now.https.map_or(0, NonZeroU16::get)),
         stack: named(&one.stack),
         service: one.claim.service.clone(),
         port: one.claim.port.get(),
@@ -525,15 +525,19 @@ pub fn status<M: Machine + Send + 'static>(
         None => Gathered::empty(),
     };
     let mut why = None;
+    let mut skipped = 0;
     let mut rows = Vec::new();
     let mut containers = None;
     if state.installed {
-        let looked = docker::containers(host).and_then(|all| {
+        let looked = docker::containers(host).and_then(|(all, unread)| {
             let seen = looked_at(host, &all, &gathered)?;
-            Ok((all, seen))
+            Ok((all, unread, seen))
         });
         match looked {
-            Ok((all, seen)) => (rows, containers) = (all, Some(seen)),
+            Ok((all, unread, seen)) => {
+                (rows, containers) = (all, Some(seen));
+                skipped = unread;
+            }
             Err(error) => why = Some(error),
         }
     }
@@ -596,7 +600,8 @@ pub fn status<M: Machine + Send + 'static>(
         .iter()
         .map(|one| view(host, projects, &plan, one, &now))
         .collect();
-    let notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
+    let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
+    notes.extend(super::left_out(skipped));
     let images: BTreeSet<&str> = row.iter().map(|row| row.image.as_str()).collect();
     Ok(Status {
         format: 1,
@@ -665,11 +670,7 @@ impl Status {
             let _: std::fmt::Result = write!(text, "\n{why}");
         }
         if self.gateway.current == Some(false) {
-            let public = if self.gateway.public {
-                " --public"
-            } else {
-                ""
-            };
+            let public = if self.gateway.public { " --public" } else { "" };
             let _: std::fmt::Result = write!(
                 text,
                 "\nA newer Caddy is ready: `orcargo gateway install{public}` takes it."

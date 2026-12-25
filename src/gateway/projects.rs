@@ -2,10 +2,10 @@
 //! and only when a file of the stack changed, so that one that is slow holds up no other.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use super::file::Question;
 use super::leads::{self, Leads};
 use super::name::Name;
 use super::plan::{Project, Service};
+use super::way;
 use crate::compose;
 use crate::config::Stack;
 use crate::machine::Machine;
@@ -59,11 +60,25 @@ struct Lead {
     waiting: Option<Receiver<Leads>>,
 }
 
+/// A dry run that is taking longer than somebody wanted to wait.
+struct DryRun {
+    key: u64,
+    asked: Instant,
+    waiting: Receiver<Changes>,
+}
+
+/// The networks of a stack that `up` would make anew, or why that cannot be told.
+type Changes = Result<BTreeSet<String>, String>;
+
+/// An answer that came this long after it was asked for says too little about now.
+const OLD: Duration = Duration::from_secs(60);
+
 /// What is known about the stacks, and whether their public names lead here.
 pub struct Projects<M> {
     machine: Box<dyn Fn(&Stack) -> M + Send>,
     slots: HashMap<i64, Slot>,
     leads: HashMap<Name, Lead>,
+    dry_runs: HashMap<i64, DryRun>,
 }
 
 /// Changes when a setting of the stack, or a file Compose reads for it, changes.
@@ -139,6 +154,51 @@ impl<M: Machine + Send + 'static> Projects<M> {
             machine: Box::new(machine),
             slots: HashMap::new(),
             leads: HashMap::new(),
+            dry_runs: HashMap::new(),
+        }
+    }
+
+    /// Asks Compose what `up` would do with the networks of a stack, and waits at most `limit` for
+    /// it. Nothing is the answer of one that is still out; a later call takes it. An answer is
+    /// given once, so that each question is about the stack as it is.
+    pub fn changes(
+        &mut self,
+        number: Number,
+        stack: &Arc<Stack>,
+        limit: Duration,
+    ) -> Option<Result<BTreeSet<String>, String>> {
+        let machine = (self.machine)(stack);
+        let key = key(stack, &machine);
+        let kept = self
+            .dry_runs
+            .remove(&number.0)
+            .filter(|one| one.key == key && one.asked.elapsed() < OLD);
+        let dry_run = if let Some(dry_run) = kept {
+            dry_run
+        } else {
+            let (sender, waiting) = mpsc::channel();
+            let stack = Arc::clone(stack);
+            let thread = std::thread::Builder::new().name(format!("dry run {number}"));
+            // Nobody listens when the stack is gone meanwhile.
+            let asked = thread.spawn(move || drop(sender.send(way::in_the_way(&stack, &machine))));
+            if let Err(error) = asked {
+                return Some(Err(format!("cannot ask Docker Compose: {error}")));
+            }
+            DryRun {
+                key,
+                asked: Instant::now(),
+                waiting,
+            }
+        };
+        match dry_run.waiting.recv_timeout(limit) {
+            Ok(answer) => Some(answer),
+            Err(RecvTimeoutError::Disconnected) => {
+                Some(Err("asking Docker Compose broke off".to_owned()))
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                self.dry_runs.insert(number.0, dry_run);
+                None
+            }
         }
     }
 

@@ -57,6 +57,10 @@ const AGAIN: u64 = 60;
 const LOOK: Duration = Duration::from_mins(1);
 /// How often containers that change during a load are looked at again.
 const ROUNDS: usize = 3;
+/// How long a command waits for the dry run of one stack while it holds the lock, and how long
+/// `serve` does: a slow one is picked up at a later round, and holds up no other meanwhile.
+const DRY_RUN_WAIT: Duration = Duration::from_secs(10);
+const DRY_RUN_GLANCE: Duration = Duration::from_secs(2);
 /// Why a stack whose Compose file was not read yet is left as it was.
 const NOT_YET: &str = "Docker Compose has not answered yet";
 
@@ -271,7 +275,9 @@ fn served(name: &Name, public: bool) -> bool {
 
 /// Whether the name has, or is to get, a certificate.
 fn given(certificates: &BTreeMap<Name, Certificate>, name: &Name) -> bool {
-    certificates.get(name).is_some_and(|one| one.given.is_some())
+    certificates
+        .get(name)
+        .is_some_and(|one| one.given.is_some())
 }
 
 /// The configuration that the plan asks for. `https` is the port of a public gateway.
@@ -422,6 +428,13 @@ struct Asking<'a> {
     wait: bool,
 }
 
+/// What to say when lines of `docker ps` could not be read.
+fn left_out(unread: usize) -> Option<String> {
+    (unread > 0).then(|| {
+        format!("{unread} line(s) of `docker ps` could not be read; those containers were left out")
+    })
+}
+
 /// What is wrong with the addresses of a plan, one sentence each. What is only not running is not
 /// wrong.
 fn troubles(plan: &Plan, public: Option<bool>) -> Vec<String> {
@@ -492,8 +505,12 @@ pub fn apply<M: Machine + Send + 'static>(
     round: Round<'_>,
 ) -> Result<Applied, GatewayError> {
     let mut applied = Applied::default();
-    if Store::existing(data)?.is_none() {
+    let Some(store) = Store::existing(data)? else {
         return Ok(applied);
+    };
+    // A command waits for Compose before it takes the lock, so that a slow stack holds up no other.
+    if matches!(round, Round::Now) {
+        gather(&store, projects, true, None)?;
     }
     let _lock = lock::gateway(data)?;
     let Some(mut store) = Store::existing(data)? else {
@@ -590,11 +607,11 @@ struct Carried<'a> {
 }
 
 impl Carried<'_> {
-    fn look(&self) -> Result<(Vec<docker::Row>, Vec<Container>), String> {
+    fn look(&self) -> Result<(Vec<docker::Row>, usize, Vec<Container>), String> {
         let ask = |why| format!("cannot ask Docker: {why}");
-        let rows = docker::containers(self.host).map_err(ask)?;
+        let (rows, unread) = docker::containers(self.host).map_err(ask)?;
         let containers = looked_at(self.host, &rows, self.gathered).map_err(ask)?;
-        Ok((rows, containers))
+        Ok((rows, unread, containers))
     }
 
     /// The containers are looked at once more after a load, and it starts again when they changed
@@ -603,6 +620,11 @@ impl Carried<'_> {
         self,
         projects: &mut Projects<M>,
     ) -> Result<Result<(), String>, GatewayError> {
+        let limit = if self.wait {
+            DRY_RUN_WAIT
+        } else {
+            DRY_RUN_GLANCE
+        };
         let mut seen = match self.look() {
             Ok(seen) => seen,
             Err(why) => return Ok(Err(why)),
@@ -610,12 +632,8 @@ impl Carried<'_> {
         // What waits for DNS or a certificate, from the last time the names were looked at.
         let mut waiting = Vec::new();
         for round in 0..ROUNDS {
-            let (rows, containers) = &seen;
-            let plan = plan::decide(
-                &self.gathered.stacks,
-                Some(containers),
-                &self.gathered.held,
-            );
+            let (rows, unread, containers) = &seen;
+            let plan = plan::decide(&self.gathered.stacks, Some(containers), &self.gathered.held);
             keep(self.store, self.gathered, &plan)?;
             let (gateway, address) = match ours(self.data, rows) {
                 Ok(ours) => ours,
@@ -626,9 +644,11 @@ impl Carried<'_> {
             };
             let public = gateway.https.is_some();
             self.applied.problems = troubles(&plan, Some(public));
+            self.applied.problems.extend(left_out(*unread));
             self.applied.problems.append(&mut waiting.clone());
             self.state.names = holders(&plan, &self.gathered.stacks, &self.gathered.certificates);
-            let joined = join(self.host, gateway, &plan, self.gathered, self.applied);
+            let asked = (&*self.gathered, &mut *projects, limit);
+            let joined = join(self.host, gateway, &plan, asked, self.applied);
             let wanted = config(
                 address,
                 &plan,
@@ -666,11 +686,7 @@ impl Carried<'_> {
                     Ok(again) => seen = again,
                     Err(why) => return Ok(Err(why)),
                 }
-                let after = plan::decide(
-                    &self.gathered.stacks,
-                    Some(&seen.1),
-                    &self.gathered.held,
-                );
+                let after = plan::decide(&self.gathered.stacks, Some(&seen.2), &self.gathered.held);
                 if after.held != plan.held {
                     continue;
                 }
@@ -683,13 +699,15 @@ impl Carried<'_> {
 }
 
 /// Joins the networks of the addresses that the gateway is not in yet. Gives the networks it is in.
-fn join(
+fn join<M: Machine + Send + 'static>(
     host: &dyn Machine,
     gateway: &docker::Row,
     plan: &Plan,
-    gathered: &Gathered,
+    (gathered, projects, limit): (&Gathered, &mut Projects<M>, Duration),
     applied: &mut Applied,
 ) -> BTreeSet<String> {
+    // What `up` would do, asked once for each stack and only when it has a network to join.
+    let mut dry_runs = BTreeMap::new();
     let mut joined: BTreeSet<String> = gateway.networks.iter().cloned().collect();
     let public = gateway.https.is_some();
     for held in plan.held.iter().filter(|held| served(&held.name, public)) {
@@ -702,7 +720,13 @@ fn join(
                 continue;
             }
             // A network that Compose is about to make anew is joined once it has done so.
-            match stack.map(|(_, stack)| way::in_the_way(stack, host)) {
+            let Some((number, stack)) = stack else {
+                continue;
+            };
+            let answer = dry_runs
+                .entry(number.0)
+                .or_insert_with(|| projects.changes(*number, stack, limit));
+            match answer {
                 Some(Ok(changed)) if !changed.contains(&upstream.network) => {}
                 Some(Ok(_)) => {
                     applied.problems.push(format!(
@@ -719,7 +743,13 @@ fn join(
                     ));
                     continue;
                 }
-                None => continue,
+                None => {
+                    applied.problems.push(format!(
+                        "not joining the network {} yet: Compose has not said what `up` would do with it",
+                        upstream.network
+                    ));
+                    continue;
+                }
             }
             match docker::connect(host, &upstream.network) {
                 Ok(()) => {

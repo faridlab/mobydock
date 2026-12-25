@@ -90,7 +90,9 @@ pub(crate) enum Action {
 fn email(text: &str) -> Result<String, String> {
     let odd = |c: char| c.is_whitespace() || c.is_control() || "{}<>\"".contains(c);
     let parts = text.split_once('@');
-    if text.len() <= 254 && !text.contains(odd) && parts.is_some_and(|(a, b)| !a.is_empty() && b.contains('.'))
+    if text.len() <= 254
+        && !text.contains(odd)
+        && parts.is_some_and(|(a, b)| !a.is_empty() && b.contains('.'))
     {
         Ok(text.to_owned())
     } else {

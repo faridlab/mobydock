@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use orcargo::config::Stack;
 use orcargo::gateway::name::Name;
-use orcargo::gateway::{self, file, AddressState, GatewayError, Install, New, Pace, Projects, Round};
+use orcargo::gateway::{
+    self, file, AddressState, GatewayError, Install, New, Pace, Projects, Round,
+};
 use orcargo::machine::{Local, Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::report::Outcome;
@@ -28,6 +30,10 @@ use orcargo::update::Person;
 
 /// What the pretend Docker holds.
 #[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "switches of a pretend Docker"
+)]
 struct State {
     /// The gateway: its data folder label, and empty when there is none.
     mark: String,
@@ -47,6 +53,14 @@ struct State {
     dns: Vec<&'static str>,
     calls: Vec<String>,
     now: u64,
+    /// One more line of `docker ps` that cannot be read.
+    odd_row: bool,
+    /// What `docker inspect` of containers says when it fails.
+    inspect_fails: Option<&'static str>,
+    /// Somebody else makes a container of the gateway's name first.
+    outrun: bool,
+    /// The data folder of the volume of the gateway's name, when there is one.
+    volume_of: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -72,6 +86,10 @@ fn failed(stderr: &str) -> Output {
 }
 
 impl Machine for Docker {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one pretend Docker: the answers read best in one place"
+    )]
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
         let line = format!("{program} {}", args.join(" "));
         let mut state = self.state.lock().unwrap();
@@ -90,41 +108,96 @@ impl Machine for Docker {
         }
         state.calls.push(line.clone());
         let folder = FOLDER.with(|folder| folder.borrow().display().to_string());
+        // As Docker writes the fields: as JSON where the format asks for that.
+        let json = line.contains("{{json");
+        let row = |fields: &[&str]| {
+            let written: Vec<String> = fields
+                .iter()
+                .map(|one| {
+                    if json {
+                        serde_json::to_string(one).unwrap()
+                    } else {
+                        (*one).to_owned()
+                    }
+                })
+                .collect();
+            written.join("\t") + "\n"
+        };
         Ok(match args {
             ["ps", ..] => {
-                let mut rows = format!(
-                    "shop-web-1\tc1\trunning\tshop_default\tshop\tweb\tFalse\t{folder}\t\t\t\t\t\t\n"
-                );
+                let mut rows = row(&[
+                    "shop-web-1",
+                    "c1",
+                    "running",
+                    "shop_default",
+                    "shop",
+                    "web",
+                    "False",
+                    &folder,
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]);
                 if !state.mark.is_empty() {
                     let networks = ["orcargo-gateway".to_owned()]
                         .into_iter()
                         .chain(state.joined.clone())
                         .collect::<Vec<_>>()
                         .join(",");
-                    writeln!(
-                        rows,
-                        "orcargo-gateway\tg1\t{}\t{networks}\t\t\t\t\t{}\t80\t{}\t10.213.217.2\t127.0.0.1:80->80/tcp\t{}",
+                    rows += &row(&[
+                        "orcargo-gateway",
+                        "g1",
                         state.runs_as,
-                        state.mark,
+                        &networks,
+                        "",
+                        "",
+                        "",
+                        "",
+                        &state.mark,
+                        "80",
                         gateway::docker::IMAGE,
-                        if state.public { "443" } else { "" }
-                    )
-                    .unwrap();
+                        "10.213.217.2",
+                        "127.0.0.1:80->80/tcp",
+                        if state.public { "443" } else { "" },
+                    ]);
+                }
+                if state.odd_row {
+                    rows += "what\tis this\n";
                 }
                 said(rows)
             }
-            ["inspect", ..] => said("c1\tshop_default=172.20.0.2,\n"),
+            ["inspect", ..] => match state.inspect_fails {
+                Some(why) => failed(why),
+                None => said("c1\tshop_default=172.20.0.2,\n"),
+            },
+            ["network", "inspect", .., "orcargo-gateway"] => {
+                said("orcargo-gateway\t10.213.217.0/29,\n")
+            }
             ["network", "inspect", ..] => said("shop_default\t172.20.0.0/16,\n"),
-            ["network", "connect", network, _] => {
+            ["network", "connect", .., network, _] => {
                 state.joined.push((*network).to_owned());
                 said("")
             }
-            ["network", "disconnect", network, _] => {
+            ["network", "disconnect", .., network, _] => {
                 state.joined.retain(|one| one != network);
                 said("")
             }
             ["exec", _, "curl", ..] => said(state.running.clone()),
-            ["volume" | "network", "ls", ..] => said(""),
+            ["volume", "ls", ..] => said(state.volume_of.map_or_else(String::new, |data| {
+                row(&["orcargo-gateway", data])
+            })),
+            ["network", "create", ..] if state.outrun => {
+                failed("Error response from daemon: network with name orcargo-gateway already exists")
+            }
+            ["network", "ls", ..]
+            | ["image", "inspect", ..]
+            | ["volume" | "network", "create", ..] => said(""),
+            ["run", "--detach", ..] | ["create", ..] if state.outrun => failed(
+                "Error response from daemon: Conflict. The container name \"/orcargo-gateway\" is already in use",
+            ),
             _ if program == "curl" => said("HTTP/1.1 200 OK\r\n"),
             _ => failed("not expected"),
         })
@@ -302,7 +375,7 @@ fn a_network_is_joined_and_the_address_of_the_container_loaded_once() {
     assert_eq!(
         test.did(),
         [
-            "docker network connect shop_default orcargo-gateway",
+            "docker network connect -- shop_default orcargo-gateway",
             "load exec"
         ]
     );
@@ -344,7 +417,7 @@ fn a_refused_configuration_changes_nothing_and_is_not_tried_at_every_round() {
         test.did(),
         [
             "load exec",
-            "docker network disconnect other_default orcargo-gateway"
+            "docker network disconnect -- other_default orcargo-gateway"
         ]
     );
 }
@@ -553,15 +626,22 @@ fn a_public_name_is_given_a_certificate_only_once_it_leads_here() {
     let applied = test.apply();
     let said = applied.problems.join("\n");
     assert!(said.contains("shop.example.com waits for DNS"), "{said}");
-    assert!(said.contains("A shop.example.com → 93.184.216.34"), "{said}");
     assert!(
-        said.contains("shop.localhost of shop (dev): a public gateway serves no `.localhost` names"),
+        said.contains("A shop.example.com → 93.184.216.34"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "shop.localhost of shop (dev): a public gateway serves no `.localhost` names"
+        ),
         "{said}"
     );
     let config = loaded(&test);
     assert!(config["apps"].get("tls").is_none(), "{config}");
     let given = config.to_string();
     assert!(!given.contains("shop.localhost"), "{given}");
+    // Its names are open to everybody, so it asks no visitor where it came from.
+    assert!(!given.contains("remote_ip"), "{given}");
     assert!(given.contains("/.well-known/orcargo/asked"), "{given}");
     // Nothing is sent to https that has no certificate to come.
     assert!(!given.contains("308"), "{given}");
@@ -577,7 +657,10 @@ fn a_public_name_is_given_a_certificate_only_once_it_leads_here() {
     );
     let given = config.to_string();
     assert!(given.contains("10.213.217.2:443"), "{given}");
-    assert!(given.contains("https://{http.request.host}{http.request.uri}"), "{given}");
+    assert!(
+        given.contains("https://{http.request.host}{http.request.uri}"),
+        "{given}"
+    );
     let holders = file::read(&test.docker, &test.data()).unwrap().names;
     assert!(holders.iter().any(|one| one.certificate), "{holders:?}");
 
@@ -640,8 +723,15 @@ fn a_person_can_say_that_a_name_leads_here() {
             port: NonZeroU16::new(8080).unwrap(),
             leads_here: true,
         };
-        gateway::add(&data, &test.docker, &mut test.projects, &new, None, Moment(2))
-            .map_err(|error| error.to_string())
+        gateway::add(
+            &data,
+            &test.docker,
+            &mut test.projects,
+            &new,
+            None,
+            Moment(2),
+        )
+        .map_err(|error| error.to_string())
     };
     let error = add(&mut test, "other.localhost").unwrap_err();
     assert!(error.contains("public name"), "{error}");
@@ -651,7 +741,14 @@ fn a_person_can_say_that_a_name_leads_here() {
         loaded(&test)["apps"]["tls"]["certificates"]["automate"],
         serde_json::json!(["shop.example.com"])
     );
-    assert_eq!(Store::existing(&data).unwrap().unwrap().added_addresses().unwrap(), []);
+    assert_eq!(
+        Store::existing(&data)
+            .unwrap()
+            .unwrap()
+            .added_addresses()
+            .unwrap(),
+        []
+    );
 }
 
 #[test]
@@ -662,7 +759,10 @@ fn a_public_name_on_a_local_gateway_is_not_served() {
     test.set(|state| state.dns = vec!["93.184.216.34"]);
     let applied = test.apply();
     let said = applied.problems.join("\n");
-    assert!(said.contains("needs `orcargo gateway install --public`"), "{said}");
+    assert!(
+        said.contains("needs `orcargo gateway install --public`"),
+        "{said}"
+    );
     let given = test.set(|state| state.running.clone());
     assert!(!given.contains("example.com"), "{given}");
     assert!(given.contains("shop.localhost"), "{given}");
@@ -694,4 +794,107 @@ fn status_names_the_record_and_changes_nothing() {
     assert_eq!(status.gateway.https_port, Some(443));
     assert_eq!(test.did(), [""; 0]);
     assert_eq!(file::read(&test.docker, &test.data()).unwrap(), before);
+}
+
+#[test]
+fn a_row_that_cannot_be_read_does_not_hold_up_the_others() {
+    let mut test = Test::new("row");
+    test.set(|state| state.odd_row = true);
+    let applied = test.apply();
+    assert!(
+        applied
+            .problems
+            .iter()
+            .any(|one| one.contains("could not be read")),
+        "{applied:?}"
+    );
+    assert!(test
+        .set(|state| state.running.clone())
+        .contains("172.20.0.2:8080"));
+}
+
+#[test]
+fn a_docker_that_does_not_answer_takes_no_name_down() {
+    let mut test = Test::new("inspect");
+    test.apply();
+    test.did();
+    test.set(|state| state.inspect_fails = Some("Error: permission denied"));
+    let applied = test.apply();
+    assert!(
+        applied
+            .problems
+            .iter()
+            .any(|one| one.contains("permission denied")),
+        "{applied:?}"
+    );
+    assert_eq!(test.did(), [""; 0]);
+    // A container that is gone meanwhile is no such failure.
+    test.set(|state| {
+        state.inspect_fails = Some("Error response from daemon: No such container: c1");
+    });
+    test.apply();
+    assert_eq!(test.did()[0], "load exec");
+}
+
+#[test]
+fn an_install_that_somebody_else_outran_removes_nothing() {
+    let mut test = Test::new("race");
+    test.set(|state| {
+        state.mark = String::new();
+        state.outrun = true;
+    });
+    let error = gateway::install(
+        &test.data(),
+        &test.docker,
+        &mut test.projects,
+        &mut Yes(Vec::new()),
+        &Install::default(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("already exists"), "{error}");
+    // Who did not get the network makes nothing else, so that two installs cannot each hold a half.
+    let made: Vec<String> = test.set(|state| {
+        let changes = |call: &&String| {
+            call.starts_with("docker rm ")
+                || call.starts_with("docker create ")
+                || call.starts_with("docker volume create")
+        };
+        state.calls.iter().filter(changes).cloned().collect()
+    });
+    assert_eq!(made, [""; 0]);
+}
+
+#[test]
+fn a_volume_of_another_data_folder_is_refused() {
+    let mut test = Test::new("volume");
+    test.set(|state| {
+        state.mark = String::new();
+        state.volume_of = Some("/elsewhere");
+    });
+    let error = gateway::install(
+        &test.data(),
+        &test.docker,
+        &mut test.projects,
+        &mut Yes(Vec::new()),
+        &Install::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, GatewayError::Elsewhere(_)), "{error}");
+}
+
+#[test]
+fn removing_without_a_database_says_what_was_not_done() {
+    let test = Test::new("nodb");
+    let data = test.top.join("empty");
+    test.set(|state| state.mark = data.display().to_string());
+    let mut person = Yes(Vec::new());
+    gateway::remove(&data, &test.docker, &mut person).unwrap();
+    assert!(
+        person
+            .0
+            .iter()
+            .any(|line| line.contains("Nothing was removed")),
+        "{:?}",
+        person.0
+    );
 }

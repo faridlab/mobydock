@@ -127,12 +127,7 @@ fn ask(machine: &dyn Machine, name: &Name, address: IpAddr, question: &Question)
 /// Looks up a name and judges its addresses. `ipv6` is whether the gateway takes visitors over
 /// IPv6.
 #[must_use]
-pub fn look(
-    machine: &dyn Machine,
-    name: &Name,
-    question: Option<&Question>,
-    ipv6: bool,
-) -> Leads {
+pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv6: bool) -> Leads {
     let records = records(machine, name);
     let addresses = match machine.resolve(name.as_str()) {
         Ok(addresses) if !addresses.is_empty() => addresses,
@@ -159,7 +154,9 @@ pub fn look(
         if machine.source_address(address) == Some(address) {
             if address.is_ipv6() && !ipv6 {
                 return not_yet(
-                    format!("it has the address {address}, and the gateway does not listen on IPv6"),
+                    format!(
+                        "it has the address {address}, and the gateway does not listen on IPv6"
+                    ),
                     records,
                 );
             }
@@ -240,7 +237,11 @@ mod tests {
     }
 
     impl Net {
-        fn new(addresses: &[&'static str], mine: &'static str, answer: Option<&'static str>) -> Self {
+        fn new(
+            addresses: &[&'static str],
+            mine: &'static str,
+            answer: Option<&'static str>,
+        ) -> Self {
             Self {
                 addresses: addresses.to_vec(),
                 mine,
@@ -269,7 +270,11 @@ mod tests {
             })
         }
         fn resolve(&self, _: &str) -> Result<Vec<IpAddr>, String> {
-            Ok(self.addresses.iter().map(|one| one.parse().unwrap()).collect())
+            Ok(self
+                .addresses
+                .iter()
+                .map(|one| one.parse().unwrap())
+                .collect())
         }
         fn source_address(&self, to: IpAddr) -> Option<IpAddr> {
             let mine: IpAddr = self.mine.parse().unwrap();
@@ -278,7 +283,12 @@ mod tests {
         fn feed(&self, _: &str, _: &[&str], _: &str, _: Duration) -> Result<Output, RunError> {
             unreachable!()
         }
-        fn step(&self, _: &str, _: &[(&str, &str)], _: &mut dyn FnMut(&str)) -> Result<bool, RunError> {
+        fn step(
+            &self,
+            _: &str,
+            _: &[(&str, &str)],
+            _: &mut dyn FnMut(&str),
+        ) -> Result<bool, RunError> {
             unreachable!()
         }
         fn read(&self, _: &std::path::Path) -> std::io::Result<String> {
@@ -324,13 +334,28 @@ mod tests {
         let net = Net::new(&["93.184.216.34"], "192.168.1.2", Some("ours"));
         assert_eq!(net.look(true), Leads::Here);
         let asked = net.asked.lock().unwrap().join("\n");
-        assert!(asked.contains("--resolve shop.example.com:80:93.184.216.34"), "{asked}");
-        assert!(asked.contains("--max-time 5 --max-filesize 1024"), "{asked}");
+        assert!(
+            asked.contains("--resolve shop.example.com:80:93.184.216.34"),
+            "{asked}"
+        );
+        assert!(
+            asked.contains("--max-time 5 --max-filesize 1024"),
+            "{asked}"
+        );
         assert!(!asked.contains("--location"), "{asked}");
-        assert!(asked.ends_with("http://shop.example.com/.well-known/orcargo/abc"), "{asked}");
+        assert!(
+            asked.ends_with("http://shop.example.com/.well-known/orcargo/abc"),
+            "{asked}"
+        );
         // A second address somewhere else, such as a forgotten `AAAA`, is enough to say no.
-        let net = Net::new(&["93.184.216.34", "2606:4700::1111"], "93.184.216.34", Some("theirs"));
-        assert!(matches!(net.look(true), Leads::NotYet { why, .. } if why.contains("2606:4700::1111")));
+        let net = Net::new(
+            &["93.184.216.34", "2606:4700::1111"],
+            "93.184.216.34",
+            Some("theirs"),
+        );
+        assert!(
+            matches!(net.look(true), Leads::NotYet { why, .. } if why.contains("2606:4700::1111"))
+        );
         // No answer is not a no.
         let net = Net::new(&["93.184.216.34"], "192.168.1.2", None);
         assert!(matches!(net.look(true), Leads::NotKnown { .. }));
@@ -349,7 +374,9 @@ mod tests {
         }
         // The hosts file of a server often has its own name; that says nothing about DNS.
         let net = Net::new(&["127.0.1.1"], "192.168.1.2", None);
-        assert!(matches!(net.look(true), Leads::NotKnown { why, .. } if why.contains("/etc/hosts")));
+        assert!(
+            matches!(net.look(true), Leads::NotKnown { why, .. } if why.contains("/etc/hosts"))
+        );
     }
 
     #[test]

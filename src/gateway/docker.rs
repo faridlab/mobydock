@@ -104,20 +104,40 @@ fn fed(machine: &dyn Machine, args: &[&str], input: &str) -> Result<Output, Stri
     }
 }
 
+/// A label as JSON: it can come from an image, and hold a tab or the end of a line.
 fn label(name: &str) -> String {
-    format!("{{{{.Label \"{name}\"}}}}")
+    format!("{{{{json (.Label \"{name}\")}}}}")
 }
 
-/// Every container of the machine, with one command.
+/// A field written as JSON.
+fn text(field: &str) -> Option<String> {
+    serde_json::from_str(field).ok()
+}
+
+/// Whether every complaint is about something that is not there (any more).
+fn only_gone(stderr: &str) -> bool {
+    let mut lines = stderr
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .peekable();
+    lines.peek().is_some()
+        && lines.all(|line| {
+            let line = line.to_ascii_lowercase();
+            line.contains("no such") || (line.contains("network ") && line.contains(" not found"))
+        })
+}
+
+/// Every container of the machine, with one command, and how many lines of the answer could not be
+/// read. Those are left out, so that one of them holds up nothing else.
 ///
 /// # Errors
 /// What Docker says.
-pub fn containers(machine: &dyn Machine) -> Result<Vec<Row>, String> {
+pub fn containers(machine: &dyn Machine) -> Result<(Vec<Row>, usize), String> {
     let format = [
-        "{{.Names}}".to_owned(),
-        "{{.ID}}".to_owned(),
-        "{{.State}}".to_owned(),
-        "{{.Networks}}".to_owned(),
+        "{{json .Names}}".to_owned(),
+        "{{json .ID}}".to_owned(),
+        "{{json .State}}".to_owned(),
+        "{{json .Networks}}".to_owned(),
         label("com.docker.compose.project"),
         label("com.docker.compose.service"),
         label("com.docker.compose.oneoff"),
@@ -126,22 +146,21 @@ pub fn containers(machine: &dyn Machine) -> Result<Vec<Row>, String> {
         label(PORT_LABEL),
         label(IMAGE_LABEL),
         label(ADDRESS_LABEL),
-        "{{.Ports}}".to_owned(),
+        "{{json .Ports}}".to_owned(),
         label(HTTPS_LABEL),
     ]
     .join("\t");
     let args = ["ps", "-a", "--no-trunc", "--format", &format];
-    output(machine, &args, QUICK)?
-        .stdout
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| row(line).ok_or_else(|| "cannot read the answer of docker ps".to_owned()))
-        .collect()
+    let answer = output(machine, &args, QUICK)?;
+    let lines = answer.stdout.lines().filter(|line| !line.is_empty());
+    let rows: Vec<Option<Row>> = lines.map(row).collect();
+    let unread = rows.iter().filter(|row| row.is_none()).count();
+    Ok((rows.into_iter().flatten().collect(), unread))
 }
 
 fn row(line: &str) -> Option<Row> {
     let mut fields = line.split('\t');
-    let mut next = || fields.next().map(str::to_owned);
+    let mut next = || fields.next().and_then(text);
     Some(Row {
         name: next()?,
         id: next()?,
@@ -174,10 +193,14 @@ pub fn look(machine: &dyn Machine, its: &[&Row]) -> Result<Vec<Container>, Strin
         return Ok(Vec::new());
     }
     let format = "{{.Id}}\t{{range $name, $net := .NetworkSettings.Networks}}{{$name}}={{$net.IPAddress}},{{end}}";
-    let mut args = vec!["inspect", "--type", "container", "--format", format];
+    let mut args = vec!["inspect", "--type", "container", "--format", format, "--"];
     args.extend(its.iter().map(|row| row.id.as_str()));
-    // A container that is gone makes it fail, and the others are answered all the same.
+    // A container that is gone makes it fail, and the others are answered all the same. Any other
+    // failure says nothing about them.
     let answer = run(machine, &args, QUICK)?;
+    if !answer.success && !only_gone(&answer.stderr) {
+        return Err(said(&answer.stderr));
+    }
     let addresses = pairs(&answer.stdout);
     let networks: BTreeSet<&str> = addresses
         .values()
@@ -236,9 +259,12 @@ fn subnets(
         return Ok(BTreeMap::new());
     }
     let format = "{{.Name}}\t{{range .IPAM.Config}}{{.Subnet}},{{end}}";
-    let mut args = vec!["network", "inspect", "--format", format];
+    let mut args = vec!["network", "inspect", "--format", format, "--"];
     args.extend(networks.iter().copied());
     let answer = run(machine, &args, QUICK)?;
+    if !answer.success && !only_gone(&answer.stderr) {
+        return Err(said(&answer.stderr));
+    }
     Ok(answer
         .stdout
         .lines()
@@ -253,13 +279,15 @@ fn subnets(
 /// # Errors
 /// What Docker says.
 pub fn connect(machine: &dyn Machine, network: &str) -> Result<(), String> {
-    output(machine, &["network", "connect", network, NAME], CHANGE).map(drop)
+    let args = ["network", "connect", "--", network, NAME];
+    output(machine, &args, CHANGE).map(drop)
 }
 
 /// # Errors
 /// What Docker says.
 pub fn disconnect(machine: &dyn Machine, network: &str) -> Result<(), String> {
-    output(machine, &["network", "disconnect", network, NAME], CHANGE).map(drop)
+    let args = ["network", "disconnect", "--", network, NAME];
+    output(machine, &args, CHANGE).map(drop)
 }
 
 /// The configuration that the Caddy which runs says it has.
@@ -302,14 +330,15 @@ pub fn load(machine: &dyn Machine, config: &str) -> Result<(), String> {
 /// ours.
 fn mark(machine: &dyn Machine, kind: &str) -> Result<Option<String>, String> {
     let filter = format!("name={NAME}");
-    let format = format!("{{{{.Name}}}}\t{}", label(MARK));
+    let format = format!("{{{{json .Name}}}}\t{}", label(MARK));
     let args = [kind, "ls", "--filter", &filter, "--format", &format];
     Ok(output(machine, &args, QUICK)?
         .stdout
         .lines()
         .filter_map(|line| line.split_once('\t'))
-        .find(|(name, _)| *name == NAME)
-        .map(|(_, mark)| mark.to_owned()))
+        .filter_map(|(name, mark)| Some((text(name)?, text(mark)?)))
+        .find(|(name, _)| name == NAME)
+        .map(|(_, mark)| mark))
 }
 
 /// # Errors
@@ -430,13 +459,14 @@ pub struct Made<'a> {
     pub address: Ipv4Addr,
 }
 
-/// Makes the container and starts it. It listens on this machine only, unless it is public. It
-/// passes on no packets, and gets nothing but a place for its certificates and the right to listen
+/// Makes the container and gives its full number; [`start`] starts it. A name that is taken is an
+/// error, and nothing else changes. The container listens on this machine only, unless it is public.
+/// It passes on no packets, and gets nothing but a place for its certificates and the right to listen
 /// on a low port.
 ///
 /// # Errors
 /// What Docker says.
-pub fn start(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<(), String> {
+pub fn create(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<String, String> {
     let Made {
         data,
         port,
@@ -469,8 +499,7 @@ pub fn start(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<(), S
     let https_label = https.map(|https| format!("{HTTPS_LABEL}={https}"));
     let volume = format!("{NAME}:/data");
     let mut args = vec![
-        "run",
-        "--detach",
+        "create",
         "--name",
         NAME,
         "--label",
@@ -512,7 +541,8 @@ pub fn start(machine: &dyn Machine, made: &Made<'_>, ipv6: bool) -> Result<(), S
         args.extend(["--label", label.as_str()]);
     }
     args.extend([IMAGE, "caddy", "run", "--config", CONFIG]);
-    output(machine, &args, CHANGE).map(drop)
+    let answer = output(machine, &args, CHANGE)?;
+    Ok(answer.stdout.trim().to_owned())
 }
 
 /// What the gateway wrote in the last two hours.
@@ -525,12 +555,21 @@ pub fn log(machine: &dyn Machine) -> Result<String, String> {
     Ok(answer.stderr)
 }
 
-/// Removes the container; its volume stays.
+/// Starts the container of this number.
 ///
 /// # Errors
 /// What Docker says.
-pub fn remove(machine: &dyn Machine) -> Result<(), String> {
-    output(machine, &["rm", "--force", NAME], CHANGE).map(drop)
+pub fn start(machine: &dyn Machine, id: &str) -> Result<(), String> {
+    output(machine, &["start", "--", id], CHANGE).map(drop)
+}
+
+/// Removes the container of this number; its volume stays. Never by name: the name can belong to
+/// another one by now.
+///
+/// # Errors
+/// What Docker says.
+pub fn remove(machine: &dyn Machine, id: &str) -> Result<(), String> {
+    output(machine, &["rm", "--force", "--", id], CHANGE).map(drop)
 }
 
 /// # Errors
@@ -539,17 +578,25 @@ pub fn remove_network(machine: &dyn Machine) -> Result<(), String> {
     output(machine, &["network", "rm", NAME], CHANGE).map(drop)
 }
 
-/// The networks the gateway is in; nothing when there is no gateway, or Docker does not say.
+/// The networks a gateway of Orcargo's is in; nothing when there is none, when the container of that
+/// name is somebody else's, or when Docker does not say.
 #[must_use]
 pub fn joined(machine: &dyn Machine) -> Vec<String> {
-    let format = "{{range $name, $net := .NetworkSettings.Networks}}{{$name}},{{end}}";
-    let args = ["inspect", "--type", "container", "--format", format, NAME];
+    let format = format!(
+        "{{{{json (index .Config.Labels \"{MARK}\")}}}}\t{{{{range $name, $net := .NetworkSettings.Networks}}}}{{{{$name}}}},{{{{end}}}}"
+    );
+    let args = ["inspect", "--type", "container", "--format", &format, NAME];
     let Ok(answer) = output(machine, &args, QUICK) else {
         return Vec::new();
     };
-    answer
-        .stdout
-        .trim()
+    // A container without the label gives `""`.
+    let Some((mark, networks)) = answer.stdout.trim().split_once('\t') else {
+        return Vec::new();
+    };
+    if text(mark).is_none_or(|mark| mark.is_empty()) {
+        return Vec::new();
+    }
+    networks
         .split(',')
         .filter(|name| !name.is_empty() && *name != NAME)
         .map(str::to_owned)
