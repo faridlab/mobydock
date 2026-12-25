@@ -13,8 +13,6 @@ use crate::asker::Role::{Admin, Operator};
 
 /// Asks for a large answer and reads none of it, so that the server cannot finish writing it.
 fn unread(world: &World, bearer: &str) -> TcpStream {
-    // One after the other, so that the work of each is over before the next comes.
-    std::thread::sleep(Duration::from_millis(100));
     let mut stream = TcpStream::connect(("127.0.0.1", world.server.port)).unwrap();
     // So that the system keeps little of the answer for it.
     rustix::net::sockopt::set_socket_recv_buffer_size(&stream, 4096).unwrap();
@@ -25,6 +23,18 @@ fn unread(world: &World, bearer: &str) -> TcpStream {
     )
     .unwrap();
     stream
+}
+
+/// Waits until the server writes each of these answers. Their work is over then, and what still holds
+/// a place is the answer that nobody reads.
+fn being_written(streams: Vec<TcpStream>) -> Vec<TcpStream> {
+    for stream in &streams {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
+    }
+    streams
 }
 
 /// A history whose newest changes are far larger together than what the system keeps for a
@@ -83,17 +93,17 @@ fn one_person_holds_8_places_until_the_answers_are_written_and_their_keys_4_of_t
     let (other, _) = world.key(&ann, Operator);
     large_history(&world);
     // All keys of one person together.
-    let by_keys: Vec<TcpStream> = (0..4)
-        .map(|number| unread(&world, if number % 2 == 0 { &key } else { &other }))
-        .collect();
-    a_moment();
+    let by_keys = being_written(
+        (0..4)
+            .map(|number| unread(&world, if number % 2 == 0 { &key } else { &other }))
+            .collect(),
+    );
     let refused = world.send("GET", "stacks", Some(&other), "");
     assert_eq!(refused.status, 429, "{}", refused.body);
     assert_eq!(refused.retry_after(), Some(1));
     // Who is signed in as that person still has the rest.
     assert_eq!(world.send("GET", "me", Some(&ann.token), "").status, 200);
-    let by_session: Vec<TcpStream> = (0..4).map(|_| unread(&world, &ann.token)).collect();
-    a_moment();
+    let by_session = being_written((0..4).map(|_| unread(&world, &ann.token)).collect());
     let refused = world.send("GET", "me", Some(&ann.token), "");
     assert_eq!(refused.status, 429, "{}", refused.body);
     // Others are served.
