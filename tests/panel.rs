@@ -188,10 +188,7 @@ fn launch(name: &str, docker: &Arc<Docker>) -> Launch {
 }
 
 fn web() -> Caller {
-    Caller {
-        asker: Asker::WebKey,
-        role: Role::Operator,
-    }
+    Caller::new(Asker::WebKey, Role::Operator)
 }
 
 fn ask(panel: &Panel<Shared>, path: &str, body: Option<&str>) -> Result<Value, Refusal> {
@@ -523,25 +520,25 @@ fn a_page_gets_only_the_lines_it_does_not_have() {
 }
 
 fn viewer() -> Caller {
-    Caller {
-        asker: Asker::Person {
+    Caller::new(
+        Asker::Person {
             id: 9,
             name: "vera".to_owned(),
         },
-        role: Role::Viewer,
-    }
+        Role::Viewer,
+    )
 }
 
 fn key_of(id: i64) -> Caller {
-    Caller {
-        asker: Asker::Key {
+    Caller::new(
+        Asker::Key {
             id,
             name: "ci".to_owned(),
             person_id: 1,
             person: "olga".to_owned(),
         },
-        role: Role::Operator,
-    }
+        Role::Operator,
+    )
 }
 
 #[test]
@@ -623,13 +620,13 @@ fn every_change_says_who_asked_and_who_answered() {
     // Another key of the same person may not answer; a person may.
     let refused = ask_as(&key_of(5), &panel, "stacks/0/reply", Some(answer)).unwrap_err();
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    let person = Caller {
-        asker: Asker::Person {
+    let person = Caller::new(
+        Asker::Person {
             id: 2,
             name: "piet".to_owned(),
         },
-        role: Role::Operator,
-    };
+        Role::Operator,
+    );
     ask_as(&person, &panel, "stacks/0/reply", Some(answer)).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     let ended = loop {

@@ -1,0 +1,373 @@
+//! Signing in and what follows, the proof to the terminal, the activity, and a flood of strangers.
+
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Barrier;
+
+use serde_json::{json, Value};
+
+use super::{send, Folder, Member, World, OTHER, PASSWORD, T};
+use crate::accounts::{answers, Accounts, PortFrom};
+use crate::asker::Asker;
+use crate::asker::Role::{Admin, Operator, Viewer};
+use crate::job::Jobs;
+use crate::people::Gate;
+
+const WRONG: &str = "not the password at all";
+
+/// A sign-in as it is sent.
+fn sign_in(world: &World, body: &Value) -> super::Reply {
+    world.send("POST", "session", None, &body.to_string())
+}
+
+fn status(world: &World, who: &Member) -> u16 {
+    world.send("GET", "me", Some(&who.token), "").status
+}
+
+#[test]
+fn a_sign_in_with_and_without_a_code_and_a_sign_out() {
+    let world = World::empty();
+    let hello = |world: &World| world.send("GET", "hello", None, "").json();
+    assert_eq!(hello(&world), json!({ "mode": "people", "setup": true }));
+    let ann = world.owner("ann");
+    assert_eq!(hello(&world), json!({ "mode": "people", "setup": false }));
+    let ask = json!({ "name": "Ann", "password": PASSWORD });
+    let signed = sign_in(&world, &ask);
+    assert_eq!(signed.status, 200, "{}", signed.body);
+    let again = world.member("ann", signed.json()["token"].as_str().unwrap());
+    let secret = world.authenticator(&ann);
+    // Setting it up ended the other session.
+    assert_eq!(status(&world, &again), 401);
+    let needs = sign_in(&world, &ask);
+    assert_eq!(needs.json(), json!({ "needs": "code" }));
+    // Only a later step counts than the one that set it up.
+    world.pass(30);
+    let device = signed.json()["device"].clone();
+    let code = world.code(&secret);
+    let ask = json!({ "name": "ann", "password": PASSWORD, "code": code, "device": device });
+    let signed = sign_in(&world, &ask);
+    assert_eq!(signed.status, 200, "{}", signed.body);
+    let used = sign_in(&world, &ask);
+    assert_eq!(used.status, 401, "a code counts once");
+    let other = world.member("ann", signed.json()["token"].as_str().unwrap());
+    world.ok("DELETE", "session", &other, &Value::Null);
+    assert_eq!(status(&world, &other), 401);
+    assert_eq!(status(&world, &ann), 200);
+}
+
+#[test]
+fn wrong_passwords_wait_and_retry_after_says_how_long() {
+    let world = World::empty();
+    world.owner("ann");
+    // A name that nobody has waits in the same way.
+    for name in ["ann", "nobody"] {
+        let wrong = json!({ "name": name, "password": WRONG });
+        for _ in 0..5 {
+            assert_eq!(sign_in(&world, &wrong).status, 401);
+        }
+        for wait in [1, 2, 4] {
+            let early = sign_in(&world, &wrong);
+            assert_eq!((early.status, early.retry_after()), (429, Some(wait)));
+            world.pass(wait - 1);
+            assert_eq!(sign_in(&world, &wrong).retry_after(), Some(1));
+            world.pass(1);
+            assert_eq!(sign_in(&world, &wrong).status, 401, "it was true");
+        }
+    }
+}
+
+#[test]
+fn a_change_of_the_password_ends_the_other_sessions() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let signed = sign_in(&world, &json!({ "name": "ann", "password": PASSWORD }));
+    let other = world.member("ann", signed.json()["token"].as_str().unwrap());
+    let body = json!({ "old": WRONG, "new": OTHER }).to_string();
+    let wrong = world.send("POST", "me/password", Some(&ann.token), &body);
+    assert_eq!(wrong.status, 403, "who is signed in keeps the session");
+    let (key, _) = world.key(&ann, Viewer);
+    let body = json!({ "old": PASSWORD, "new": OTHER });
+    let changed = world.ok("POST", "me/password", &ann, &body);
+    assert_eq!(changed["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(status(&world, &other), 401);
+    assert_eq!(status(&world, &ann), 200);
+    let stacks = world.send("GET", "stacks", Some(&key), "");
+    assert_eq!(stacks.status, 200);
+    let old = sign_in(&world, &json!({ "name": "ann", "password": PASSWORD }));
+    assert_eq!(old.status, 401);
+}
+
+#[test]
+fn the_setup_link_used_twice_at_the_same_moment_makes_one_owner() {
+    let world = World::empty();
+    let link = world.accounts.first_link(None).unwrap().unwrap();
+    let (_, code) = link.expose().split_once("#setup=").unwrap();
+    let barrier = Barrier::new(2);
+    let port = world.server.port;
+    let statuses: Vec<u16> = std::thread::scope(|scope| {
+        let threads: Vec<_> = ["ann", "bob"]
+            .map(|name| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    let body = json!({ "code": code, "name": name, "password": PASSWORD });
+                    barrier.wait();
+                    send(port, "POST", "setup", None, &body.to_string()).status
+                })
+            })
+            .into_iter()
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let mut sorted = statuses.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, [200, 410], "{statuses:?}");
+    assert!(world.accounts.first_link(None).unwrap().is_none());
+}
+
+#[test]
+fn an_owner_without_an_authenticator_cannot_require_one() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let bob = world.add(&ann, "bob", Operator);
+    world.key(&bob, Viewer);
+    let body = json!({ "authenticator_required": true });
+    let refused = world.send("PATCH", "settings", Some(&ann.token), &body.to_string());
+    assert_eq!(refused.status, 409);
+    assert!(refused.body.contains("of your own"), "{}", refused.body);
+    world.authenticator(&ann);
+    assert_eq!(
+        world.ok("GET", "settings", &ann, &Value::Null),
+        json!({ "authenticator_required": false, "would_stop": { "people": 1, "keys": 1 } })
+    );
+    assert_eq!(
+        world.ok("PATCH", "settings", &ann, &body),
+        json!({ "stopped": { "people": 1, "keys": 1 } })
+    );
+}
+
+#[test]
+fn sessions_end_at_a_start_that_opened_its_own_port() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let data = world.folder.data();
+    let now = || T;
+    let open = |from| {
+        drop(Accounts::with_gate(&data, 1, from, Gate::cheap(), now).unwrap());
+    };
+    open(PortFrom::System);
+    assert_eq!(status(&world, &ann), 200);
+    open(PortFrom::Itself);
+    assert_eq!(status(&world, &ann), 401);
+}
+
+#[test]
+fn accounts_whose_secrets_cannot_be_opened_do_not_open() {
+    let folder = Folder::new();
+    let data = folder.data();
+    drop(Accounts::open(&data, 1, PortFrom::Itself, || T).unwrap());
+    std::fs::remove_file(data.join("secret.key")).unwrap();
+    let error = Accounts::open(&data, 1, PortFrom::Itself, || T)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("is gone"), "{error}");
+}
+
+/// Answers every connection with what `answer` makes of the request.
+fn pretend_panel(answer: impl Fn(&str) -> String + Send + 'static) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let text = String::from_utf8_lossy(&request[..read]).into_owned();
+            drop(stream.write_all(answer(&text).as_bytes()));
+        }
+    });
+    port
+}
+
+#[test]
+fn only_the_panel_itself_passes_for_it() {
+    let world = World::empty();
+    let data = world.folder.data();
+    let real = world.server.port;
+    assert!(answers(&data, real));
+    let yes = pretend_panel(|_| {
+        "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"proof\":\"AAAA\"}".to_owned()
+    });
+    assert!(!answers(&data, yes), "no key of its port");
+    // Another program passes the question on to the panel, which listens elsewhere.
+    let relay = pretend_panel(move |request| {
+        let mut panel = TcpStream::connect(("127.0.0.1", real)).unwrap();
+        panel.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        panel.read_to_string(&mut answer).unwrap();
+        answer
+    });
+    // Also when there is a key for that port, left by a panel that had it before.
+    std::fs::copy(
+        data.join(format!("panel-{real}.key")),
+        data.join(format!("panel-{relay}.key")),
+    )
+    .unwrap();
+    assert!(!answers(&data, relay));
+    let other = Folder::new();
+    assert!(!answers(&other.data(), real), "another data folder");
+}
+
+#[test]
+fn the_activity_names_who_did_it_in_pages_and_hides_from_a_viewer() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let vic = world.add(&ann, "vic", Viewer);
+    let opal = world.add(&ann, "opal", Operator);
+    let (key, key_number) = world.key(&opal, Operator);
+    // A change of the key is written down with the key and its person.
+    let act = json!({ "do": "start_all" }).to_string();
+    let begun = world.send("POST", "stacks/0/act", Some(&key), &act);
+    assert_eq!(begun.status, 200, "{}", begun.body);
+    let jobs = Jobs::of(&world.folder.stack());
+    let by = jobs.read(1).unwrap().by.unwrap();
+    assert_eq!(
+        by,
+        Asker::Key {
+            id: key_number,
+            name: "ci".to_owned(),
+            person_id: opal.id,
+            person: "opal".to_owned()
+        }
+    );
+    // What a program said, which a viewer does not get.
+    std::fs::write(
+        world.folder.0.join(".orcargo/dev/history.jsonl"),
+        format!(
+            "{}\n{}\n",
+            r#"{"event":"started","time":100,"kind":"update","from":"1.0","to":"1.1","first":100,"before":null}"#,
+            r#"{"event":"finished","time":101,"ending":"failed","message":"MARKER"}"#
+        ),
+    )
+    .unwrap();
+    let entries = |who: &str, query: &str| {
+        let reply = world.send("GET", &format!("activity{query}"), Some(who), "");
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply
+    };
+    let all = entries(&ann.token, "");
+    assert!(all.body.contains("MARKER"));
+    assert!(all.body.contains(r#""what":"invited""#), "{}", all.body);
+    for who in [&vic.token, &key] {
+        let seen = entries(who, "").body;
+        assert!(!seen.contains(r#""source":"panel""#), "{seen}");
+        assert!(seen.contains(r#""source":"job""#), "{seen}");
+        assert_eq!(seen.contains("MARKER"), who == &key, "{seen}");
+    }
+    // Sixty more, and the pages hold them all once, newest first.
+    for _ in 0..60 {
+        world.pass(1);
+        drop(jobs.begin("Stop everything", world.now(), None).unwrap());
+    }
+    let first = entries(&vic.token, "").json();
+    assert_eq!(first["entries"].as_array().unwrap().len(), 50);
+    let next = first["next"].as_str().unwrap();
+    let second = entries(&vic.token, &format!("?before={next}")).json();
+    assert_eq!(second["next"], Value::Null);
+    let times: Vec<u64> = first["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["entries"].as_array().unwrap())
+        .map(|entry| entry["at"].as_u64().unwrap())
+        .collect();
+    // The version of the history, and the fifty changes of the page that are kept.
+    assert_eq!(times.len(), 51);
+    assert!(times.is_sorted_by(|a, b| a >= b), "{times:?}");
+    let bad = world.send("GET", "activity?before=x", Some(&vic.token), "");
+    assert_eq!(bad.status, 400);
+}
+
+#[test]
+fn a_stack_is_taken_off_and_is_gone_from_the_page() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let number = world.listed_stack();
+    let path = format!("stacks/{number}");
+    world.ok("DELETE", &path, &ann, &Value::Null);
+    let again = world.send("DELETE", &path, Some(&ann.token), "");
+    assert_eq!(again.status, 404);
+}
+
+#[test]
+fn what_is_sent_is_not_repeated_in_a_refusal() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    for body in [
+        r#"{"name":"ann","password":"SECRETWORD12","more":1}"#,
+        r#"{"name":"ann","password":["SECRETWORD12"]}"#,
+        r#""SECRETWORD12""#,
+        r#"{"name":"ann""#,
+    ] {
+        for path in ["session", "setup", "link", "me/password", "me/confirm"] {
+            let reply = world.send("POST", path, Some(&ann.token), body);
+            assert_eq!(reply.status, 400, "{path} {body}");
+            assert!(!reply.body.contains("SECRET"), "{}", reply.body);
+        }
+    }
+}
+
+/// Strangers try passwords at the real cost and open connections that say nothing, and who is signed
+/// in is still served, also for what computes a password.
+#[test]
+fn a_flood_of_strangers_leaves_who_is_signed_in_served() {
+    let world = World::with_gate(Gate::default());
+    let ann = world.owner("ann");
+    let bob = world.add(&ann, "bob", Admin);
+    let port = world.server.port;
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let over = &over;
+        let flood: Vec<_> = (0..48)
+            .map(|number| {
+                scope.spawn(move || {
+                    let mut turned_away = 0;
+                    while !over.load(Ordering::SeqCst) {
+                        let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+                            continue;
+                        };
+                        // Half of them only open a connection.
+                        if number % 2 == 0 {
+                            let body = json!({ "name": "ann", "password": WRONG }).to_string();
+                            drop(write!(
+                                stream,
+                                "POST /api/v1/session HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+                                 Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            ));
+                        }
+                        let mut answer = String::new();
+                        drop(stream.read_to_string(&mut answer));
+                        turned_away += u32::from(answer.starts_with("HTTP/1.1 503 "));
+                    }
+                    turned_away
+                })
+            })
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let body = json!({ "password": PASSWORD }).to_string();
+        for _ in 0..20 {
+            assert_eq!(status(&world, &ann), 200);
+            assert_eq!(status(&world, &bob), 200);
+        }
+        for who in [&ann, &bob] {
+            let confirmed = world.send("POST", "me/confirm", Some(&who.token), &body);
+            assert_eq!(confirmed.status, 200, "{}", confirmed.body);
+        }
+        over.store(true, Ordering::SeqCst);
+        // Waiting connections end by themselves after five seconds.
+        let turned_away: u32 = flood.into_iter().map(|t| t.join().unwrap()).sum();
+        assert!(turned_away > 0, "the flood reached the limit");
+    });
+}

@@ -22,7 +22,11 @@ use std::time::Duration;
 use tokio::signal::unix::{signal, Signal, SignalKind};
 
 pub use key::{Key, KeyError};
+pub(crate) use rules::Endpoint;
+#[cfg(test)]
+pub(crate) use rules::ADDRESSES;
 
+use crate::accounts::Accounts;
 use crate::asker::{Asker, Caller, Role};
 use crate::machine::Machine;
 use crate::panel::Panel;
@@ -59,57 +63,73 @@ pub trait Identity: Send + Sync + 'static {
 /// The key of `orcargo web`: who has it may see and change the stacks.
 impl Identity for Key {
     fn who(&self, bearer: &str) -> Option<Caller> {
-        self.is(bearer).then_some(Caller {
-            asker: Asker::WebKey,
-            role: Role::Operator,
-        })
-    }
-}
-
-/// Nobody can sign in, so every request about the stacks is refused.
-#[derive(Debug, Clone, Copy)]
-pub struct NoSignIn;
-
-impl Identity for NoSignIn {
-    fn who(&self, _: &str) -> Option<Caller> {
-        None
+        self.is(bearer)
+            .then_some(Caller::new(Asker::WebKey, Role::Operator))
     }
 }
 
 /// When the server ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum Until {
     /// When the program is killed.
     Killed,
     /// At `SIGTERM` or `SIGINT`, after which the caller goes on.
     Signal,
+    /// When a test says so, or forgets the server.
+    #[cfg(test)]
+    Told(tokio::sync::oneshot::Receiver<()>),
 }
 
 impl Until {
     fn signals(self) -> io::Result<Stop> {
-        Ok(Stop(match self {
-            Self::Killed => None,
-            Self::Signal => Some((
+        Ok(match self {
+            Self::Killed => Stop::Never,
+            Self::Signal => Stop::Signals(
                 signal(SignalKind::terminate())?,
                 signal(SignalKind::interrupt())?,
-            )),
-        }))
+            ),
+            #[cfg(test)]
+            Self::Told(told) => Stop::Told(told),
+        })
     }
 }
 
-/// The signals that end the server, when it waits for them.
-pub(crate) struct Stop(Option<(Signal, Signal)>);
+/// What the server waits for to end.
+pub(crate) enum Stop {
+    Never,
+    Signals(Signal, Signal),
+    #[cfg(test)]
+    Told(tokio::sync::oneshot::Receiver<()>),
+}
 
 impl Stop {
     async fn wait(self) {
-        match self.0 {
-            Some((mut terminate, mut interrupt)) => tokio::select! {
+        match self {
+            Self::Never => std::future::pending().await,
+            Self::Signals(mut terminate, mut interrupt) => tokio::select! {
                 _ = terminate.recv() => {}
                 _ = interrupt.recv() => {}
             },
-            None => std::future::pending().await,
+            #[cfg(test)]
+            Self::Told(told) => drop(told.await),
         }
     }
+}
+
+/// A server for a test, which ends when `told` says so.
+#[cfg(test)]
+pub(crate) fn serve_told<M>(
+    listener: TcpListener,
+    panel: Arc<Panel<M>>,
+    identity: impl Identity,
+    accounts: Option<Arc<Accounts>>,
+    told: tokio::sync::oneshot::Receiver<()>,
+) -> io::Result<()>
+where
+    M: Machine + Send + Sync + 'static,
+{
+    let router = api::router(panel, accounts);
+    server::run(listener, Arc::new(identity), router, Until::Told(told))
 }
 
 /// Answers browsers until the program is stopped.
@@ -124,7 +144,7 @@ pub fn serve<M>(
 where
     M: Machine + Send + Sync + 'static,
 {
-    let router = api::router(panel.into());
+    let router = api::router(panel.into(), None);
     server::run(listener, Arc::new(identity), router, Until::Killed)
 }
 
@@ -133,11 +153,12 @@ pub(crate) fn serve_until_signal<M>(
     listener: TcpListener,
     panel: Arc<Panel<M>>,
     identity: impl Identity,
+    accounts: Option<Arc<Accounts>>,
 ) -> io::Result<()>
 where
     M: Machine + Send + Sync + 'static,
 {
-    let router = api::router(panel);
+    let router = api::router(panel, accounts);
     server::run(listener, Arc::new(identity), router, Until::Signal)
 }
 

@@ -163,13 +163,13 @@ impl Identity for Invented {
             "operator" => Role::Operator,
             _ => return None,
         };
-        Some(Caller {
-            asker: Asker::Person {
+        Some(Caller::new(
+            Asker::Person {
                 id: 1,
                 name: bearer.to_owned(),
             },
             role,
-        })
+        ))
     }
 }
 
@@ -228,6 +228,7 @@ fn start(folders: &Folders, world: &Arc<World>) -> u16 {
         data: folders.data(),
         reread: Duration::from_millis(50),
         launch: Box::new(|_, _, _, _| unreachable!("nothing is changed here")),
+        accounts: None,
     };
     let world = world.clone();
     let machine = move |stack: &Stack| Pretend {
@@ -369,27 +370,6 @@ fn a_settings_file_that_others_can_write_is_shown_with_why_and_not_used() {
     // Nobody, and a viewer where an operator is needed.
     assert_eq!(ask(port, "stacks", "somebody").0, 401);
     assert_eq!(ask(port, "stacks/1/logs?name=app-1", "viewer").0, 403);
-}
-
-#[test]
-fn without_accounts_nobody_gets_in() {
-    let folders = Folders::new("nobody");
-    let listener = http::listen(0).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let options = serve::Options {
-        data: folders.data(),
-        reread: Duration::from_secs(1),
-        launch: Box::new(|_, _, _, _| unreachable!()),
-    };
-    let world = Arc::<World>::default();
-    let machine = move |stack: &Stack| Pretend {
-        world: world.clone(),
-        name: stack.name.clone(),
-    };
-    std::thread::spawn(move || serve::run(listener, http::NoSignIn, options, machine));
-    for path in ["stacks", "problems", "stacks/1/status", "hello"] {
-        assert_eq!(ask(port, path, "operator").0, 401, "{path}");
-    }
 }
 
 /// The program itself: it says where it is, and ends well when told to.

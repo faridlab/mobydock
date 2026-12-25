@@ -3,6 +3,7 @@
 //! Everything that touches the machine goes through [`machine::Machine`], so the rest can be tested
 //! without Docker.
 
+pub mod accounts;
 pub mod act;
 pub mod asker;
 pub mod check;

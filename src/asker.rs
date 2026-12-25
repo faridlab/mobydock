@@ -7,10 +7,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::machine::Machine;
-use crate::people::is_plain;
+use crate::people::{is_plain, SessionId};
 
 /// What somebody may do. A later one may do all that an earlier one may.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     /// Sees how the stacks are, without the text of programs.
@@ -143,6 +143,23 @@ pub struct Caller {
     pub asker: Asker,
     /// What they may do now.
     pub role: Role,
+    /// Their session, when they signed in.
+    pub session: Option<SessionId>,
+    /// Whether they may do nothing but set up an authenticator app.
+    pub must_set_up: bool,
+}
+
+impl Caller {
+    /// Somebody without a session of the panel, such as a key.
+    #[must_use]
+    pub const fn new(asker: Asker, role: Role) -> Self {
+        Self {
+            asker,
+            role,
+            session: None,
+            must_set_up: false,
+        }
+    }
 }
 
 #[cfg(test)]

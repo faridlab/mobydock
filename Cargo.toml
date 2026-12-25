@@ -52,6 +52,13 @@ unwrap_used = "warn"
 expect_used = "warn"
 indexing_slicing = "warn"
 
+# Computing a password is slow on purpose. Without this it is many times slower again in tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 strip = true
 lto = true

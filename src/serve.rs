@@ -12,6 +12,7 @@ use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::accounts::Accounts;
 use crate::config::Stack;
 use crate::http::{self, Identity};
 use crate::lock;
@@ -38,6 +39,8 @@ pub struct Options {
     pub reread: Duration,
     /// How a change is started.
     pub launch: Launch,
+    /// The accounts, when people sign in here.
+    pub accounts: Option<Arc<Accounts>>,
 }
 
 /// Serves the page on a socket that already listens, and watches the stacks, until the program gets
@@ -58,6 +61,7 @@ where
         data,
         reread,
         launch,
+        accounts,
     } = options;
     let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
     let (stop, stopped) = mpsc::channel::<()>();
@@ -67,7 +71,7 @@ where
             .name("alerts".to_owned())
             .spawn(move || supervise(&data, &panel, &machine, reread, &stopped))?
     };
-    let result = http::serve_until_signal(listener, panel, identity);
+    let result = http::serve_until_signal(listener, panel, identity, accounts);
     drop(stop);
     // It ends every watcher before it ends itself. Its panic was written by the hook.
     drop(supervisor.join());

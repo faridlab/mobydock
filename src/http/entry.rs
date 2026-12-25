@@ -18,7 +18,7 @@ use hyper::body::{Body as _, Incoming};
 use tokio::sync::Notify;
 use tower::ServiceExt as _;
 
-use super::rules;
+use super::rules::{self, Access, Denied, Endpoint};
 use super::server::Place;
 use super::{assets, Identity, LARGEST};
 use crate::asker::Caller;
@@ -85,18 +85,24 @@ impl Entry {
             whole.notify_one();
         }
         let (mut parts, body) = request.into_parts();
-        let caller = match self.admit(&parts).await {
-            Ok(caller) => caller,
+        let (endpoint, caller) = match self.admit(&parts).await {
+            Ok(admitted) => admitted,
             Err(refusal) => return Ok(protected(refusal)),
         };
-        let_in.store(true, Ordering::Relaxed);
+        // Who asks an address for nobody stays a stranger to the server, whatever they send.
+        if caller.is_some() {
+            let_in.store(true, Ordering::Relaxed);
+        }
         let body = Limited::new(body, LARGEST)
             .collect()
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?
             .to_bytes();
         whole.notify_one();
-        parts.extensions.insert(caller);
+        if let Some(caller) = caller {
+            parts.extensions.insert(caller);
+        }
+        parts.extensions.insert(endpoint);
         parts.extensions.insert(place);
         let request = Request::from_parts(parts, Body::from(body));
         let response = match self.router.clone().oneshot(request).await {
@@ -106,9 +112,9 @@ impl Entry {
         Ok(protected(response))
     }
 
-    /// Who may go on to the router. Everybody else gets their whole answer here: a file of the page, or
-    /// why not.
-    async fn admit(&self, request: &Parts) -> Result<Caller, Response<Body>> {
+    /// What may go on to the router, and who asks for it: nobody, at an address for nobody. Everybody
+    /// else gets their whole answer here: a file of the page, or why not.
+    async fn admit(&self, request: &Parts) -> Result<(Endpoint, Option<Caller>), Response<Body>> {
         let Parts {
             method,
             uri,
@@ -136,16 +142,26 @@ impl Entry {
                 return Err(refused(StatusCode::UNSUPPORTED_MEDIA_TYPE));
             }
         }
+        let found = address
+            .strip_prefix(VERSION)
+            .and_then(|address| rules::of(method, address));
+        if let Some((Access::Nobody, endpoint)) = found {
+            return Ok((endpoint, None));
+        }
         let Some(caller) = self.who(headers).await else {
             return Err(refused(StatusCode::UNAUTHORIZED));
         };
-        let rule = address
-            .strip_prefix(VERSION)
-            .and_then(|address| rules::of(method, address));
-        match rule {
-            Some(rule) if rule.allows(&caller) => Ok(caller),
-            Some(_) => Err(refused(StatusCode::FORBIDDEN)),
-            None => Err(text(StatusCode::NOT_FOUND, PLAIN, "there is nothing here")),
+        let Some((Access::Known(rule), endpoint)) = found else {
+            return Err(text(StatusCode::NOT_FOUND, PLAIN, "there is nothing here"));
+        };
+        match rule.check(&caller) {
+            Ok(()) => Ok((endpoint, Some(caller))),
+            Err(Denied::NotAllowed) => Err(refused(StatusCode::FORBIDDEN)),
+            Err(Denied::SetUpFirst) => Err(text(
+                StatusCode::FORBIDDEN,
+                "application/json",
+                r#"{"needs":"authenticator"}"#,
+            )),
         }
     }
 

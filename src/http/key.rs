@@ -59,6 +59,11 @@ impl Key {
         })
     }
 
+    /// The key itself, for a program on this machine that proves it can read the file.
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+
     /// The address that gives the key to a browser. What follows `#` is never sent over a connection.
     /// It says `127.0.0.1`: `localhost` can also mean `::1`, where another program may listen and would
     /// get the key.

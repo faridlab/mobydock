@@ -6,9 +6,11 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
+use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use orcargo::accounts::{self, Accounts, PortFrom};
 use orcargo::asker::Asker;
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
@@ -17,11 +19,11 @@ use orcargo::http;
 use orcargo::init;
 use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
-use orcargo::people::Moment;
+use orcargo::people::{Moment, Name};
 use orcargo::report::{Outcome, Report};
 use orcargo::serve;
 use orcargo::stacks;
-use orcargo::store::{self, Store};
+use orcargo::store::{self, AccessError, Store};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::{self, Watcher};
@@ -131,6 +133,21 @@ enum Command {
     /// The page and the alerts for every stack of `orcargo stacks`, in one program that keeps running
     Serve {
         /// The port on 127.0.0.1
+        #[arg(long, default_value_t = http::PORT)]
+        port: u16,
+    },
+    /// Show the link that makes the first account of `serve`
+    SetupLink {
+        /// The port of `serve`
+        #[arg(long, default_value_t = http::PORT)]
+        port: u16,
+    },
+    /// For who is locked out of `serve`: end their password, sessions and keys, and show the link with
+    /// which they choose a new password
+    ResetPassword {
+        /// The name they sign in with
+        name: String,
+        /// The port of `serve`
         #[arg(long, default_value_t = http::PORT)]
         port: u16,
     },
@@ -458,17 +475,123 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
             .unwrap_or_default();
         eprintln!("orcargo: a part broke off at {place}");
     }));
+    let accounts = Arc::new(
+        Accounts::open(&data, port, PortFrom::Itself, clock()).context("the panel cannot start")?,
+    );
     print(&format!(
-        "http://127.0.0.1:{port}, on this machine only, for the stacks of `orcargo stacks`.\n\
-         Nobody can sign in yet, so the page shows nothing. The alerts run.\n"
+        "http://127.0.0.1:{port}, on this machine only, for the stacks of `orcargo stacks`.\n"
     ))?;
+    greet(&accounts, port)?;
     let machine = |stack: &Stack| Local::new(stack.folder.clone());
     let options = serve::Options {
         data,
         reread: serve::REREAD,
         launch: launcher(true)?,
+        accounts: Some(accounts.clone()),
     };
-    serve::run(listener, http::NoSignIn, options, machine).context("the panel stopped")?;
+    serve::run(listener, accounts, options, machine).context("the panel stopped")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+// People: the start of `serve`, and what is done about them in the terminal.
+
+fn clock() -> impl Fn() -> u64 + Send + Sync {
+    let machine = Local::new(PathBuf::new());
+    move || machine.now()
+}
+
+/// While nobody has an account, the start shows the link that makes the first one, to a terminal
+/// only: a log may be read by others.
+fn greet(accounts: &Accounts, port: u16) -> anyhow::Result<()> {
+    if accounts.has_people()? {
+        return Ok(());
+    }
+    if !std::io::stdout().is_terminal() {
+        let option = if port == http::PORT {
+            String::new()
+        } else {
+            format!(" --port {port}")
+        };
+        return print(&format!(
+            "Nobody has an account yet. Make the first one with `orcargo setup-link{option}` in a terminal.\n"
+        ));
+    }
+    let by = Asker::at_terminal(&Local::new(PathBuf::new()));
+    if let Some(link) = accounts.first_link(by.as_ref())? {
+        print(&first_owner_text(link.expose()))?;
+    }
+    Ok(())
+}
+
+fn first_owner_text(link: &str) -> String {
+    format!(
+        "Open this link to make the first account, the owner's. It works once, for 30 minutes:\n\n  {link}\n\n"
+    )
+}
+
+/// A link lets its holder in, so it is shown in a terminal and nowhere else. Looked at before
+/// anything changes.
+fn only_to_a_terminal() -> anyhow::Result<()> {
+    if !std::io::stdout().is_terminal() {
+        bail!(
+            "this shows a link that lets its holder in, so it is shown in a terminal only; \
+             over SSH, use `ssh -t`. Nothing was changed"
+        );
+    }
+    Ok(())
+}
+
+/// The open store of a panel that runs.
+fn store_of_panel(data: &Path, port: u16) -> anyhow::Result<Store> {
+    Store::existing(data)?.ok_or_else(|| store::LinkError::NoPanel(port).into())
+}
+
+/// `orcargo setup-link`.
+fn setup_link(port: u16) -> anyhow::Result<ExitCode> {
+    only_to_a_terminal()?;
+    let data = store::data_folder_here()?;
+    let machine = Local::new(PathBuf::new());
+    let link = store::setup_link(
+        &mut store_of_panel(&data, port)?,
+        port,
+        |port| accounts::answers(&data, port),
+        Asker::at_terminal(&machine).as_ref(),
+        Moment(machine.now()),
+    )?;
+    print(&first_owner_text(link.expose()))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `orcargo reset-password`.
+fn reset_password(name: &str, port: u16) -> anyhow::Result<ExitCode> {
+    only_to_a_terminal()?;
+    let name = Name::parse(name)?;
+    let data = store::data_folder_here()?;
+    let machine = Local::new(PathBuf::new());
+    let reset = store::reset_password(
+        &mut store_of_panel(&data, port)?,
+        &name,
+        port,
+        |port| accounts::answers(&data, port),
+        Asker::at_terminal(&machine).as_ref(),
+        Moment(machine.now()),
+    )
+    .map_err(|error| match error {
+        store::LinkError::Access(AccessError::NotFound) => {
+            anyhow::anyhow!("nobody has the name `{name}`")
+        }
+        error => error.into(),
+    })?;
+    print(&format!(
+        "The password, authenticator app, sessions and keys of {name} are ended now.\n\
+         Open this link to choose a new password. It works once, for 30 minutes:\n\n  {}\n\n",
+        reset.link.expose()
+    ))?;
+    if reset.no_owner_can_sign_in {
+        print(
+            "Until this link is used, no owner can sign in. If it gets lost, run this command again.\n",
+        )?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -732,6 +855,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             port,
         } => web(&stacks, env.as_deref(), port, open),
         Command::Serve { port } => serve_all(port),
+        Command::SetupLink { port } => setup_link(port),
+        Command::ResetPassword { name, port } => reset_password(&name, port),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
             number,

@@ -59,23 +59,40 @@ pub struct Refusal {
     pub status: StatusCode,
     /// What to show.
     pub message: String,
+    /// How many seconds to wait before the next try.
+    pub retry_after: Option<u64>,
 }
 
 type Answer = Result<String, Refusal>;
 
-fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
+pub(crate) fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
     Refusal {
         status,
         message: message.into(),
+        retry_after: None,
     }
 }
 
-fn unknown() -> Refusal {
+pub(crate) fn unknown() -> Refusal {
     refuse(StatusCode::NOT_FOUND, "there is nothing here")
 }
 
 fn failed(message: impl Into<String>) -> Refusal {
     refuse(StatusCode::BAD_GATEWAY, message)
+}
+
+/// The one place that keeps the text of programs from a viewer: what `make` answers holds none.
+pub(crate) fn shown_to<T>(
+    role: Role,
+    make: impl FnOnce() -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
+    text::shown_to(role, make).map_err(|mut refusal| {
+        // What went wrong on this side can hold what a program said.
+        if role < Role::Operator && refusal.status.is_server_error() {
+            text::HIDDEN.clone_into(&mut refusal.message);
+        }
+        refusal
+    })
 }
 
 /// The files of the changes are not as they should be.
@@ -170,6 +187,15 @@ impl Drop for Turn<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// What happened to one stack.
+pub(crate) struct StackChanges {
+    pub(crate) number: Number,
+    pub(crate) name: String,
+    pub(crate) environment: String,
+    pub(crate) history: History,
+    pub(crate) jobs: Vec<job::Job>,
 }
 
 /// The stacks of one page.
@@ -279,14 +305,7 @@ impl<M: Machine + Sync> Panel<M> {
     /// Why there is no result, for the page.
     pub fn answer(&self, ask: Ask<'_>) -> Answer {
         let role = ask.caller.role;
-        // The one place that keeps the text of programs from a viewer.
-        text::shown_to(role, || self.route(ask)).map_err(|mut refusal| {
-            // What went wrong on this side can hold what a program said.
-            if role < Role::Operator && refusal.status.is_server_error() {
-                text::HIDDEN.clone_into(&mut refusal.message);
-            }
-            refusal
-        })
+        shown_to(role, || self.route(ask))
     }
 
     fn route(&self, ask: Ask<'_>) -> Answer {
@@ -327,10 +346,13 @@ impl<M: Machine + Sync> Panel<M> {
         let before = site.busy.fetch_add(1, Ordering::SeqCst);
         let _turn = Turn(&site.busy);
         if before >= MOST_PER_STACK {
-            return Err(refuse(
-                StatusCode::TOO_MANY_REQUESTS,
-                "this stack answers slowly; try again",
-            ));
+            return Err(Refusal {
+                retry_after: Some(5),
+                ..refuse(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "this stack answers slowly; try again",
+                )
+            });
         }
         match (ask.method, what) {
             ("GET", "status") => ready.status(&site.look),
@@ -348,6 +370,38 @@ impl<M: Machine + Sync> Panel<M> {
             ("POST", "reply") => ready.reply(&ask.caller.asker, ask.body),
             _ => Err(unknown()),
         }
+    }
+
+    /// The history and the last changes of every stack that can be used; the number of one whose
+    /// files cannot be read.
+    pub(crate) fn changes(&self) -> Vec<Result<StackChanges, Number>> {
+        self.sites()
+            .iter()
+            .filter_map(|site| {
+                let ready = site.ready.as_ref().ok()?;
+                let history = History::read(&ready.stack, &ready.machine).ok();
+                let jobs = ready.jobs().recent(usize::MAX).ok();
+                Some(match (history, jobs) {
+                    (Some(history), Some(jobs)) => Ok(StackChanges {
+                        number: site.number,
+                        name: site.name.clone(),
+                        environment: site.environment.clone(),
+                        history,
+                        jobs,
+                    }),
+                    _ => Err(site.number),
+                })
+            })
+            .collect()
+    }
+
+    /// Stops showing a stack that was just taken off the list, without waiting for the list to be
+    /// read again.
+    pub(crate) fn forget(&self, number: Number) {
+        self.sites
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|site| site.number != number);
     }
 
     /// What the alerts see, for every stack. It reads what the program that watches wrote down, and
