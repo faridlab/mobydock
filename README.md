@@ -40,20 +40,25 @@ A `?` means Orcargo could not tell. It never shows that as good.
 
 ## Install
 
-Until 0.4.0 is out, the [releases](https://github.com/faridlab/orcargo/releases) hold the program under its old name, `mobydock`; the
-commands below are for 0.4.0 and later.
+Until 0.4.0 is out, build it yourself; the [releases](https://github.com/faridlab/orcargo/releases) so far have an older name.
 
-For Linux, on a server (`aarch64` in place of `x86_64` for ARM):
+On Linux or a Mac, with Homebrew:
 
 ```sh
-base=https://github.com/faridlab/orcargo/releases/latest/download
-file=orcargo-x86_64-unknown-linux-gnu.tar.gz
-curl -fsSLO "$base/$file" && curl -fsSL "$base/SHA256SUMS" | sha256sum -c --ignore-missing &&
-  tar -xzf "$file" && sudo install orcargo /usr/local/bin/
+brew install faridlab/tap/orcargo
 ```
 
-The program inside runs on any Linux of that processor. On a Mac, or to build it yourself, with
-[Rust](https://rustup.rs) 1.99 or newer:
+On a server, the script compares the checksum of the program and puts it in `/usr/local/bin`, or in `~/.local/bin` when you may not
+write there. `ORCARGO_VERSION=0.4.0` before `sh` takes that version.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/faridlab/orcargo/master/scripts/install.sh | sh
+```
+
+Every file of a release was built by GitHub from its tag. With the GitHub command you can check that:
+`gh attestation verify <file> --repo faridlab/orcargo`. The Linux program runs on any Linux of its processor.
+
+To build it yourself, with [Rust](https://rustup.rs) 1.99 or newer:
 
 ```sh
 cargo install --git https://github.com/faridlab/orcargo
@@ -340,6 +345,11 @@ ssh -L 127.0.0.1:7410:127.0.0.1:7410 shop-production
   itself does.
 - **Services without a health check** show as `no check`. Add a `healthcheck` in your Compose file to do better.
 - **A machine cannot report its own death.** Keep a monitor somewhere else as well.
+
+## Help
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to start, and the [roadmap](docs/roadmap.md) what is planned. A security problem goes
+[here](SECURITY.md), not into an issue.
 
 ## Licence
 

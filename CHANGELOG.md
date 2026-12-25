@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for people who use Mobydock. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version may
+What changed for people who use Orcargo. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version may
 break something, and says so here.
 
 ## [Unreleased]
@@ -13,6 +13,8 @@ break something, and says so here.
   a setting into it.
 - `config` checks the settings file alone, without Docker or the env file, and `config --schema` prints a JSON schema for
   editors.
+- Programs for Mac, an install script that compares the checksum, and `brew install faridlab/tap/orcargo`. GitHub builds the files
+  of a release from its tag and signs where they come from.
 
 ## [0.3.0] - 2026-12-25
 
