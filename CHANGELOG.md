@@ -3,6 +3,10 @@
 What changed for people who use Mobydock. Versions follow [semantic versioning](https://semver.org); before 1.0, a minor version may
 break something, and says so here.
 
+## [Unreleased]
+
+- An update that finds nothing here now says first that the project name may have changed, before it names the first start.
+
 ## [0.1.0] - 2026-12-25
 
 The first release, for Linux on x86-64 and ARM. Each file is one program that needs nothing else from the system; it calls

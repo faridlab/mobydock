@@ -37,7 +37,7 @@ pub enum UpdateError {
     )]
     Exists(String),
     /// An update needs something that runs.
-    #[error("nothing was ever started here; use `mobydock install`, or `mobydock deploy --first`, for the first start")]
+    #[error("nothing was ever started here under this project name. If the stack ran from another folder, give it the name it had there (COMPOSE_PROJECT_NAME in the env file); a first start would open it empty. Only for a new stack: `mobydock install`, or `mobydock deploy --first`")]
     Nothing,
     /// The version cannot be used or found.
     #[error(transparent)]
