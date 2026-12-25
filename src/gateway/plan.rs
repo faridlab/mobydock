@@ -381,9 +381,8 @@ fn lead(
     its.sort_by(|a, b| a.name.cmp(&b.name));
     if its.is_empty() {
         return match others.iter().find(|container| container.running) {
-            Some(other) => out(format!(
-                "the containers of this project name were started from {}, not from {}",
-                other.folder.display(),
+            Some(_) => out(format!(
+                "containers of this project name run that Compose did not start from {}",
                 project.folder.display()
             )),
             None => (Standing::Stopped, Vec::new()),
@@ -621,7 +620,7 @@ mod tests {
             ("web", outside, "no address"),
             ("web", foreign, "no address"),
             ("web", host, "no address"),
-            ("web", elsewhere, "/elsewhere"),
+            ("web", elsewhere, "did not start from /srv/one"),
             ("near", container("one", 1, true), "host"),
         ] {
             let one = [stack(1, "one", &[claim("shop", service)])];

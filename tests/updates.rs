@@ -120,7 +120,10 @@ impl Machine for Server {
             });
         }
         if line.starts_with("docker network disconnect") {
-            assert_eq!(line, "docker network disconnect shop_default orcargo-gateway");
+            assert_eq!(
+                line,
+                "docker network disconnect shop_default orcargo-gateway"
+            );
             self.done.borrow_mut().push("leave".to_owned());
             return Ok(Output {
                 success: self.gateway.get() != Gateway::Stuck,
@@ -636,7 +639,10 @@ fn the_gateway_leaves_a_network_compose_has_to_make_anew_before_anything_changes
     let server = Server::new();
     server.gateway.set(Gateway::Stuck);
     let error = update_to(&server, "1.1").unwrap_err();
-    assert!(error.to_string().ends_with("nothing was changed"), "{error}");
+    assert!(
+        error.to_string().ends_with("nothing was changed"),
+        "{error}"
+    );
     assert_eq!(server.did(), "leave");
     assert_eq!(server.written_version(), "1.0");
 }

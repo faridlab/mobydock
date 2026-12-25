@@ -312,7 +312,8 @@ fn in_the_way(host: &dyn Machine, gathered: &Gathered, row: &docker::Row) -> Vec
         if changed.iter().any(|network| row.networks.contains(network)) {
             notes.push(format!(
                 "The networks of {} ({}) changed in its Compose file. `docker compose up` would stop it and fail with \
-                 \"has active endpoints\": run `orcargo gateway leave {number}` first.",
+                 \"has active endpoints\": run `orcargo gateway leave {number}` first. If it failed already, run \
+                 `docker compose down` and then `up`.",
                 stack.name, stack.environment
             ));
         }
