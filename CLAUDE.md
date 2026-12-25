@@ -22,6 +22,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 
 ## Where things are
 
+For people: `README.md` (short) and `docs/guide/`. A new setting goes into the table in `docs/guide/settings.md`; a test holds it to the schema.
+
 | File | What |
 |---|---|
 | `src/config.rs` | `orcargo.yaml`, and its rules |

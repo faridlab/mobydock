@@ -48,7 +48,7 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 - [x] **2.5** A demo stack in `examples/`: an application, PostgreSQL, a migration, backup and restore. `project`
 - [x] **2.6** CI runs the demo with real Docker, through every failure of an update. `project`
 - [x] **2.7** `CONTRIBUTING.md`, `SECURITY.md`, a code of conduct, forms for issues and pull requests, first tasks. `project`
-- [ ] **2.8** Documentation pages; the README becomes short. `project`
+- [x] **2.8** Documentation pages; the README becomes short. `project`
 - [x] **2.9** `orcargo config` checks the settings file alone, and editors get a schema for it. `core`
 
 ## 0.5.0: a panel that runs by itself, with people
