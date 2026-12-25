@@ -1,325 +1,96 @@
-# MobyDock - Modern Docker Development Environment
+# Mobydock
 
-A comprehensive, production-ready Docker development environment with the latest services and development tools. Perfect for rapid application development, testing, and deployment.
+One small program that sits beside a Docker Compose stack, on a server or a laptop, and tells you whether the machine is
+ready for it and how it is doing now.
 
-## 🚀 Features
+It is young. Today it has two commands, and neither changes anything:
 
-### Core Services
-- **MariaDB 11.4** - Latest MariaDB with UTF8MB4 support
-- **PostgreSQL 16** - Modern PostgreSQL with useful extensions
-- **MongoDB 7.0** - Latest MongoDB with authentication
-- **Redis 7.2** - High-performance Redis with custom config
-- **Portainer CE** - Docker management interface
-- **MailHog** - Email testing and debugging
+| Command | Question it answers |
+|---|---|
+| `mobydock check` | Is this machine ready? Docker, memory, disk, ports, the Compose file, and settings still missing |
+| `mobydock status` | How is the stack now? Every service, the disk, the application itself, and the last backup |
 
-### Development Tools
-- **Adminer** - Universal database management
-- **pgAdmin 4** - PostgreSQL administration
-- **MongoDB Express** - MongoDB web interface
-- **Redis Commander** - Redis management interface
-- **Optional Services** (via profiles):
-  - Node.js development environment
-  - PHP/Apache development
-  - Nginx reverse proxy
-  - RabbitMQ message queue
-  - Elasticsearch + Kibana
-  - Jaeger tracing
-  - Seq logging
+Safe updates, going back to an earlier version, alerts and a web page are planned: see [docs/design.md](docs/design.md).
 
-## 📋 Prerequisites
+```text
+shop  production
 
-- Docker >= 20.10
-- Docker Compose >= 2.0
-- Make (optional, for convenient commands)
-- 4GB+ RAM recommended
+  ok    shop-app-1   1.4.0  running  healthy   Up 3 days (healthy)
+  ?     shop-jobs-1  1.4.0  running  no check  Up 3 days
+  ok    shop-db-1    18     running  healthy   Up 3 weeks (healthy)
 
-## 🛠 Quick Start
+  ok    disk     41% used, 59.2 GB free
+  ok    address  https://shop.example.com/up answers 200
+  FAIL  backup   30 hours ago; it may be at most 26 hours old
 
-### 1. Clone and Setup
-```bash
-git clone <repository-url>
-cd mobydock
-make install
+1 to fix, 1 not checked.
 ```
 
-### 2. Start Services
-```bash
-# Start core services
-make up
+A `?` means Mobydock could not tell. It never shows that as good.
 
-# Or with Docker Compose
-docker-compose up -d
+## Install
+
+There is no download yet. With [Rust](https://rustup.rs) 1.99 or newer:
+
+```sh
+cargo install --git https://github.com/faridlab/mobydock
 ```
 
-### 3. Access Services
+It needs `docker` with the Compose plugin, `df`, and `curl` for a health address. It runs on Linux and macOS.
 
-| Service | URL | Credentials |
-|---------|-----|-------------|
-| Adminer | http://localhost:8080 | mariadb: dev/dev123 |
-| pgAdmin | http://localhost:5050 | dev@example.com / admin123 |
-| MongoDB Express | http://localhost:8081 | dev/dev123 |
-| Redis Commander | http://localhost:8082 | - |
-| MailHog | http://localhost:8025 | - |
-| Portainer | http://localhost:9000 | Setup on first visit |
+## Set it up
 
-### Database Connections
+Put a `mobydock.yaml` beside your Compose file. Only `version`, `name` and one environment with a `compose_file` are
+required. Every path and command starts from the folder of this file.
 
-#### MariaDB
-- **Host:** localhost
-- **Port:** 3306
-- **User:** dev
-- **Password:** dev123
-- **Database:** app_db
+```yaml
+version: 1
+name: shop
 
-#### PostgreSQL
-- **Host:** localhost
-- **Port:** 5432
-- **User:** dev
-- **Password:** dev123
-- **Database:** app_db
+environments:
+  dev:
+    compose_file: compose.dev.yaml
 
-#### MongoDB
-- **Host:** localhost
-- **Port:** 27017
-- **User:** root
-- **Password:** password (change in .env)
-- **Database:** app_db
-
-#### Redis
-- **Host:** localhost
-- **Port:** 6379
-- **Password:** (none by default)
-
-## 🎯 Usage
-
-### Basic Commands (with Make)
-```bash
-# Start all services
-make up
-
-# Stop all services
-make down
-
-# View logs
-make logs
-
-# Access service shells
-make shell-mariadb
-make shell-postgres
-make shell-mongo
-make shell-redis
-
-# Database backup/restore
-make db-backup
-make db-restore
-
-# Check service health
-make health
-make status
+  production:
+    compose_file: compose.yaml
+    env_file: .env
+    finishes: [migrate]            # services that do their work and stop
+    check:
+      settings_example: .env.example
+      min_free_disk: 10GB
+      min_memory: 4GB
+      commands:
+        - ./scripts/preflight.sh
+    health:
+      url: https://shop.example.com/up
+      command: docker compose exec -T app shop doctor
+    backup:
+      max_age: 26h
+      last_backup_command: ./scripts/last-backup.sh   # prints seconds since 1970
 ```
 
-### Docker Compose Commands
-```bash
-# Build and start
-docker-compose up -d --build
+Then, from that folder or one below it:
 
-# View logs
-docker-compose logs -f
-
-# Execute commands
-docker-compose exec mariadb mysql -u root -ppassword
-docker-compose exec postgres psql -U dev -d app_db
-docker-compose exec mongo mongosh -u root -p password
-docker-compose exec redis redis-cli
+```sh
+mobydock check --env production
+mobydock status --env production
+mobydock status --env production --json
 ```
 
-### Development Profiles
-```bash
-# Start with Node.js development
-make up-node
+`--env` is not needed when the file has one environment.
 
-# Start with monitoring tools
-make up-monitoring
+**The commands in this file run as you.** Treat it with the same care as a script, and give it commands that only read:
+Mobydock changes nothing itself, but it cannot promise that for them.
 
-# Start with search tools
-make up-search
+## Good to know
 
-# Start with message queue
-make up-queue
+- **Exit codes:** 0 when nothing must be fixed, 1 when something must, 2 when Mobydock could not run.
+- **Your settings stay private.** Mobydock shows the names of settings, never their values. Messages of other programs are
+  shown with every value from the env file replaced by `[hidden]`. Values shorter than four characters are not replaced,
+  and without an `env_file` there is nothing to compare with.
+- **Services without a health check** show as `no check`. Add a `healthcheck` in your Compose file to do better.
+- **A machine cannot report its own death.** Keep a monitor somewhere else as well.
 
-# Start with admin tools
-make up-admin
-```
+## Licence
 
-## 🔧 Configuration
-
-### Environment Variables
-Copy `.env.example` to `.env` and customize:
-
-```bash
-cp .env.example .env
-```
-
-Key variables to customize:
-- Database passwords
-- Service credentials
-- Network settings
-- Resource limits
-
-### Custom Configurations
-- **Redis:** `redis.conf` - Redis server configuration
-- **Database init:** `init-scripts/` - Database initialization scripts
-- **Dev services:** `docker-compose.dev.yml` - Additional development services
-
-## 📊 Service Architecture
-
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Adminer       │    │   pgAdmin       │    │ MongoDB Express │
-│   (8080)        │    │   (5050)        │    │   (8081)        │
-└─────────┬───────┘    └─────────┬───────┘    └─────────┬───────┘
-          │                      │                      │
-          └──────────────────────┼──────────────────────┘
-                                 │
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   MariaDB       │    │   PostgreSQL    │    │   MongoDB       │
-│   (3306)        │    │   (5432)        │    │   (27017)       │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Redis         │    │   MailHog       │    │   Portainer     │
-│   (6379)        │    │   (8025)        │    │   (9000)        │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-```
-
-## 🗂 Project Structure
-
-```
-mobydock/
-├── docker-compose.yml              # Main services
-├── docker-compose.dev.yml          # Development services
-├── redis.conf                      # Redis configuration
-├── Makefile                        # Convenience commands
-├── README.md                       # This file
-├── .env.example                    # Environment template
-├── init-scripts/                   # Database initialization
-│   ├── mariadb/
-│   ├── postgres/
-│   └── mongo/
-├── data/                           # Data storage (auto-created)
-├── logs/                           # Log files (auto-created)
-└── backups/                        # Database backups (auto-created)
-```
-
-## 🔒 Security Considerations
-
-- **Default credentials** are for development only
-- **Change all passwords** before production use
-- **Network isolation** via custom Docker network
-- **No exposed services** except development ports
-- **SSL/TLS** should be added for production
-
-## 📈 Performance Tuning
-
-### Resource Limits
-- Redis: 256MB memory limit
-- MongoDB: 3GB minimum recommended
-- PostgreSQL: 1GB minimum recommended
-- Mariaadb: 1GB minimum recommended
-
-### Optimization Tips
-1. Use Docker volumes for persistence
-2. Configure proper memory limits
-3. Monitor resource usage with `make status`
-4. Regular database backups with `make db-backup`
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-**Port conflicts:**
-```bash
-# Check what's using ports
-lsof -i :3306,5432,27017,6379,9000
-
-# Change ports in docker-compose.yml
-```
-
-**Permission issues:**
-```bash
-# Fix Docker permissions
-sudo chown -R $USER:$USER ./data ./logs ./backups
-```
-
-**Service won't start:**
-```bash
-# Check logs
-docker-compose logs [service-name]
-
-# Rebuild without cache
-docker-compose build --no-cache
-```
-
-**Memory issues:**
-```bash
-# Increase Docker memory limits
-# Check available memory
-docker system df
-```
-
-### Reset Environment
-```bash
-# Complete reset
-make uninstall
-
-# Start fresh
-make install
-```
-
-## 🚀 Production Deployment
-
-### Security Checklist
-- [ ] Change all default passwords
-- [ ] Enable SSL/TLS
-- [ ] Configure firewalls
-- [ ] Set up monitoring
-- [ ] Backup strategy
-- [ ] Update configurations
-
-### Scaling
-- Use Docker Swarm or Kubernetes
-- Configure load balancers
-- Set up database replication
-- Implement caching strategies
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## 📄 License
-
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## 🔗 Useful Links
-
-- [Docker Documentation](https://docs.docker.com/)
-- [Docker Compose Documentation](https://docs.docker.com/compose/)
-- [MariaDB Documentation](https://mariadb.com/kb/en/)
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/)
-- [MongoDB Documentation](https://docs.mongodb.com/)
-- [Redis Documentation](https://redis.io/documentation)
-
-## 📞 Support
-
-For issues and questions:
-1. Check the troubleshooting section
-2. Search existing issues
-3. Create a new issue with detailed information
-
----
-
-**Happy Developing! 🎉**
+[MIT](LICENSE). The local development toolbox this repository held before is at the tag `old-toolbox`.

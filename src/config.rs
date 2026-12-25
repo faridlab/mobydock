@@ -1,0 +1,282 @@
+//! The settings file, `mobydock.yaml`.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::units::{Bytes, Length};
+
+/// The name of the settings file.
+pub const FILE_NAME: &str = "mobydock.yaml";
+
+/// Why the settings file cannot be used.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// No settings file here or in a parent folder.
+    #[error("no {FILE_NAME} in {0}, in its deployment folder, or in a folder above it")]
+    NotFound(PathBuf),
+    /// The file exists but cannot be read.
+    #[error("cannot read {path}: {source}")]
+    Read {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        source: std::io::Error,
+    },
+    /// The file is not valid.
+    #[error("{path} is not valid: {source}")]
+    Parse {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        source: Box<serde_saphyr::Error>,
+    },
+    /// The file was written for another version of this tool.
+    #[error("{path} says version {found}; this mobydock reads version 1")]
+    Version {
+        /// The file.
+        path: PathBuf,
+        /// The version it names.
+        found: u32,
+    },
+    /// The health address is not a web address.
+    #[error("the health address of `{0}` must start with http:// or https://")]
+    HealthUrl(String),
+    /// The environment asked for is not in the file.
+    #[error("there is no environment `{asked}`; the file has: {known}")]
+    UnknownEnvironment {
+        /// The name asked for.
+        asked: String,
+        /// The names in the file.
+        known: String,
+    },
+    /// Several environments and none was chosen.
+    #[error("choose an environment with --env: {0}")]
+    ChooseEnvironment(String),
+}
+
+/// The settings file as written.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    version: u32,
+    /// The name of the stack, shown in reports.
+    pub name: String,
+    environments: BTreeMap<String, Environment>,
+}
+
+/// One place the stack runs, such as `dev` or `production`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    /// The Compose file, relative to the settings file.
+    pub compose_file: PathBuf,
+    /// The file with the settings of the stack. Without it, Compose reads `.env` by itself.
+    pub env_file: Option<PathBuf>,
+    /// Services that do their work and stop, so a stopped one is not a problem.
+    #[serde(default)]
+    pub finishes: Vec<String>,
+    /// What `check` looks at besides the basics.
+    #[serde(default)]
+    pub check: CheckConfig,
+    /// How to ask the application itself whether it is healthy.
+    #[serde(default)]
+    pub health: HealthConfig,
+    /// How to learn when the last backup was made.
+    pub backup: Option<BackupConfig>,
+}
+
+/// What `check` looks at besides the basics.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckConfig {
+    /// An example of the env file; settings named there and missing here are reported.
+    pub settings_example: Option<PathBuf>,
+    /// The least free disk space.
+    pub min_free_disk: Option<Bytes>,
+    /// The least memory of the machine Docker runs on.
+    pub min_memory: Option<Bytes>,
+    /// Commands of the product that must succeed.
+    #[serde(default)]
+    pub commands: Vec<String>,
+}
+
+/// How to ask the application itself whether it is healthy.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HealthConfig {
+    /// An address that answers with a success code while the application works.
+    pub url: Option<String>,
+    /// A command that succeeds while the application works.
+    pub command: Option<String>,
+}
+
+/// How to learn when the last backup was made.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupConfig {
+    /// The oldest the last backup may be.
+    pub max_age: Length,
+    /// A command that prints the time of the last backup in seconds since 1970.
+    pub last_backup_command: String,
+}
+
+/// One environment, with everything needed to look at it.
+#[derive(Debug)]
+pub struct Stack {
+    /// The name of the stack.
+    pub name: String,
+    /// The name of the environment.
+    pub environment: String,
+    /// The folder of the settings file; every path and command starts here.
+    pub folder: PathBuf,
+    /// The settings of the environment.
+    pub settings: Environment,
+}
+
+impl Stack {
+    /// A path from the settings file as a full path.
+    #[must_use]
+    pub fn path(&self, path: &Path) -> PathBuf {
+        self.folder.join(path)
+    }
+}
+
+/// Finds the settings file in `start`, its `deployment` folder, or the same in a folder above it.
+///
+/// # Errors
+/// When there is none.
+pub fn find(start: &Path) -> Result<PathBuf, ConfigError> {
+    start
+        .ancestors()
+        .flat_map(|folder| {
+            [
+                folder.join(FILE_NAME),
+                folder.join("deployment").join(FILE_NAME),
+            ]
+        })
+        .find(|path| path.is_file())
+        .ok_or_else(|| ConfigError::NotFound(start.to_path_buf()))
+}
+
+/// Reads the settings file and picks one environment.
+///
+/// # Errors
+/// When the file cannot be read or is not valid, or the environment is not clear.
+pub fn load(path: &Path, environment: Option<&str>) -> Result<Stack, ConfigError> {
+    let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let config: Config = serde_saphyr::from_str(&text).map_err(|source| ConfigError::Parse {
+        path: path.to_path_buf(),
+        source: Box::new(source),
+    })?;
+    if config.version != 1 {
+        return Err(ConfigError::Version {
+            path: path.to_path_buf(),
+            found: config.version,
+        });
+    }
+    let folder = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    pick(config, folder, environment)
+}
+
+fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, ConfigError> {
+    let known = config
+        .environments
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut environments = config.environments;
+    let (environment, settings) = match asked {
+        Some(asked) => {
+            environments
+                .remove_entry(asked)
+                .ok_or_else(|| ConfigError::UnknownEnvironment {
+                    asked: asked.to_owned(),
+                    known,
+                })?
+        }
+        None if environments.len() == 1 => environments
+            .pop_first()
+            .ok_or(ConfigError::ChooseEnvironment(known))?,
+        None => return Err(ConfigError::ChooseEnvironment(known)),
+    };
+    if let Some(url) = &settings.health.url {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(ConfigError::HealthUrl(environment));
+        }
+    }
+    Ok(Stack {
+        name: config.name,
+        environment,
+        folder,
+        settings,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TWO: &str = "
+version: 1
+name: shop
+environments:
+  dev: {compose_file: compose.dev.yaml}
+  production:
+    compose_file: compose.yaml
+    env_file: .env
+    backup: {max_age: 26h, last_backup_command: ./last.sh}
+";
+
+    fn stack(text: &str, environment: Option<&str>) -> Result<Stack, ConfigError> {
+        pick(
+            serde_saphyr::from_str(text).unwrap(),
+            PathBuf::from("/srv/shop"),
+            environment,
+        )
+    }
+
+    #[test]
+    fn picks_the_environment_asked_for() {
+        let stack = stack(TWO, Some("production")).unwrap();
+        assert_eq!(stack.environment, "production");
+        assert_eq!(
+            stack.path(&stack.settings.compose_file),
+            PathBuf::from("/srv/shop/compose.yaml")
+        );
+    }
+
+    #[test]
+    fn asks_to_choose_between_several() {
+        let error = stack(TWO, None).unwrap_err().to_string();
+        assert!(error.contains("dev, production"), "{error}");
+        let error = stack(TWO, Some("uat")).unwrap_err().to_string();
+        assert!(error.contains("`uat`"), "{error}");
+    }
+
+    #[test]
+    fn a_misspelled_setting_is_refused() {
+        let text = TWO.replace("env_file", "envfile");
+        let error = serde_saphyr::from_str::<Config>(&text)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("envfile"), "{error}");
+    }
+
+    #[test]
+    fn the_health_address_must_be_a_web_address() {
+        let text = "
+version: 1
+name: shop
+environments:
+  dev: {compose_file: c.yaml, health: {url: 'file:///etc/passwd'}}
+";
+        assert!(matches!(stack(text, None), Err(ConfigError::HealthUrl(_))));
+    }
+}
