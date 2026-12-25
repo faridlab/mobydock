@@ -181,6 +181,7 @@ fn services_of(stack: &Stack, machine: &dyn Machine) -> Result<Vec<Service>, Str
                 state: "not started".to_owned(),
                 health: "-".to_owned(),
                 since: String::new(),
+                ports: Vec::new(),
                 outcome: Outcome::Fail,
             });
         }
@@ -217,6 +218,7 @@ fn describe(container: &Container, optional: bool, finishing: &BTreeSet<&str>) -
         state: container.state.clone(),
         health: health.to_owned(),
         since: container.status.clone(),
+        ports: container.ports().into_iter().collect(),
         outcome,
     }
 }

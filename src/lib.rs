@@ -3,12 +3,15 @@
 //! Everything that touches the machine goes through [`machine::Machine`], so the rest can be tested
 //! without Docker.
 
+pub mod act;
 pub mod check;
 pub mod compose;
 pub mod config;
 pub mod deploy;
 pub mod history;
+pub mod lock;
 pub mod machine;
+pub mod panel;
 pub mod probe;
 pub mod report;
 pub mod settings;

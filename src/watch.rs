@@ -10,6 +10,7 @@ use thiserror::Error;
 use crate::compose;
 use crate::config::Stack;
 use crate::history;
+use crate::lock;
 use crate::machine::Machine;
 use crate::probe;
 use crate::report::{Finding, Outcome, Service};
@@ -101,12 +102,6 @@ pub struct Watcher<'a> {
     slow: Option<(u64, Vec<Finding>)>,
 }
 
-/// The file an update holds locked while it runs.
-#[must_use]
-pub fn update_lock(stack: &Stack) -> PathBuf {
-    history::folder(stack).join("lock")
-}
-
 impl<'a> Watcher<'a> {
     /// Reads the settings and what was known before.
     ///
@@ -150,7 +145,7 @@ impl<'a> Watcher<'a> {
     /// Looks once, and sends what is new. The answer is what to write in the log.
     pub fn look(&mut self) -> Vec<String> {
         // During an update the application is stopped on purpose, and somebody is looking.
-        if self.machine.locked(&update_lock(self.stack)) {
+        if self.machine.locked(&lock::change_file(self.stack)) {
             return Vec::new();
         }
         let before = self.memory.clone();

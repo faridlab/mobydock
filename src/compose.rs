@@ -4,12 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Stack;
-use crate::machine::Machine;
+use crate::machine::{Machine, Output};
 
 const LIMIT: Duration = Duration::from_secs(30);
+/// Starting can fetch or build images first.
+const START_LIMIT: Duration = Duration::from_mins(10);
+/// Docker gives a program ten seconds to stop by itself; a stack may ask for more.
+const STOP_LIMIT: Duration = Duration::from_mins(5);
 
 /// One container, as `docker compose ps` describes it.
 #[derive(Debug, Clone, Deserialize)]
@@ -52,6 +56,17 @@ impl Container {
             .iter()
             .flatten()
             .any(|publisher| publisher.published_port == u32::from(port))
+    }
+
+    /// The ports of the machine it holds.
+    #[must_use]
+    pub fn ports(&self) -> BTreeSet<u16> {
+        self.publishers
+            .iter()
+            .flatten()
+            .filter_map(|publisher| u16::try_from(publisher.published_port).ok())
+            .filter(|port| *port != 0)
+            .collect()
     }
 
     /// The version part of the image: `1.4.0` of `registry:5000/shop:1.4.0@sha256:…`.
@@ -251,7 +266,96 @@ pub fn project(stack: &Stack, machine: &dyn Machine) -> Result<Project, String> 
 /// # Errors
 /// The message of Docker. It can hold values of settings.
 pub fn up(stack: &Stack, machine: &dyn Machine) -> Result<(), String> {
-    compose(stack, machine, &["up", "-d"], Duration::from_mins(10)).map(drop)
+    compose(stack, machine, &["up", "-d"], START_LIMIT).map(drop)
+}
+
+/// Starts one service and what it needs.
+///
+/// # Errors
+/// The message of Docker. It can hold values of settings.
+pub fn up_one(stack: &Stack, machine: &dyn Machine, service: &str) -> Result<(), String> {
+    compose(stack, machine, &["up", "-d", service], START_LIMIT).map(drop)
+}
+
+/// Stops every container of the stack and keeps them.
+///
+/// # Errors
+/// The message of Docker. It can hold values of settings.
+pub fn stop(stack: &Stack, machine: &dyn Machine) -> Result<(), String> {
+    compose(stack, machine, &["stop"], STOP_LIMIT).map(drop)
+}
+
+/// Runs `docker start`, `stop` or `restart` for one container.
+///
+/// # Errors
+/// The message of Docker.
+pub fn control(machine: &dyn Machine, verb: &str, container: &str) -> Result<(), String> {
+    docker(machine, &[verb, container], STOP_LIMIT).map(drop)
+}
+
+fn docker(machine: &dyn Machine, args: &[&str], limit: Duration) -> Result<Output, String> {
+    let output = machine
+        .run("docker", args, limit)
+        .map_err(|error| error.to_string())?;
+    if output.success {
+        Ok(output)
+    } else {
+        Err(output.stderr)
+    }
+}
+
+/// What a container uses now.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all(deserialize = "PascalCase", serialize = "snake_case"))]
+pub struct Usage {
+    /// The container.
+    pub name: String,
+    /// The processor, such as `0.07%` of one core.
+    #[serde(rename(deserialize = "CPUPerc"))]
+    pub cpu: String,
+    /// The memory and its limit, such as `21MiB / 7.6GiB`.
+    #[serde(rename(deserialize = "MemUsage"))]
+    pub memory: String,
+}
+
+/// What these running containers use. Docker measures for about two seconds.
+///
+/// # Errors
+/// The message of Docker, or why its answer cannot be read.
+pub fn usage(machine: &dyn Machine, containers: &[&str]) -> Result<Vec<Usage>, String> {
+    if containers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["stats", "--no-stream", "--format", "{{json .}}"];
+    args.extend(containers);
+    docker(machine, &args, LIMIT)?
+        .stdout
+        .lines()
+        .map(|line| {
+            serde_json::from_str(line)
+                .map_err(|error| format!("cannot read the answer of docker stats: {error}"))
+        })
+        .collect()
+}
+
+/// The last lines a container wrote, oldest first, each with its time in front. They can hold values
+/// of settings.
+///
+/// # Errors
+/// The message of Docker.
+pub fn logs(machine: &dyn Machine, container: &str, lines: u32) -> Result<Vec<String>, String> {
+    let lines = lines.to_string();
+    let args = ["logs", "--timestamps", "--tail", &lines, container];
+    let output = docker(machine, &args, LIMIT)?;
+    let mut all: Vec<String> = output
+        .stdout
+        .lines()
+        .chain(output.stderr.lines())
+        .map(ToOwned::to_owned)
+        .collect();
+    // A program writes to two streams; the times, all of one length, put them back in order.
+    all.sort_by(|a, b| a.split(' ').next().cmp(&b.split(' ').next()));
+    Ok(all)
 }
 
 /// Compose writes one object per line; before version 2.21 it wrote one list.

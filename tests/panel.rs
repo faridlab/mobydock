@@ -1,0 +1,436 @@
+//! What the web page asks and does, against a pretend stack.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a panic here is the failure report"
+)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use mobydock::config::{self, Stack};
+use mobydock::machine::{Machine, Output, RunError};
+use mobydock::panel::{Ask, Panel, Refusal};
+use serde_json::Value;
+
+#[derive(Default)]
+struct Docker {
+    /// Every command that changes something.
+    did: Mutex<Vec<String>>,
+    history: Mutex<String>,
+    looks: AtomicU32,
+    /// Docker refuses to restart.
+    refuses: AtomicBool,
+    /// This program fails in a way nobody planned.
+    panics: AtomicBool,
+}
+
+impl Docker {
+    fn did(&self) -> Vec<String> {
+        self.did.lock().unwrap().clone()
+    }
+}
+
+fn good(stdout: &str) -> Output {
+    Output {
+        success: true,
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    }
+}
+
+/// Lets a test keep the pretend Docker it gave to the panel.
+struct Shared<'a>(&'a Docker);
+
+impl Machine for Shared<'_> {
+    fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+        let line = format!("{program} {}", args.join(" "));
+        if line.contains("docker info") {
+            self.0.looks.fetch_add(1, Ordering::Relaxed);
+            return Ok(good(
+                r#"{"ServerVersion":"27","MemTotal":1,"DockerRootDir":"/"}"#,
+            ));
+        }
+        if line.contains("config --format") {
+            return Ok(good(
+                r#"{"name":"shop","services":{"app":{},"jobs":{},"mail":{}}}"#,
+            ));
+        }
+        if line.contains("ps -a") {
+            return Ok(good(
+                r#"{"Name":"shop-app-1","Service":"app","Image":"shop:1.0","State":"running","Health":"healthy","Publishers":[{"PublishedPort":8080},{"PublishedPort":8080},{"PublishedPort":0}]}
+{"Name":"shop-jobs-1","Service":"jobs","Image":"shop:1.0","State":"exited","ExitCode":1}"#,
+            ));
+        }
+        if line.starts_with("docker stats") {
+            assert!(line.ends_with("{{json .}} shop-app-1"), "{line}");
+            return Ok(good(
+                r#"{"Name":"shop-app-1","CPUPerc":"0.07%","MemUsage":"21MiB / 7.6GiB","PIDs":"3"}"#,
+            ));
+        }
+        if line.starts_with("docker logs") {
+            return Ok(Output {
+                success: true,
+                stdout: "2026-12-25T10:00:01.000000000Z first\n2026-12-25T10:00:03.000000000Z key is topsecret1\n".to_owned(),
+                stderr: "2026-12-25T10:00:02.000000000Z \u{1b}[31msecond\u{1b}[0m\n".to_owned(),
+            });
+        }
+        if line.contains("df -Pk") {
+            return Ok(good("head\n/dev/a 100 41 59 41% /\n"));
+        }
+        assert!(
+            !self.0.panics.load(Ordering::Relaxed),
+            "planned by the test"
+        );
+        self.0.did.lock().unwrap().push(line);
+        if self.0.refuses.load(Ordering::Relaxed) {
+            return Ok(Output {
+                stderr: "no such thing as topsecret1".to_owned(),
+                ..Output::default()
+            });
+        }
+        Ok(good(""))
+    }
+    fn feed(&self, _: &str, _: &[&str], _: &str, _: Duration) -> Result<Output, RunError> {
+        unreachable!("the page sends no messages")
+    }
+    fn step(
+        &self,
+        line: &str,
+        _: &[(&str, &str)],
+        show: &mut dyn FnMut(&str),
+    ) -> Result<bool, RunError> {
+        show("working with topsecret1");
+        self.0.did.lock().unwrap().push(line.to_owned());
+        Ok(false)
+    }
+    fn read(&self, path: &Path) -> std::io::Result<String> {
+        if path.ends_with(".env") {
+            Ok("IMAGE=shop:1.0\nKEY=topsecret1\n".to_owned())
+        } else if path.ends_with("history.jsonl") {
+            Ok(self.0.history.lock().unwrap().clone())
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
+    }
+    fn replace(&self, _: &Path, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn append(&self, _: &Path, line: &str) -> std::io::Result<()> {
+        self.0.history.lock().unwrap().push_str(line);
+        Ok(())
+    }
+    fn has_variable(&self, _: &str) -> bool {
+        false
+    }
+    fn locked(&self, _: &Path) -> bool {
+        false
+    }
+    fn wait(&self, _: Duration) {}
+    fn exists(&self, _: &Path) -> bool {
+        false
+    }
+    fn port_in_use(&self, _: &str, _: u16) -> bool {
+        false
+    }
+    fn now(&self) -> u64 {
+        1_800_000_000
+    }
+}
+
+fn stack(name: &str) -> Stack {
+    let folder: PathBuf =
+        std::env::temp_dir().join(format!("mobydock-panel-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(config::FILE_NAME);
+    std::fs::write(
+        &path,
+        "
+version: 1
+name: shop
+environments:
+  dev:
+    compose_file: compose.yaml
+    env_file: .env
+    version_setting: IMAGE
+    update:
+      before_migrate: [stop]
+      migrate: [migrate]
+      after_migrate: [start]
+",
+    )
+    .unwrap();
+    config::load(&path, None).unwrap()
+}
+
+/// Runs a test with a page for one stack. The function it gets asks for a path, with a body to post.
+fn with_page(
+    name: &str,
+    docker: &Docker,
+    test: impl FnOnce(&dyn Fn(&str, Option<&str>) -> Result<Value, Refusal>),
+) {
+    let panel = Panel::new(vec![(stack(name), Shared(docker))]);
+    std::thread::scope(|scope| {
+        test(&|path, body| {
+            let (path, query) = path.split_once('?').unwrap_or((path, ""));
+            panel
+                .answer(
+                    scope,
+                    Ask {
+                        method: if body.is_some() { "POST" } else { "GET" },
+                        path,
+                        query,
+                        body: body.unwrap_or_default(),
+                    },
+                )
+                .map(|text| serde_json::from_str(&text).unwrap())
+        });
+    });
+    drop(std::fs::remove_dir_all(stack(name).folder));
+}
+
+type Page<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<Value, Refusal>;
+
+/// Waits until the job is over or asks something.
+fn job(page: Page) -> Value {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let job = page("stacks/0/job?after=0", None).unwrap();
+        if job["running"] == false || !job["question"].is_null() {
+            return job;
+        }
+        assert!(Instant::now() < until, "the job does not end: {job}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn act(page: Page, order: &str) -> Value {
+    page("stacks/0/act", Some(order)).unwrap();
+    job(page)
+}
+
+#[test]
+fn shows_the_stacks_and_one_look_serves_every_page() {
+    let docker = Docker::default();
+    with_page("look", &docker, |page| {
+        let all = page("stacks", None).unwrap();
+        assert_eq!(all[0]["name"], "shop");
+        assert_eq!(all[0]["version"], "1.0");
+        assert_eq!(all[0]["can_update"], true);
+        assert_eq!(all[0]["can_restore"], false);
+        let status = page("stacks/0/status", None).unwrap();
+        assert_eq!(status["services"][0]["ports"], serde_json::json!([8080]));
+        assert!(status["services"][1].get("ports").is_none());
+        page("stacks/0/status", None).unwrap();
+        assert_eq!(docker.looks.load(Ordering::Relaxed), 1);
+        let usage = page("stacks/0/usage", None).unwrap();
+        assert_eq!(usage[0]["cpu"], "0.07%");
+        assert_eq!(usage[0]["memory"], "21MiB / 7.6GiB");
+        assert_eq!(docker.did(), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_log_is_in_order_and_without_secrets() {
+    let docker = Docker::default();
+    with_page("logs", &docker, |page| {
+        let lines = page("stacks/0/logs?name=shop-app-1", None).unwrap();
+        let texts: Vec<&str> = lines
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["first", "second", "key is [hidden]"]);
+        for other in ["other-app-1", "--help", ""] {
+            let refused = page(&format!("stacks/0/logs?name={other}"), None).unwrap_err();
+            assert_eq!(refused.status, "404 Not Found", "{other}");
+        }
+    });
+}
+
+#[test]
+fn starts_stops_and_restarts_only_what_belongs_to_the_stack() {
+    let docker = Docker::default();
+    with_page("act", &docker, |page| {
+        for order in [
+            r#"{"do":"restart","name":"shop-app-1"}"#,
+            r#"{"do":"stop","name":"shop-app-1"}"#,
+            r#"{"do":"start","name":"shop-jobs-1"}"#,
+            r#"{"do":"start","name":"mail"}"#,
+            r#"{"do":"start_all"}"#,
+            r#"{"do":"stop_all"}"#,
+        ] {
+            assert_eq!(act(page, order)["problem"], Value::Null, "{order}");
+        }
+        let did = docker.did();
+        assert_eq!(
+            did.get(..3).unwrap(),
+            [
+                "docker restart shop-app-1",
+                "docker stop shop-app-1",
+                "docker start shop-jobs-1"
+            ]
+        );
+        assert!(did[3].ends_with("up -d mail"), "{}", did[3]);
+        assert!(did[4].ends_with("up -d"), "{}", did[4]);
+        assert!(did[5].ends_with(" stop"), "{}", did[5]);
+        for order in [
+            r#"{"do":"stop","name":"other-app-1"}"#,
+            r#"{"do":"stop","name":"mail"}"#,
+            r#"{"do":"start","name":"--help"}"#,
+        ] {
+            let ended = act(page, order);
+            assert!(
+                ended["problem"].as_str().unwrap().contains("has no"),
+                "{ended}"
+            );
+        }
+        assert_eq!(docker.did().len(), 6);
+    });
+}
+
+#[test]
+fn a_look_after_a_change_is_a_new_one() {
+    let docker = Docker::default();
+    with_page("fresh", &docker, |page| {
+        page("stacks/0/status", None).unwrap();
+        act(page, r#"{"do":"restart","name":"shop-app-1"}"#);
+        page("stacks/0/status", None).unwrap();
+        assert_eq!(docker.looks.load(Ordering::Relaxed), 2);
+    });
+}
+
+#[test]
+fn what_is_not_an_order_is_refused() {
+    let docker = Docker::default();
+    with_page("orders", &docker, |page| {
+        for order in [
+            "",
+            "{}",
+            r#"{"do":"delete","name":"shop-app-1"}"#,
+            r#"{"do":"update","version":"1.0; rm -rf /"}"#,
+            r#"{"do":"rollback","database":"drop"}"#,
+            r#"{"do":"restart"}"#,
+        ] {
+            let refused = page("stacks/0/act", Some(order)).unwrap_err();
+            assert_eq!(refused.status, "400 Bad Request", "{order}");
+        }
+        for path in [
+            "",
+            "stacks/1/status",
+            "stacks/x/status",
+            "stacks/0",
+            "stacks/0/act",
+            "stacks/0/job/1",
+        ] {
+            assert_eq!(
+                page(path, None).unwrap_err().status,
+                "404 Not Found",
+                "{path}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_failure_is_told_without_secrets() {
+    let docker = Docker::default();
+    docker.refuses.store(true, Ordering::Relaxed);
+    with_page("refuses", &docker, |page| {
+        let ended = act(page, r#"{"do":"restart","name":"shop-app-1"}"#);
+        assert_eq!(
+            ended["problem"],
+            "Docker could not do it: no such thing as [hidden]"
+        );
+    });
+}
+
+#[test]
+fn a_change_that_breaks_off_is_over_and_the_next_one_can_begin() {
+    let docker = Docker::default();
+    docker.panics.store(true, Ordering::Relaxed);
+    // The scope passes the panic on when it ends, after the checks in here.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        with_page("panics", &docker, |page| {
+            let ended = act(page, r#"{"do":"stop_all"}"#);
+            assert!(ended["problem"].as_str().unwrap().contains("in the middle"));
+            docker.panics.store(false, Ordering::Relaxed);
+            assert_eq!(act(page, r#"{"do":"stop_all"}"#)["problem"], Value::Null);
+        });
+    }));
+    assert!(result.is_err());
+    assert_eq!(docker.did().len(), 1);
+}
+
+#[test]
+fn an_update_asks_first_and_only_the_right_answer_counts() {
+    let docker = Docker::default();
+    with_page("asks", &docker, |page| {
+        let asked = act(page, r#"{"do":"update","version":"1.1"}"#);
+        assert_eq!(asked["question"]["number"], 1, "{asked}");
+        // One change at a time, also while it waits.
+        let busy = page("stacks/0/act", Some(r#"{"do":"stop_all"}"#)).unwrap_err();
+        assert_eq!(busy.status, "409 Conflict");
+        for old in [
+            r#"{"job":0,"question":1,"yes":true}"#,
+            r#"{"job":1,"question":2,"yes":true}"#,
+        ] {
+            assert!(page("stacks/0/reply", Some(old)).is_err(), "{old}");
+        }
+        page(
+            "stacks/0/reply",
+            Some(r#"{"job":1,"question":1,"yes":false}"#),
+        )
+        .unwrap();
+        let ended = job(page);
+        assert_eq!(ended["problem"], "nothing was changed");
+        assert_eq!(docker.did(), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn nothing_starts_by_hand_while_an_update_is_unfinished() {
+    let docker = Docker::default();
+    docker.history.lock().unwrap().push_str(
+        r#"{"event":"started","time":100,"kind":"update","from":"1.0","to":"1.1","first":100,"before":null}
+{"event":"database_touched","time":110}
+{"event":"finished","time":120,"ending":"failed","message":"no"}
+"#,
+    );
+    with_page("unfinished", &docker, |page| {
+        for order in [
+            r#"{"do":"start_all"}"#,
+            r#"{"do":"start","name":"shop-jobs-1"}"#,
+            r#"{"do":"restart","name":"shop-app-1"}"#,
+        ] {
+            let ended = act(page, order);
+            assert!(
+                ended["problem"]
+                    .as_str()
+                    .unwrap()
+                    .contains("finish the update"),
+                "{ended}"
+            );
+        }
+        assert_eq!(docker.did(), Vec::<String>::new());
+        // Stopping is always safe.
+        assert_eq!(act(page, r#"{"do":"stop_all"}"#)["problem"], Value::Null);
+    });
+}
+
+#[test]
+fn a_page_gets_only_the_lines_it_does_not_have() {
+    let docker = Docker::default();
+    with_page("lines", &docker, |page| {
+        let ended = act(page, r#"{"do":"stop_all"}"#);
+        assert_eq!(ended["lines"], serde_json::json!(["> docker compose stop"]));
+        let next = ended["next"].as_u64().unwrap();
+        let rest = page(&format!("stacks/0/job?after={next}"), None).unwrap();
+        assert_eq!(rest["lines"], serde_json::json!([]));
+        assert!(page("stacks/0/job?after=99", None).is_ok());
+    });
+}
