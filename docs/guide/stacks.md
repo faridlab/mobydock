@@ -20,7 +20,8 @@ orcargo stacks remove blog             # by name, or by number
 - **A stack that cannot be read stays in the list,** with why: a folder that moved, a settings file with a mistake.
   `orcargo stacks` then exits with 1.
 - **`orcargo web`** without folders shows the stack of the folder you are in. When there is no `orcargo.yaml` there, it shows the
-  stacks of the list; the ones it cannot read are named in the terminal and left out of the page.
+  stacks of the list; one that cannot be used is shown with why.
+- **[`orcargo serve`](serve.md)** watches every stack of the list, and reads the list again while it runs.
 
 ## Who may write a settings file
 

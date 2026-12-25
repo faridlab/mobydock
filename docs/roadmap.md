@@ -63,8 +63,9 @@ The rules for people, roles and keys, and the addresses of the API, are in [pane
 - [x] **3.3** Stored secrets are sealed with a key file, or a passphrase in `ORCARGO_SECRET`. `store`
   *Proof:* a test finds no secret as text in the database file.
 - [x] **3.4** The list of stacks of this machine: `orcargo stacks add`. A folder that moved is shown, not dropped. `store`
-- [ ] **3.5** `orcargo serve`: the panel and the alerts for every stack in one program. One that hangs does not stop the
+- [x] **3.5** `orcargo serve`: the panel and the alerts for every stack in one program. One that hangs does not stop the
   others. `server`
+  *Proof:* a test where one stack hangs and one panics while the others are shown and watched.
 - [ ] **3.6** `orcargo service install`: it starts with the machine, with systemd or launchd. `server`
   With systemd, the system holds the port.
   *Proof:* restart the machine. The idle memory and processor use are measured and written in the README.

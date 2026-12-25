@@ -26,10 +26,10 @@ One page for daily work with your stacks, on phone and desktop:
 It asks before it stops, updates or goes back. While an update is unfinished it starts nothing by hand: the database may be
 halfway. One change at a time runs on a stack, whether it comes from the page or a terminal.
 
-**The key.** The page wants a key, because a change here is a change on the machine. Orcargo makes one the first time, in
-`~/.config/orcargo/web.key`, readable by you only. `--open` opens the browser with it; without `--open` the terminal shows
-a link that holds it. The browser remembers it. Everyone who has the key can do everything in the table and read the logs. To
-end a key, delete the file and start `orcargo web` again.
+**The key.** The page wants a key, because a change here is a change on the machine. Orcargo makes a new one at every start and
+keeps it in `~/.config/orcargo/web.key`, readable by you only. `--open` opens the browser with it; without `--open` the terminal
+shows a link that holds it. The browser remembers it until Orcargo stops; after a new start, open the new link. Everyone who has
+the key can do everything in the table and read the logs. To end a key, stop `orcargo web`.
 
 It answers on `127.0.0.1` only. To use it on a server from your computer, open an SSH tunnel, and then the link that
 Orcargo shows on the server:
@@ -44,7 +44,7 @@ ssh -L 127.0.0.1:7410:127.0.0.1:7410 shop-production
 - **Do not put it behind your reverse proxy.** It answers to no other name than `127.0.0.1`, not even `localhost`, so that
   another website or program cannot get between you and the page.
 - **Logs can hold data of your customers.** Only the values of the env file are hidden in them.
-- **On a machine that others use too,** delete the key file when you stop using the page. Someone else could answer on that port
-  while Orcargo does not run, and the browser would show them the key.
+- **On a machine that others use too,** someone else could answer on that port while Orcargo does not run, and the browser would
+  show them its key. That key opens nothing after the next start.
 - **When Orcargo stops, the page says so,** marks what it still shows as old, and offers no buttons on it.
-- `--port` takes another port. A change in `orcargo.yaml` needs a restart.
+- `--port` takes another port. A change in `orcargo.yaml` or in the list needs a restart.
