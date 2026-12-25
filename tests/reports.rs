@@ -48,6 +48,12 @@ impl Machine for Fake {
     fn replace(&self, _: &Path, _: &str) -> std::io::Result<()> {
         unreachable!("check and status change nothing")
     }
+    fn create(&self, _: &Path, _: &str) -> std::io::Result<()> {
+        unreachable!("only init makes a file")
+    }
+    fn list(&self, _: &Path) -> std::io::Result<Vec<String>> {
+        unreachable!("only init lists a folder")
+    }
     fn append(&self, _: &Path, _: &str) -> std::io::Result<()> {
         unreachable!("check and status change nothing")
     }

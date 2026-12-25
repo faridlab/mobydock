@@ -40,7 +40,7 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
       - run: scripts/gate.sh
-      # The demo stack, with a real Docker, through every way an update ends.
+      # The demo stack, with a real Docker, through updates that work and fail.
       - run: scripts/demo.sh
         if: runner.os == 'Linux'
       - run: shellcheck scripts/*.sh
