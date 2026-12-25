@@ -1,6 +1,6 @@
 # Design: Mobydock checks, updates and watches Docker Compose servers
 
-- **Status:** Accepted on 2026-12-25. Stages 0, 1 and 2 are built.
+- **Status:** Accepted on 2026-12-25. Stages 0 to 3 are built.
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
@@ -97,6 +97,10 @@ Mobydock alerts when a service stops, restarts repeatedly or becomes unhealthy; 
 last backup is too old; and when a certificate is about to expire. It sends one message when a problem starts and one when
 it ends, not one every minute.
 
+A problem counts when two looks in a row see it, and is over in the same way. During an update it is silent. What cannot
+be sent waits in a file, so an outage of the network hides nothing; after a crash a message can come twice, never not at all.
+The bot's token goes to `curl` as input, because everyone on a machine can read the arguments of a program.
+
 A server cannot report its own death. An outside check, such as Uptime Kuma on another machine, is still needed.
 
 Testing that a backup really restores is worth more than checking its age. It comes after stage 3, as a command each
@@ -135,12 +139,13 @@ PostgreSQL, sign-in, queues. It is public and on crates.io, so nothing prevents 
 stop; they have no server, entities or database, and Mobydock must keep working while the database it watches is down.
 Its smallest useful crate, `backbone-health`, answers "is this service itself healthy?", which is not the question here.
 
-Stages 3 and 4 run all the time and serve pages, so it is looked at again there, crate by crate:
+Stage 3 needed none of it: `watch` is a loop without a server of its own, and systemd keeps its log and starts it again.
+Stage 4 serves pages, so it is looked at again there, crate by crate:
 
 | Crate | Possible use | Watch out |
 |---|---|---|
 | `backbone-health` | Mobydock's own health address | None known |
-| `backbone-observability` | Logs of `watch` and `web` | Turn off the metrics and tracing it does not need |
+| `backbone-observability` | Logs of `web` | Turn off the metrics and tracing it does not need |
 | `backbone-rate-limit` | Slows down guessing at sign-in | Use its in-memory store, not Redis |
 | `backbone-auth` | Sign-in, once pages can change things | Check that it works without PostgreSQL |
 | `backbone-core`, `backbone-orm` | Not planned | They bring PostgreSQL and entities |
@@ -189,7 +194,7 @@ its use here starts with the layout and components, not the data layer.
 
 | Risk | Answer |
 |---|---|
-| The tool delays the products that need it | Stages 3 and 4 can wait; written update steps keep working without Mobydock |
+| The tool delays the products that need it | Stage 4 can wait; written update steps keep working without Mobydock |
 | A bug in the updater harms a real server | Practise every failure on a local copy first; a backup always comes before a migration |
 | The tool slowly becomes a second Gocker | "What it is not" is the limit; crossing it needs a new decision |
 | The name | Docker calls its whale "Moby Dock", and its [trademark guidelines](https://www.docker.com/legal/trademark-guidelines/) protect the whale design. We found no rule about the name alone. Never use a whale as the logo, and decide again before promoting the tool |

@@ -6,9 +6,10 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 
 - **This repository is public.** No product names, addresses, clients or real settings in code, tests, docs or commits.
 - Never print the value of a setting. A message of another program goes through `probe::message_of`.
-- `check`, `status` and `history` change nothing. Only `src/update.rs` changes a stack; read "Rules the updater keeps" in
+- `check`, `status`, `history` and `watch` change nothing in a stack. Only `src/update.rs` changes a stack; read "Rules the updater keeps" in
   the design first, and rehearse a change to it on a throwaway stack.
 - Something that could not be checked is `Unknown`, never `Ok`.
+- A secret never goes into the arguments of a program; `Machine::feed` gives it as input.
 - Everything that touches the machine goes through the `Machine` trait, so tests need no Docker.
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`; `CARGO` may name a wrapper).
@@ -25,7 +26,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 | `src/update.rs` | `update` and `rollback` |
 | `src/history.rs` | What was updated, as events in a file |
 | `src/version.rs` | The version in the env file |
-| `tests/reports.rs`, `tests/updates.rs` | The commands against a pretend machine |
+| `src/watch.rs`, `src/telegram.rs` | `watch`: what is a problem, what was told; sending it |
+| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs` | The commands against a pretend machine |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->
 ## Rust rules (NS01 to NS12)

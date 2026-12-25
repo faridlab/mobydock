@@ -52,6 +52,14 @@ pub enum ConfigError {
         /// What is missing.
         reason: &'static str,
     },
+    /// The settings to watch an environment are not complete.
+    #[error("`{environment}` cannot be watched: {reason}")]
+    Watch {
+        /// The environment.
+        environment: String,
+        /// What is wrong.
+        reason: &'static str,
+    },
     /// The environment asked for is not in the file.
     #[error("there is no environment `{asked}`; the file has: {known}")]
     UnknownEnvironment {
@@ -104,6 +112,34 @@ pub struct Environment {
     /// The steps of going back.
     #[serde(default)]
     pub rollback: RollbackConfig,
+    /// How to watch, and whom to tell.
+    pub watch: Option<WatchConfig>,
+}
+
+/// How to watch, and whom to tell.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchConfig {
+    /// The time between two looks.
+    #[serde(default = "one_minute")]
+    pub every: Length,
+    /// The chat that gets the alerts.
+    pub telegram: TelegramConfig,
+}
+
+/// Which settings in the env file hold the bot and the chat. The values themselves do not belong in
+/// the settings file, which is often in a repository.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramConfig {
+    /// The name of the setting with the token of the bot.
+    pub token_setting: String,
+    /// The name of the setting with the number of the chat.
+    pub chat_setting: String,
+}
+
+fn one_minute() -> Length {
+    Length(std::time::Duration::from_mins(1))
 }
 
 fn yes() -> bool {
@@ -161,6 +197,16 @@ pub struct HealthConfig {
     /// How long a new version may take to become healthy.
     #[serde(default = "two_minutes")]
     pub wait: Length,
+    /// The certificate to look at. Without it, the one of `url`.
+    pub certificate: Option<CertificateConfig>,
+}
+
+/// The certificate of a web address.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CertificateConfig {
+    /// The setting in the env file that holds the address, such as `APP_URL`.
+    pub address_setting: String,
 }
 
 impl Default for HealthConfig {
@@ -169,6 +215,7 @@ impl Default for HealthConfig {
             url: None,
             command: None,
             wait: two_minutes(),
+            certificate: None,
         }
     }
 }
@@ -285,6 +332,21 @@ fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, C
         };
         if let Some(reason) = reason {
             return Err(ConfigError::Update {
+                environment,
+                reason,
+            });
+        }
+    }
+    if let Some(watch) = &settings.watch {
+        let reason = if settings.env_file.is_none() {
+            Some("`env_file` is missing, and the bot and the chat are named there")
+        } else if watch.every.0 < std::time::Duration::from_secs(10) {
+            Some("`every` must be at least 10s")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(ConfigError::Watch {
                 environment,
                 reason,
             });

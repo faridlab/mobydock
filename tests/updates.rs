@@ -137,6 +137,12 @@ impl Machine for Server {
         Ok(true)
     }
 
+    fn feed(&self, _: &str, _: &[&str], _: &str, _: Duration) -> Result<Output, RunError> {
+        unreachable!("only watch sends messages")
+    }
+    fn locked(&self, _: &Path) -> bool {
+        unreachable!("only watch looks at the lock")
+    }
     fn read(&self, path: &Path) -> std::io::Result<String> {
         self.files
             .borrow()

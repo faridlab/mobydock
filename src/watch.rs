@@ -1,0 +1,383 @@
+//! `mobydock watch`: looks at the stack again and again, and tells when a problem starts and ends.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::compose;
+use crate::config::Stack;
+use crate::history;
+use crate::machine::Machine;
+use crate::probe;
+use crate::report::{Finding, Outcome, Service};
+use crate::status;
+use crate::telegram::{Chat, ChatError};
+use crate::time::utc;
+use crate::units::Length;
+
+/// A problem is told, and is over, when this many looks in a row agree. One bad minute is no news.
+const SURE: u32 = 2;
+/// Backups and certificates change slowly and can cost a request elsewhere, so a good answer is kept
+/// this long.
+const KEEP_GOOD: u64 = 15 * 60;
+/// A service that Docker restarted this often in this time is broken, also when it runs right now.
+const RESTARTS: usize = 3;
+const RESTART_TIME: u64 = 15 * 60;
+/// A message this old says when it was written.
+const LATE: u64 = 5 * 60;
+/// Telegram takes 4,096 characters.
+const LONGEST_MESSAGE: usize = 3_500;
+/// The most lines that wait while nothing can be sent.
+const MOST_WAITING: usize = 100;
+
+/// Why watching cannot start.
+#[derive(Debug, Error)]
+pub enum WatchError {
+    /// The settings file does not say how to watch.
+    #[error("`{0}` has no `watch` part in the settings file")]
+    NotSet(String),
+    /// The env file cannot be read.
+    #[error("{0}")]
+    EnvFile(String),
+    /// The chat cannot be used.
+    #[error(transparent)]
+    Chat(#[from] ChatError),
+}
+
+/// One problem that is there now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Problem {
+    /// When it was first seen.
+    since: u64,
+    /// How many looks in a row saw it, up to `SURE`.
+    seen: u32,
+    /// How many looks in a row did not see it any more.
+    gone: u32,
+}
+
+/// How often Docker restarted a container.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Restarts {
+    count: u64,
+    /// The moments a restart was seen, the last few only.
+    times: Vec<u64>,
+}
+
+/// A line that must still be sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Line {
+    time: u64,
+    text: String,
+}
+
+/// What is remembered between two looks, also when the program stops in between.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Memory {
+    problems: BTreeMap<String, Problem>,
+    restarts: BTreeMap<String, Restarts>,
+    waiting: Vec<Line>,
+}
+
+/// How one thing looks now.
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    Bad(String),
+    Good(String),
+    /// Neither: what was known before stays.
+    Between,
+}
+
+/// Watches one stack.
+pub struct Watcher<'a> {
+    stack: &'a Stack,
+    machine: &'a dyn Machine,
+    chat: Chat,
+    memory: Memory,
+    /// The last slow answers, and when they were given.
+    slow: Option<(u64, Vec<Finding>)>,
+}
+
+/// The file an update holds locked while it runs.
+#[must_use]
+pub fn update_lock(stack: &Stack) -> PathBuf {
+    history::folder(stack).join("lock")
+}
+
+impl<'a> Watcher<'a> {
+    /// Reads the settings and what was known before.
+    ///
+    /// # Errors
+    /// When the settings to watch are not complete.
+    pub fn new(stack: &'a Stack, machine: &'a dyn Machine) -> Result<Self, WatchError> {
+        let config = stack
+            .settings
+            .watch
+            .as_ref()
+            .ok_or_else(|| WatchError::NotSet(stack.environment.clone()))?;
+        let settings = probe::settings(stack, machine).map_err(WatchError::EnvFile)?;
+        let chat = Chat::new(&config.telegram, settings)?;
+        // Without a file, or with one that a crash left broken, watching starts afresh. At worst a
+        // problem is told a second time.
+        let memory = machine
+            .read(&file(stack))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        Ok(Self {
+            stack,
+            machine,
+            chat,
+            memory,
+            slow: None,
+        })
+    }
+
+    /// Sends a message to see whether it arrives.
+    ///
+    /// # Errors
+    /// Why it did not.
+    pub fn test(&self) -> Result<(), crate::telegram::SendError> {
+        self.chat.send(
+            self.machine,
+            &format!("{}\nThis is a test. Alerts arrive here.", self.title()),
+        )
+    }
+
+    /// Looks once, and sends what is new. The answer is what to write in the log.
+    pub fn look(&mut self) -> Vec<String> {
+        // During an update the application is stopped on purpose, and somebody is looking.
+        if self.machine.locked(&update_lock(self.stack)) {
+            return Vec::new();
+        }
+        let before = self.memory.clone();
+        let mut log = Vec::new();
+        let (looks, complete) = self.looks();
+        self.compare(looks, complete);
+        // Written before sending: a crash in between sends a message twice, never not at all.
+        self.save(&before, &mut log);
+        let before = self.memory.clone();
+        self.send(&mut log);
+        self.save(&before, &mut log);
+        log
+    }
+
+    fn title(&self) -> String {
+        format!("{} {}", self.stack.name, self.stack.environment)
+    }
+
+    /// How everything looks, and whether the services could be seen at all.
+    fn looks(&mut self) -> (BTreeMap<String, Look>, bool) {
+        let settings = probe::settings(self.stack, self.machine).unwrap_or_default();
+        let seen = status::quick(self.stack, self.machine);
+        let slow = self.slow(&settings);
+        let complete = seen.docker
+            && !seen
+                .findings
+                .iter()
+                .any(|finding| finding.label == status::SERVICES);
+        let mut looks = BTreeMap::new();
+        for finding in seen.findings.iter().chain(&slow) {
+            let detail = finding.detail.clone();
+            let look = match finding.outcome {
+                Outcome::Fail | Outcome::Warn => Look::Bad(detail),
+                Outcome::Ok => Look::Good(detail),
+                Outcome::Unknown => Look::Good(format!("can no longer be checked: {detail}")),
+            };
+            looks.insert(finding.label.clone(), look);
+        }
+        if complete {
+            self.count_restarts(&seen.services);
+            for service in &seen.services {
+                // Several containers can belong to one service; a bad one counts.
+                let look = self.look_at(service);
+                let known = looks.get(&service.service);
+                if !matches!(known, Some(Look::Bad(_))) || matches!(look, Look::Bad(_)) {
+                    looks.insert(service.service.clone(), look);
+                }
+            }
+        }
+        (looks, complete)
+    }
+
+    fn look_at(&self, service: &Service) -> Look {
+        let often = self
+            .memory
+            .restarts
+            .get(&service.container)
+            .map_or(0, |restarts| restarts.times.len());
+        if often >= RESTARTS {
+            let time = Length(Duration::from_secs(RESTART_TIME));
+            return Look::Bad(format!("restarted {often} times or more within {time}"));
+        }
+        let detail = match (service.state.as_str(), service.health.as_str()) {
+            ("running", "no check") => "runs; it has no health check".to_owned(),
+            (state, "-") => state.to_owned(),
+            (state, health) => format!("{state}, {health}"),
+        };
+        match service.outcome {
+            Outcome::Fail if service.since.is_empty() => Look::Bad(detail),
+            Outcome::Fail => Look::Bad(format!("{detail}: {}", service.since)),
+            Outcome::Warn => Look::Between,
+            Outcome::Ok | Outcome::Unknown => Look::Good(detail),
+        }
+    }
+
+    fn slow(&mut self, settings: &crate::settings::Settings) -> Vec<Finding> {
+        let now = self.machine.now();
+        if let Some((time, findings)) = &self.slow {
+            let good = findings
+                .iter()
+                .all(|finding| matches!(finding.outcome, Outcome::Ok | Outcome::Unknown));
+            if good && now.saturating_sub(*time) < KEEP_GOOD {
+                return findings.clone();
+            }
+        }
+        let findings = status::slow(self.stack, self.machine, settings);
+        self.slow = Some((now, findings.clone()));
+        findings
+    }
+
+    fn count_restarts(&mut self, services: &[Service]) {
+        let names: Vec<&str> = services
+            .iter()
+            .map(|service| service.container.as_str())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let counts = compose::restarts(self.machine, &names);
+        let now = self.machine.now();
+        let old = std::mem::take(&mut self.memory.restarts);
+        for (name, count) in counts {
+            let mut restarts = old.get(&name).cloned().unwrap_or(Restarts {
+                count,
+                times: Vec::new(),
+            });
+            // A new container starts at zero again; that is not a restart.
+            let more = count.saturating_sub(restarts.count);
+            restarts.count = count;
+            let more = usize::try_from(more).unwrap_or(RESTARTS).min(RESTARTS);
+            restarts.times.extend(std::iter::repeat_n(now, more));
+            restarts
+                .times
+                .retain(|time| now.saturating_sub(*time) < RESTART_TIME);
+            let extra = restarts.times.len().saturating_sub(RESTARTS);
+            restarts.times.drain(..extra);
+            self.memory.restarts.insert(name, restarts);
+        }
+    }
+
+    fn compare(&mut self, mut looks: BTreeMap<String, Look>, complete: bool) {
+        if complete {
+            // What is not in the stack any more cannot be a problem.
+            let gone: BTreeSet<String> = self.memory.problems.keys().cloned().collect();
+            for name in gone {
+                looks
+                    .entry(name)
+                    .or_insert_with(|| Look::Good("no longer there".to_owned()));
+            }
+        }
+        let now = self.machine.now();
+        for (name, look) in looks {
+            match look {
+                Look::Between => {}
+                Look::Bad(detail) => {
+                    let problem = self.memory.problems.entry(name.clone()).or_insert(Problem {
+                        since: now,
+                        seen: 0,
+                        gone: 0,
+                    });
+                    problem.gone = 0;
+                    if problem.seen < SURE {
+                        problem.seen += 1;
+                        if problem.seen == SURE {
+                            self.tell(now, format!("🔴 {name}: {detail}"));
+                        }
+                    }
+                }
+                Look::Good(detail) => {
+                    let Some(problem) = self.memory.problems.get_mut(&name) else {
+                        continue;
+                    };
+                    problem.gone += 1;
+                    let (since, told) = (problem.since, problem.seen >= SURE);
+                    if !told {
+                        self.memory.problems.remove(&name);
+                    } else if problem.gone >= SURE {
+                        self.memory.problems.remove(&name);
+                        let time = Length(Duration::from_secs(now.saturating_sub(since)));
+                        self.tell(now, format!("🟢 {name}: over after {time}; {detail}"));
+                    }
+                }
+            }
+        }
+    }
+
+    fn tell(&mut self, time: u64, text: String) {
+        self.memory.waiting.push(Line { time, text });
+        let extra = self.memory.waiting.len().saturating_sub(MOST_WAITING);
+        self.memory.waiting.drain(..extra);
+    }
+
+    /// Sends what waits. What does not arrive waits for the next look.
+    fn send(&mut self, log: &mut Vec<String>) {
+        while !self.memory.waiting.is_empty() {
+            let now = self.machine.now();
+            let mut text = self.title();
+            let mut lines = 0;
+            for line in &self.memory.waiting {
+                let line = if now.saturating_sub(line.time) > LATE {
+                    format!("{} ({})", line.text, utc(line.time))
+                } else {
+                    line.text.clone()
+                };
+                if lines > 0 && text.chars().count() + line.chars().count() > LONGEST_MESSAGE {
+                    break;
+                }
+                text.push('\n');
+                text.push_str(&line);
+                lines += 1;
+            }
+            if let Err(error) = self.chat.send(self.machine, &text) {
+                log.push(format!(
+                    "{} waiting, not sent: {error}",
+                    self.memory.waiting.len()
+                ));
+                return;
+            }
+            log.extend(
+                self.memory
+                    .waiting
+                    .drain(..lines)
+                    .map(|line| format!("sent: {}", line.text)),
+            );
+        }
+    }
+
+    /// Writes down what is known, when it changed. A full disk must not stop the alert about it, so a
+    /// failure only goes to the log.
+    fn save(&self, before: &Memory, log: &mut Vec<String>) {
+        if self.memory == *before {
+            return;
+        }
+        let path = file(self.stack);
+        let result = serde_json::to_string(&self.memory)
+            .map_err(std::io::Error::from)
+            .and_then(|text| {
+                if self.machine.exists(&path) {
+                    self.machine.replace(&path, &text)
+                } else {
+                    self.machine.append(&path, &text)
+                }
+            });
+        if let Err(error) = result {
+            log.push(format!("cannot write {}: {error}", path.display()));
+        }
+    }
+}
+
+fn file(stack: &Stack) -> PathBuf {
+    history::folder(stack).join("watch.json")
+}

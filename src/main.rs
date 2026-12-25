@@ -2,8 +2,9 @@
 
 use std::fs::File;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -13,6 +14,7 @@ use mobydock::machine::{Local, Machine as _};
 use mobydock::report::{Outcome, Report};
 use mobydock::update::{self, Database, Person, UpdateError};
 use mobydock::version::Version;
+use mobydock::watch::{self, Watcher};
 use mobydock::{check, config, status};
 
 /// Checks, shows and updates Docker Compose stacks.
@@ -48,6 +50,17 @@ enum Command {
         database: Option<DatabaseChoice>,
         #[command(flatten)]
         options: Act,
+    },
+    /// Look again and again, and tell a chat when a problem starts and when it is over
+    Watch {
+        #[command(flatten)]
+        place: Place,
+        /// Look one time and stop, for a scheduler that starts it again
+        #[arg(long)]
+        once: bool,
+        /// Send a test message and stop
+        #[arg(long, conflicts_with = "once")]
+        test: bool,
     },
 }
 
@@ -125,9 +138,9 @@ impl Person for Terminal {
     }
 }
 
-/// Holds the environment for one change at a time. The lock goes away with the program, also after a
-/// crash.
-fn lock(stack: &Stack) -> anyhow::Result<File> {
+/// Holds a file, so one program at a time does this work. The lock goes away with the program, also
+/// after a crash.
+fn lock(stack: &Stack, path: &Path, busy: &'static str) -> anyhow::Result<File> {
     let folder = history::folder(stack);
     std::fs::create_dir_all(&folder)
         .with_context(|| format!("cannot make {}", folder.display()))?;
@@ -137,13 +150,15 @@ fn lock(stack: &Stack) -> anyhow::Result<File> {
         std::fs::write(&ignore, "*\n")
             .with_context(|| format!("cannot write {}", ignore.display()))?;
     }
-    let path = folder.join("lock");
-    let file = File::create(&path).with_context(|| format!("cannot write {}", path.display()))?;
-    match file.try_lock() {
+    let file = File::create(path).with_context(|| format!("cannot write {}", path.display()))?;
+    // `watch` holds the lock of an update for an instant, to see whether one runs.
+    let result = file.try_lock().or_else(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        file.try_lock()
+    });
+    match result {
         Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            bail!("another mobydock is changing this environment now")
-        }
+        Err(std::fs::TryLockError::WouldBlock) => bail!(busy),
         Err(std::fs::TryLockError::Error(error)) => {
             Err(error).with_context(|| format!("cannot lock {}", path.display()))
         }
@@ -155,7 +170,11 @@ fn change(
     act: impl FnOnce(&Stack, &Local, &mut Terminal) -> Result<(), UpdateError>,
 ) -> anyhow::Result<ExitCode> {
     let (stack, machine) = open(&options.place)?;
-    let lock = lock(&stack)?;
+    let lock = lock(
+        &stack,
+        &watch::update_lock(&stack),
+        "another mobydock is changing this environment now",
+    )?;
     let mut terminal = Terminal { yes: options.yes };
     if machine.has_variable("SSH_CONNECTION")
         && !machine.has_variable("TMUX")
@@ -174,6 +193,38 @@ fn change(
             Ok(ExitCode::from(1))
         }
         Err(error) => Err(error.into()),
+    }
+}
+
+fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
+    let (stack, machine) = open(place)?;
+    let mut watcher = Watcher::new(&stack, &machine)?;
+    if test {
+        watcher.test()?;
+        print("Sent. Look in the chat.\n")?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let _lock = lock(
+        &stack,
+        &history::folder(&stack).join("watch.lock"),
+        "another mobydock watches this environment already",
+    )?;
+    let every = stack.settings.watch.as_ref().map(|watch| watch.every);
+    if let (Some(every), false) = (every, once) {
+        print(&format!(
+            "Watching {} {}, every {every}.\n",
+            stack.name, stack.environment
+        ))?;
+    }
+    loop {
+        for line in watcher.look() {
+            // A log that is gone must not stop the alerts.
+            drop(writeln!(std::io::stdout(), "{line}"));
+        }
+        match every {
+            Some(every) if !once => machine.wait(every.0),
+            _ => return Ok(ExitCode::SUCCESS),
+        }
     }
 }
 
@@ -221,6 +272,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             });
             update::rollback(stack, machine, terminal, database)
         }),
+        Command::Watch { place, once, test } => watch(&place, once, test),
     }
 }
 

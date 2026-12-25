@@ -54,6 +54,19 @@ pub trait Machine {
     /// When the program is missing, too slow or cannot run. A failing exit code is not an error.
     fn run(&self, program: &str, args: &[&str], limit: Duration) -> Result<Output, RunError>;
 
+    /// The same, for a program that also reads a short text. Other users of the machine can see the
+    /// arguments of a program, not this text.
+    ///
+    /// # Errors
+    /// As `run`.
+    fn feed(
+        &self,
+        program: &str,
+        args: &[&str],
+        input: &str,
+        limit: Duration,
+    ) -> Result<Output, RunError>;
+
     /// Runs one line of the settings file and shows what it writes while it runs. It has no time
     /// limit: stopping a slow migration halfway does more harm than waiting for it.
     ///
@@ -87,6 +100,9 @@ pub trait Machine {
 
     /// Whether this program itself was started with a variable of this name.
     fn has_variable(&self, name: &str) -> bool;
+
+    /// Whether another program holds this file locked now.
+    fn locked(&self, path: &Path) -> bool;
 
     /// Lets time pass.
     fn wait(&self, time: Duration);
@@ -146,6 +162,16 @@ fn stream_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender
 
 impl Machine for Local {
     fn run(&self, program: &str, args: &[&str], limit: Duration) -> Result<Output, RunError> {
+        self.feed(program, args, "", limit)
+    }
+
+    fn feed(
+        &self,
+        program: &str,
+        args: &[&str],
+        input: &str,
+        limit: Duration,
+    ) -> Result<Output, RunError> {
         let failed = |source| RunError::Failed {
             program: program.to_owned(),
             source,
@@ -158,7 +184,11 @@ impl Machine for Local {
         let mut child = Command::new(program)
             .args(args)
             .current_dir(&self.folder)
-            .stdin(Stdio::null())
+            .stdin(if input.is_empty() {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -170,6 +200,12 @@ impl Machine for Local {
             })?;
         let stdout = collect(child.stdout.take());
         let stderr = collect(child.stderr.take());
+        if let Some(mut stdin) = child.stdin.take() {
+            let input = input.to_owned();
+            // On its own thread: a program that does not read must not hold this one up. One that
+            // stops early shows that in its exit code.
+            std::thread::spawn(move || drop(stdin.write_all(input.as_bytes())));
+        }
 
         let status = loop {
             if let Some(status) = child.try_wait().map_err(failed)? {
@@ -282,6 +318,11 @@ impl Machine for Local {
         std::env::var_os(name).is_some()
     }
 
+    fn locked(&self, path: &Path) -> bool {
+        std::fs::File::open(path)
+            .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    }
+
     fn wait(&self, time: Duration) {
         std::thread::sleep(time);
     }
@@ -323,6 +364,28 @@ mod tests {
             (output.stdout.as_str(), output.stderr.as_str()),
             ("out\n", "err\n")
         );
+    }
+
+    #[test]
+    fn a_program_reads_its_text() {
+        let machine = Local::new(std::env::temp_dir());
+        let output = machine
+            .feed("cat", &[], "one\ntwo", Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(output.stdout, "one\ntwo");
+    }
+
+    #[test]
+    fn sees_whether_a_file_is_locked() {
+        let path = std::env::temp_dir().join(format!("mobydock-lock-{}", std::process::id()));
+        let machine = Local::new(std::env::temp_dir());
+        assert!(!machine.locked(&path));
+        let file = std::fs::File::create(&path).unwrap();
+        assert!(!machine.locked(&path));
+        file.lock().unwrap();
+        assert!(machine.locked(&path));
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

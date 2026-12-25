@@ -6,13 +6,14 @@ ready, how the stack is doing, and brings it safely to another version.
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `mobydock check` | Is this machine ready? Docker, memory, disk, ports, the Compose file, and settings still missing | No |
-| `mobydock status` | How is the stack now? Every service, the disk, the application, the last backup and the last update | No |
+| `mobydock status` | How is the stack now? Every service, the disk, the application, the last backup, the certificate and the last update | No |
 | `mobydock history` | Which version ran when, and how each update ended | No |
 | `mobydock update <version>` | Check, back up, migrate, start, and wait until the new version is healthy | Yes |
 | `mobydock rollback` | Go back to the version before the last update | Yes |
+| `mobydock watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
 
 It is young: `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a
-real server. Rehearse with your own stack first. Alerts and a web page are planned: see [docs/design.md](docs/design.md).
+real server. Rehearse with your own stack first. A web page is planned: see [docs/design.md](docs/design.md).
 
 ```text
 shop  production
@@ -21,9 +22,10 @@ shop  production
   ?     shop-jobs-1  1.4.0  running  no check  Up 3 days
   ok    shop-db-1    18     running  healthy   Up 3 weeks (healthy)
 
-  ok    disk     41% used, 59.2 GB free
-  ok    address  https://shop.example.com/up answers 200
-  FAIL  backup   30 hours ago; it may be at most 26 hours old
+  ok    disk         41% used, 59.2 GB free
+  ok    address      https://shop.example.com/up answers 200
+  FAIL  backup       30 hours ago; it may be at most 26 hours old
+  ok    certificate  valid for 61 days more
 
 1 to fix, 1 not checked.
 ```
@@ -141,6 +143,57 @@ Over SSH, run updates inside `tmux` or `screen`. A lost connection stops an upda
 and you can run the update again or go back.
 
 Mobydock keeps its history in `.mobydock/`, beside `mobydock.yaml`.
+
+## Alerts
+
+`mobydock watch` tells you when a service stops, is unhealthy or keeps restarting; when the application, the disk, the
+backup or the last update is not good; and when a certificate ends within two weeks. One message when a problem starts,
+one when it is over.
+
+1. In Telegram, ask [@BotFather](https://t.me/BotFather) for a new bot. Write to that bot once, or add it to a group.
+2. Open `https://api.telegram.org/bot<token>/getUpdates`; the number after `"chat":{"id":` is the chat.
+3. Put both in the env file, and their names in `mobydock.yaml`:
+
+```yaml
+    watch:
+      every: 1m                      # this is the default; at least 10s
+      telegram:
+        token_setting: ALERT_BOT_TOKEN
+        chat_setting: ALERT_CHAT_ID
+    health:
+      url: https://shop.example.com/up
+      certificate:                   # only when `url` is not the public address
+        address_setting: APP_URL     # a name in the env file
+```
+
+4. `mobydock watch --env production --test` sends a test message.
+5. Let the server keep it running, for example with `/etc/systemd/system/mobydock.service`:
+
+```ini
+[Unit]
+Description=Mobydock watches the shop
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+WorkingDirectory=/srv/shop
+ExecStart=/usr/local/bin/mobydock watch --env production
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`systemctl enable --now mobydock` starts it, `journalctl -u mobydock` shows what it sent. A change in `mobydock.yaml`, or
+of the bot or chat, needs `systemctl restart mobydock`. With another scheduler, start `mobydock watch --once` every minute.
+
+- **A problem counts when two looks in a row see it,** so an alert takes one to two minutes, and a bad moment is no alert.
+- **It is silent during `mobydock update` and `rollback`.** An update that ended badly is a problem of its own.
+- **When Telegram cannot be reached, messages wait** and arrive later with their time.
+- **A good backup or certificate is looked at again after 15 minutes,** not every minute.
+- **A server cannot report its own death.** Let something on another machine look at your address too.
+- Telegram receives the names of your stack and services, and the short messages `mobydock status` shows.
 
 ## Good to know
 
