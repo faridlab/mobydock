@@ -5,41 +5,13 @@
 
 use axum::http::Method;
 
-/// What somebody may do. A later one may do all that an earlier one may.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Role {
-    /// Sees how the stacks are.
-    Viewer,
-    /// Also reads what programs wrote, and changes a stack.
-    Operator,
-}
+use crate::asker::{Caller, Role};
 
 /// Whom an address may be about.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum About {
     /// About no person, so only the one who asks counts.
     NoPerson,
-}
-
-/// Who is asking. It is with every request that reaches the router.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Who {
-    /// Somebody who has the key of this machine.
-    KeyHolder,
-}
-
-impl Who {
-    fn role(self) -> Role {
-        match self {
-            Self::KeyHolder => Role::Operator,
-        }
-    }
-
-    fn is_key(self) -> bool {
-        match self {
-            Self::KeyHolder => true,
-        }
-    }
 }
 
 /// What it takes to call one address.
@@ -54,11 +26,11 @@ pub(crate) struct Rule {
 }
 
 impl Rule {
-    pub(crate) fn allows(self, who: Who) -> bool {
+    pub(crate) fn allows(self, caller: &Caller) -> bool {
         let about = match self.about {
             About::NoPerson => true,
         };
-        about && who.role() >= self.lowest && (self.key || !who.is_key())
+        about && caller.role >= self.lowest && (self.key || !caller.asker.is_key())
     }
 }
 
@@ -76,6 +48,7 @@ const OPERATE: Rule = stacks(Role::Operator);
 /// Every address, below `/api/v1/`. `*` stands for one part, such as the number of a stack.
 const ADDRESSES: &[(Method, &str, Rule)] = &[
     (Method::GET, "stacks", SEE),
+    (Method::GET, "problems", SEE),
     (Method::GET, "stacks/*/status", SEE),
     (Method::GET, "stacks/*/history", SEE),
     (Method::GET, "stacks/*/jobs", SEE),

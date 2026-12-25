@@ -6,9 +6,12 @@
 use rusqlite::params;
 use serde::Serialize;
 
-use super::{AccessError, Change, SessionStart, Store, StoreError, Terminal, What};
+use super::people::person_asking;
+use super::{AccessError, Change, SessionStart, Store, StoreError, What};
+use crate::asker::Asker;
+use crate::asker::Role;
 use crate::people::{
-    Caller, Gate, LinkCode, Moment, Name, NewPassword, PersonId, Role, SessionId, INVITATION_FOR,
+    Gate, LinkCode, Moment, Name, NewPassword, PersonId, SessionId, Standing, INVITATION_FOR,
     RESET_FOR,
 };
 
@@ -155,12 +158,16 @@ impl Change<'_> {
     ///
     /// # Errors
     /// `NotFirst` when there are people.
-    pub fn first_owner_link(&self, by: &Terminal, now: Moment) -> Result<LinkCode, AccessError> {
+    pub fn first_owner_link(
+        &self,
+        by: Option<&Asker>,
+        now: Moment,
+    ) -> Result<LinkCode, AccessError> {
         if self.has_people()? {
             return Err(AccessError::NotFirst);
         }
         let code = self.link(None, None, now.after(RESET_FOR))?;
-        self.record(now, by.text(), What::SetupLink, "the first owner")?;
+        self.record(now, by, What::SetupLink, "the first owner")?;
         Ok(code)
     }
 
@@ -176,7 +183,7 @@ impl Change<'_> {
     /// `NotFound` when nobody has this name.
     pub fn reset_link(
         &self,
-        by: &Terminal,
+        by: Option<&Asker>,
         name: &Name,
         now: Moment,
     ) -> Result<ResetLink, AccessError> {
@@ -189,7 +196,7 @@ impl Change<'_> {
             .ok_or(AccessError::NotFound)?;
         self.take_access(person)?;
         let code = self.link(Some(person), None, now.after(RESET_FOR))?;
-        self.record(now, by.text(), What::LinkMade, name.text())?;
+        self.record(now, by, What::LinkMade, name.text())?;
         Ok(ResetLink {
             code,
             no_owner_can_sign_in: !self.has_an_owner()?,
@@ -221,7 +228,7 @@ impl Change<'_> {
         let person = PersonId(self.added());
         let code = self.link(Some(person), Some(asker.id), now.after(INVITATION_FOR))?;
         let about = format!("{name} as {role}");
-        self.record(now, &asker.name, What::Invited, &about)?;
+        self.record(now, Some(&asker.asker()), What::Invited, &about)?;
         Ok(Invited { person, code })
     }
 
@@ -243,7 +250,7 @@ impl Change<'_> {
             RESET_FOR
         };
         let code = self.link(Some(person), Some(asker.id), now.after(lasts))?;
-        self.record(now, &asker.name, What::LinkMade, &other.name)?;
+        self.record(now, Some(&asker.asker()), What::LinkMade, &other.name)?;
         Ok(code)
     }
 }
@@ -276,7 +283,7 @@ impl Store {
             None => Ok::<_, AccessError>(()),
             Some(_) => Err(AccessError::Link),
         })?;
-        let turn = gate.enter(Caller::Known)?;
+        let turn = gate.enter(Standing::Known)?;
         let hashed = turn.hash(password)?;
         drop(turn);
         self.change(|change| {
@@ -290,7 +297,12 @@ impl Store {
             let person = PersonId(change.added());
             change.set_password(person, &hashed)?;
             change.run("DELETE FROM links", [])?;
-            change.record(now, name.text(), What::FirstOwner, name.text())?;
+            change.record(
+                now,
+                Some(&person_asking(person, name.text())),
+                What::FirstOwner,
+                name.text(),
+            )?;
             change.begin_session(person, None, now)
         })
     }
@@ -313,7 +325,7 @@ impl Store {
             Some(_) => Ok::<_, AccessError>(()),
             None => Err(AccessError::Link),
         })?;
-        let turn = gate.enter(Caller::Known)?;
+        let turn = gate.enter(Standing::Known)?;
         let hashed = turn.hash(password)?;
         drop(turn);
         self.change(|change| {
@@ -325,7 +337,12 @@ impl Store {
             change.set_password(person, &hashed)?;
             // A link of the page leaves the one of the terminal, so it must be gone itself.
             change.end_links(Some(person), link.terminal)?;
-            change.record(now, &name, What::LinkUsed, &name)?;
+            change.record(
+                now,
+                Some(&person_asking(person, &name)),
+                What::LinkUsed,
+                &name,
+            )?;
             change.begin_session(person, None, now)
         })
     }

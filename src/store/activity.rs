@@ -5,7 +5,9 @@ use rusqlite::params;
 use serde::Serialize;
 
 use super::{Change, Store, StoreError};
-use crate::people::{plain, Moment, Role};
+use crate::asker::Asker;
+use crate::asker::Role;
+use crate::people::{plain, Moment};
 
 /// How many entries about changes are kept.
 const CHANGES_KEPT: u32 = 10_000;
@@ -103,8 +105,8 @@ pub struct Activity {
     pub number: i64,
     /// When.
     pub at: Moment,
-    /// Who did it: the name of a person, or of the user of the terminal. Empty for somebody unknown.
-    pub by: String,
+    /// Who did it; nothing for somebody unknown.
+    pub by: Option<Asker>,
     /// What.
     pub what: What,
     /// Whom or what it was about, as words.
@@ -114,12 +116,35 @@ pub struct Activity {
     pub person: String,
 }
 
+/// The same asker, with every text cleaned.
+fn cleaned(by: &Asker) -> Asker {
+    match by {
+        Asker::Terminal { user } => Asker::Terminal { user: plain(user) },
+        Asker::WebKey => Asker::WebKey,
+        Asker::Person { id, name } => Asker::Person {
+            id: *id,
+            name: plain(name),
+        },
+        Asker::Key {
+            id,
+            name,
+            person_id,
+            person,
+        } => Asker::Key {
+            id: *id,
+            name: plain(name),
+            person_id: *person_id,
+            person: plain(person),
+        },
+    }
+}
+
 impl Change<'_> {
     /// Writes down what happened.
     pub(crate) fn record(
         &self,
         at: Moment,
-        by: &str,
+        by: Option<&Asker>,
         what: What,
         about: &str,
     ) -> Result<(), StoreError> {
@@ -130,24 +155,21 @@ impl Change<'_> {
     pub(super) fn record_of(
         &self,
         at: Moment,
-        by: &str,
+        by: Option<&Asker>,
         what: What,
         about: &str,
         person: &str,
     ) -> Result<(), StoreError> {
         let (kind, kept) = what.kind();
         // Names of stacks come from settings files, so every text is cleaned here.
+        let by = by.map(|by| serde_json::to_string(&cleaned(by))).transpose();
+        // A struct of text and numbers is always written.
+        let by = by
+            .map_err(|source| self.error(rusqlite::Error::ToSqlConversionFailure(source.into())))?;
         self.run(
             "INSERT INTO activity (at, kind, by, what, about, person)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                at,
-                kind,
-                plain(by),
-                what.word(),
-                plain(about),
-                plain(person)
-            ],
+            params![at, kind, by, what.word(), plain(about), plain(person)],
         )?;
         self.keep_newest(kind, kept)
     }
@@ -189,7 +211,11 @@ impl Store {
                 Ok(Activity {
                     number: row.get(0)?,
                     at: row.get(1)?,
-                    by: row.get(2)?,
+                    by: row
+                        .get::<_, Option<String>>(2)?
+                        .map(|by| serde_json::from_str(&by))
+                        .transpose()
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
                     what,
                     about: row.get(4)?,
                     person: row.get(5)?,
@@ -212,14 +238,14 @@ mod tests {
         assert_eq!(kept, [10_000, 2_000, 2_000]);
         store
             .change(|change| {
-                change.record(Moment(1), "ann", What::Invited, "bob")?;
-                change.record(Moment(2), "ann", What::SignedIn, "ann")?;
-                change.record(Moment(3), "", What::WrongCode, "ann")?;
-                change.record(Moment(4), "", What::SessionEnded, "ann")?;
+                change.record(Moment(1), None, What::Invited, "bob")?;
+                change.record(Moment(2), None, What::SignedIn, "ann")?;
+                change.record(Moment(3), None, What::WrongCode, "ann")?;
+                change.record(Moment(4), None, What::SessionEnded, "ann")?;
                 for at in 0..=u64::from(WRONG_TRIES_KEPT) {
-                    change.record(Moment(100 + at), "", What::WrongTry, "ann")?;
+                    change.record(Moment(100 + at), None, What::WrongTry, "ann")?;
                 }
-                change.record(Moment(5), "ann", What::StackRemoved, "shop\u{202e}")
+                change.record(Moment(5), None, What::StackRemoved, "shop\u{202e}")
             })
             .unwrap();
         let all = store.activity(Role::Owner, None, 10_000).unwrap();

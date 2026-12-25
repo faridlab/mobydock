@@ -7,7 +7,9 @@ use rusqlite::{params, Row};
 use serde::Serialize;
 
 use super::{AccessError, Change, Number, StoreError, What};
-use crate::people::{must_confirm, session_works, Moment, PersonId, Role, SessionId};
+use crate::asker::Asker;
+use crate::asker::Role;
+use crate::people::{must_confirm, session_works, Moment, PersonId, SessionId};
 
 /// A person, as the page lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,6 +47,21 @@ fn person(row: &Row<'_>) -> rusqlite::Result<Person> {
     })
 }
 
+impl Member {
+    /// As the activity and the files of a change name them.
+    pub(super) fn asker(&self) -> Asker {
+        person_asking(self.id, &self.name)
+    }
+}
+
+/// A person who signed in, as the one who did something.
+pub(super) fn person_asking(id: PersonId, name: &str) -> Asker {
+    Asker::Person {
+        id: id.0,
+        name: name.to_owned(),
+    }
+}
+
 impl Person {
     /// Whether they have a password to sign in with.
     pub(super) fn has_password(&self) -> bool {
@@ -62,7 +79,7 @@ pub struct Stopped {
 }
 
 /// The one who asks, as the database has them now.
-pub(super) struct Asker {
+pub(super) struct Member {
     pub(super) id: PersonId,
     pub(super) name: String,
     pub(super) role: Role,
@@ -78,13 +95,13 @@ impl Change<'_> {
     }
 
     /// The person of this session, also one who still has to set up an authenticator app.
-    pub(super) fn session_of(&self, by: SessionId, now: Moment) -> Result<Asker, AccessError> {
+    pub(super) fn session_of(&self, by: SessionId, now: Moment) -> Result<Member, AccessError> {
         let found = self.one(
             "SELECT p.number, p.name, p.role, s.confirmed, s.made, s.seen
              FROM sessions s JOIN people p ON p.number = s.person WHERE s.number = ?1",
             [by],
             |row| {
-                let asker = Asker {
+                let asker = Member {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     role: row.get(2)?,
@@ -100,7 +117,7 @@ impl Change<'_> {
     }
 
     /// The one who asks, who may do what their role allows.
-    pub(super) fn asker(&self, by: SessionId, now: Moment) -> Result<Asker, AccessError> {
+    pub(super) fn asker(&self, by: SessionId, now: Moment) -> Result<Member, AccessError> {
         let asker = self.session_of(by, now)?;
         if self.authenticator_required()? && !self.has_authenticator(asker.id)? {
             return Err(AccessError::NeedsAuthenticator);
@@ -123,7 +140,7 @@ impl Change<'_> {
         by: SessionId,
         lowest: Role,
         now: Moment,
-    ) -> Result<Asker, AccessError> {
+    ) -> Result<Member, AccessError> {
         let asker = self.asker(by, now)?;
         if asker.role < lowest {
             return Err(AccessError::NotAllowed);
@@ -144,7 +161,7 @@ impl Change<'_> {
         by: SessionId,
         id: PersonId,
         now: Moment,
-    ) -> Result<(Asker, Person), AccessError> {
+    ) -> Result<(Member, Person), AccessError> {
         let asker = self.important(by, Role::Admin, now)?;
         let other = self.person(id)?.ok_or(AccessError::NotFound)?;
         if other.id == asker.id {
@@ -233,7 +250,7 @@ impl Change<'_> {
         )?;
         self.keep_an_owner(&other)?;
         let about = format!("{}: {} to {role}", other.name, other.role);
-        Ok(self.record(now, &asker.name, What::RoleChanged, &about)?)
+        Ok(self.record(now, Some(&asker.asker()), What::RoleChanged, &about)?)
     }
 
     /// Removes somebody, with their sessions, keys and links, also the links they made.
@@ -249,7 +266,7 @@ impl Change<'_> {
         let (asker, other) = self.about(by, id, now)?;
         self.run("DELETE FROM people WHERE number = ?1", [id])?;
         self.keep_an_owner(&other)?;
-        Ok(self.record(now, &asker.name, What::Removed, &other.name)?)
+        Ok(self.record(now, Some(&asker.asker()), What::Removed, &other.name)?)
     }
 
     /// Shuts somebody out at once, for an account in wrong hands: their password, authenticator app,
@@ -261,7 +278,7 @@ impl Change<'_> {
         let (asker, other) = self.about(by, id, now)?;
         self.take_access(id)?;
         self.keep_an_owner(&other)?;
-        Ok(self.record(now, &asker.name, What::ShutOut, &other.name)?)
+        Ok(self.record(now, Some(&asker.asker()), What::ShutOut, &other.name)?)
     }
 
     /// What a required authenticator app would stop now, so that the page can say it before an owner
@@ -312,7 +329,12 @@ impl Change<'_> {
         let asker = self.important(by, Role::Owner, now)?;
         self.run("UPDATE panel SET authenticator_required = ?1", [required])?;
         let about = if required { "on" } else { "off" };
-        self.record(now, &asker.name, What::AuthenticatorRequired, about)?;
+        self.record(
+            now,
+            Some(&asker.asker()),
+            What::AuthenticatorRequired,
+            about,
+        )?;
         if required {
             self.stopped(now)
         } else {
@@ -333,6 +355,6 @@ impl Change<'_> {
             .ok_or(AccessError::NotFound)?;
         self.remove_stack(number)?;
         let about = format!("{number}: {} {}", stack.name, stack.environment);
-        Ok(self.record(now, &asker.name, What::StackRemoved, &about)?)
+        Ok(self.record(now, Some(&asker.asker()), What::StackRemoved, &about)?)
     }
 }

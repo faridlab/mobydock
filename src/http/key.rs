@@ -1,65 +1,31 @@
-//! The key that lets a browser in: made once, kept in a file only its owner reads.
+//! The key that lets a browser in: a new one at every start, in a file only its owner reads.
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
 /// Why there is no key.
 #[derive(Debug, Error)]
-pub enum KeyError {
-    /// The file cannot be used.
-    #[error("cannot use the key in {path}: {source}")]
-    File {
-        /// The file.
-        path: PathBuf,
-        /// What went wrong.
-        source: io::Error,
-    },
-    /// Others on this machine can read it.
-    #[error("others on this machine can read {0}; remove it, and the next start makes a new key")]
-    Open(PathBuf),
-    /// It holds something else.
-    #[error("{0} holds no key; remove it, and the next start makes a new one")]
-    Form(PathBuf),
+#[error("cannot make the key in {path}: {source}")]
+pub struct KeyError {
+    path: PathBuf,
+    source: io::Error,
 }
 
 /// The secret that lets a browser in.
 pub struct Key(String);
 
 impl Key {
-    /// Reads the key, or makes one that only its owner can read. It stays the same after a restart, so
-    /// a browser needs it once.
+    /// Makes a new key and writes it where only its owner can read it, in the place of an old one.
+    /// A key that another program got while the page was not running is worth nothing after this.
     ///
     /// # Errors
-    /// Why there is no key that is safe to use.
-    pub fn of(path: &Path) -> Result<Self, KeyError> {
-        let at = |source| KeyError::File {
-            path: path.to_owned(),
-            source,
-        };
-        let mut file = match File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::make(path),
-            Err(error) => return Err(at(error)),
-        };
-        if file.metadata().map_err(at)?.mode() & 0o077 != 0 {
-            return Err(KeyError::Open(path.to_owned()));
-        }
-        let mut text = String::new();
-        file.read_to_string(&mut text).map_err(at)?;
-        let text = text.trim();
-        if text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            Ok(Self(text.to_owned()))
-        } else {
-            Err(KeyError::Form(path.to_owned()))
-        }
-    }
-
-    fn make(path: &Path) -> Result<Self, KeyError> {
+    /// Why it could not be written.
+    pub fn fresh(path: &Path) -> Result<Self, KeyError> {
         let make = || {
             let mut bytes = [0; 32];
             File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -71,15 +37,23 @@ impl Key {
             if let Some(folder) = path.parent() {
                 std::fs::create_dir_all(folder)?;
             }
+            // Written beside it and moved over it: the file is new, with rights of its own, and never
+            // half written. A link in its place is replaced, not followed.
+            let beside = path.with_extension(format!("key.{}", std::process::id()));
+            match std::fs::remove_file(&beside) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(path)?;
+                .open(&beside)?;
             writeln!(file, "{key}")?;
+            std::fs::rename(&beside, path)?;
             Ok(Self(key))
         };
-        make().map_err(|source| KeyError::File {
+        make().map_err(|source| KeyError {
             path: path.to_owned(),
             source,
         })
@@ -106,21 +80,21 @@ impl Key {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
     use super::*;
 
     #[test]
-    fn the_key_stays_the_same_and_belongs_to_one_person() {
-        use std::os::unix::fs::PermissionsExt as _;
+    fn every_start_has_a_new_key_that_belongs_to_one_person() {
         let folder = std::env::temp_dir().join(format!("orcargo-key-{}", std::process::id()));
         let path = folder.join("web.key");
         drop(std::fs::remove_dir_all(&folder));
-        let first = Key::of(&path).unwrap().link(1);
-        assert_eq!(Key::of(&path).unwrap().link(1), first);
-        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let first = Key::fresh(&path).unwrap().link(1);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(Key::of(&path), Err(KeyError::Open(_))));
-        std::fs::remove_file(&path).unwrap();
-        assert_ne!(Key::of(&path).unwrap().link(1), first);
+        let second = Key::fresh(&path).unwrap().link(1);
+        assert_ne!(first, second);
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert!(second.ends_with(std::fs::read_to_string(&path).unwrap().trim()));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

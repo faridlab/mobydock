@@ -4,6 +4,8 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
+use crate::text::ProgramText;
+
 /// How one thing stands. The order is from best to worst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,7 +39,7 @@ pub struct Finding {
     /// How it stands.
     pub outcome: Outcome,
     /// What was seen, or what to do.
-    pub detail: String,
+    pub detail: ProgramText,
 }
 
 impl Finding {
@@ -46,7 +48,7 @@ impl Finding {
         Self {
             label: label.into(),
             outcome,
-            detail: detail.into(),
+            detail: detail.into().into(),
         }
     }
 }

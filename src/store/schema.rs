@@ -98,7 +98,8 @@ pub(super) const STEPS: &[&str] = &[
         -- 0 changes, 1 signing in, 2 wrong tries: each has its own limit, so that what strangers
         -- cause cannot push out the rest.
         kind INTEGER NOT NULL,
-        by TEXT NOT NULL,
+        -- Who did it, as JSON; none for somebody unknown.
+        by TEXT,
         what TEXT NOT NULL,
         about TEXT NOT NULL,
         -- Whose key, when it is about one.

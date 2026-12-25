@@ -7,7 +7,7 @@
 )]
 
 use std::fs::Permissions;
-use std::io::{BufRead as _, BufReader, Read as _};
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -209,7 +209,6 @@ fn the_page_shows_the_list_where_there_is_no_settings_file() {
     let mut page = machine
         .orcargo(&["web", "--port", "0"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut shown = String::new();
@@ -220,20 +219,15 @@ fn the_page_shows_the_list_where_there_is_no_settings_file() {
     }
     page.kill().unwrap();
     page.wait().unwrap();
-    let mut told = String::new();
-    page.stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut told)
-        .unwrap();
-    assert!(shown.contains("shop dev"), "{shown}");
-    assert!(!shown.contains("gone dev"), "{shown}");
-    assert!(told.contains("not shown: number 1 gone dev"), "{told}");
+    // One that cannot be read is named with why, and the page shows it too.
+    assert!(shown.contains("shop  dev"), "{shown}");
+    assert!(shown.contains("gone  dev"), "{shown}");
+    assert!(shown.contains("FAIL  the folder is not there"), "{shown}");
 }
 
 #[test]
 fn what_a_terminal_does_to_the_list_is_in_the_activity_by_the_user_of_the_system() {
-    use orcargo::people::Role;
+    use orcargo::asker::{Asker, Role};
     use orcargo::store::{Store, What};
 
     let machine = Machine::new("activity");
@@ -246,7 +240,8 @@ fn what_a_terminal_does_to_the_list_is_in_the_activity_by_the_user_of_the_system
     let what: Vec<_> = entries.iter().map(|entry| entry.what).collect();
     assert_eq!(what, [What::StackRemoved, What::StackAdded]);
     for entry in &entries {
-        assert!(entry.by.starts_with("terminal: "), "{}", entry.by);
+        let by = entry.by.as_ref();
+        assert!(matches!(by, Some(Asker::Terminal { .. })), "{by:?}");
         assert_eq!(entry.about, "1: shop dev");
         assert!(entry.at.0 > 1_700_000_000);
     }

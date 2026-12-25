@@ -170,7 +170,7 @@ fn finding(report: &Report, label: &str) -> (Outcome, String) {
         .iter()
         .find(|finding| finding.label == label)
         .unwrap_or_else(|| panic!("no finding `{label}` in {report:?}"));
-    (finding.outcome, finding.detail.clone())
+    (finding.outcome, finding.detail.to_string())
 }
 
 #[test]

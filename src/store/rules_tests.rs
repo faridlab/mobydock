@@ -7,9 +7,11 @@ use rusqlite::params;
 use super::sign_in::Counter;
 use super::tests::Scratch;
 use super::*;
+use crate::asker::Asker;
+use crate::asker::Role;
 use crate::people::{
-    code_at, ApiKey, AppCode, Busy, Caller, DeviceToken, Gate, KeyName, LinkCode, Moment, Name,
-    NewPassword, Password, PersonId, Role, SessionId, SessionToken,
+    code_at, ApiKey, AppCode, Busy, DeviceToken, Gate, KeyName, LinkCode, Moment, Name,
+    NewPassword, Password, PersonId, SessionId, SessionToken, Standing,
 };
 use crate::secret::Vault;
 
@@ -32,8 +34,21 @@ fn new_password(text: &str) -> NewPassword {
     NewPassword::parse(text.to_owned()).unwrap()
 }
 
-fn terminal() -> Terminal {
-    Terminal::here()
+fn terminal() -> &'static Asker {
+    static USER: std::sync::LazyLock<Asker> = std::sync::LazyLock::new(|| Asker::Terminal {
+        user: "root".to_owned(),
+    });
+    &USER
+}
+
+/// The name of who did it, as words for a test.
+fn named(by: Option<Asker>) -> String {
+    match by {
+        None => String::new(),
+        Some(Asker::Person { name, .. }) => name,
+        Some(Asker::Terminal { user }) => format!("terminal: {user}"),
+        Some(other) => format!("{other:?}"),
+    }
 }
 
 /// Somebody who is signed in.
@@ -77,7 +92,7 @@ impl World {
 
     fn setup_code(&mut self, now: Moment) -> LinkCode {
         self.store
-            .change(|change| change.first_owner_link(&terminal(), now))
+            .change(|change| change.first_owner_link(Some(terminal()), now))
             .unwrap()
     }
 
@@ -189,7 +204,7 @@ impl World {
     }
 
     fn terminal_reset(&mut self, who: &str) -> ResetLink {
-        self.change(|change| change.reset_link(&terminal(), &name(who), T))
+        self.change(|change| change.reset_link(Some(terminal()), &name(who), T))
             .unwrap()
     }
 
@@ -243,7 +258,7 @@ impl World {
         let mut all = self.store.activity(Role::Owner, None, 1000).unwrap();
         all.reverse();
         all.into_iter()
-            .map(|entry| (entry.what, entry.by, entry.about))
+            .map(|entry| (entry.what, named(entry.by), entry.about))
             .collect()
     }
 
@@ -470,7 +485,7 @@ fn the_setup_link_works_once_for_30_minutes_and_only_while_there_are_no_people()
         refused(owner(&mut world, &code, T)),
         AccessError::Link
     ));
-    let again = world.change(|c| c.first_owner_link(&terminal(), T));
+    let again = world.change(|c| c.first_owner_link(Some(terminal()), T));
     assert!(matches!(refused(again), AccessError::NotFirst));
     assert_eq!(world.count_of(What::FirstOwner), 1);
 }
@@ -629,11 +644,11 @@ fn a_name_is_taken_once() {
 #[test]
 fn the_terminal_shows_a_link_only_when_the_panel_answers_on_the_port() {
     let mut world = World::empty("terminal");
-    let by = terminal();
-    let silent = setup_link(&mut world.store, 7000, |_| false, &by, T);
+    let by = Some(terminal());
+    let silent = setup_link(&mut world.store, 7000, |_| false, by, T);
     assert!(matches!(silent, Err(LinkError::NoPanel(7000))));
     assert_eq!(world.number("SELECT count(*) FROM links"), 0);
-    let link = setup_link(&mut world.store, 7000, |port| port == 7000, &by, T).unwrap();
+    let link = setup_link(&mut world.store, 7000, |port| port == 7000, by, T).unwrap();
     assert_eq!(format!("{link:?}"), "ShownLink([hidden])");
     let code = link
         .expose()
@@ -645,14 +660,14 @@ fn the_terminal_shows_a_link_only_when_the_panel_answers_on_the_port() {
         .first_owner(&world.gate, &code, &name("ann"), &new_password(PASSWORD), T)
         .unwrap();
 
-    let nobody = reset_password(&mut world.store, &name("bob"), 7000, |_| true, &by, T);
+    let nobody = reset_password(&mut world.store, &name("bob"), 7000, |_| true, by, T);
     assert!(matches!(
         nobody,
         Err(LinkError::Access(AccessError::NotFound))
     ));
-    let silent = reset_password(&mut world.store, &name("ann"), 7000, |_| false, &by, T);
+    let silent = reset_password(&mut world.store, &name("ann"), 7000, |_| false, by, T);
     assert!(matches!(silent, Err(LinkError::NoPanel(_))));
-    let reset = reset_password(&mut world.store, &name("ann"), 7000, |_| true, &by, T).unwrap();
+    let reset = reset_password(&mut world.store, &name("ann"), 7000, |_| true, by, T).unwrap();
     assert!(reset.no_owner_can_sign_in);
     let code = reset
         .link
@@ -832,7 +847,9 @@ fn what_was_typed_as_a_name_is_not_kept_and_counts_expire() {
 fn when_too_many_sign_in_the_next_one_is_told_busy_and_is_not_counted() {
     let (mut world, _) = World::new("busy");
     let gate = Gate::cheap();
-    let places: Vec<_> = (0..6).map(|_| gate.enter(Caller::Known).unwrap()).collect();
+    let places: Vec<_> = (0..6)
+        .map(|_| gate.enter(Standing::Known).unwrap())
+        .collect();
     let given = password(PASSWORD);
     let ask = SignIn {
         name: "ann",
@@ -1353,7 +1370,7 @@ fn after_a_reset_of_the_only_owner_setup_stays_closed() {
     let reset = world.terminal_reset("ann");
     assert!(reset.no_owner_can_sign_in);
     assert!(world.store.has_people().unwrap());
-    let setup = world.change(|c| c.first_owner_link(&terminal(), T));
+    let setup = world.change(|c| c.first_owner_link(Some(terminal()), T));
     assert!(matches!(refused(setup), AccessError::NotFirst));
     // Others are not stopped by it, and the terminal can make another link.
     world
@@ -1409,7 +1426,7 @@ fn strangers_cannot_keep_out_who_is_known() {
     let (mut world, ann) = World::new("strangers");
     let gate = Gate::cheap();
     let taken: Vec<_> = (0..3)
-        .map(|_| gate.enter(Caller::Stranger).unwrap())
+        .map(|_| gate.enter(Standing::Stranger).unwrap())
         .collect();
     let given = password(PASSWORD);
     let made_up = DeviceToken::fresh().unwrap();

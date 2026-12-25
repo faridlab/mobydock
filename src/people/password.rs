@@ -127,9 +127,9 @@ impl fmt::Debug for Hashed {
 pub struct Busy;
 
 /// Who asks for a computation. The store decides it from what was presented and checked, never from
-/// what the caller says.
+/// what the standing says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Caller {
+pub(crate) enum Standing {
     /// Somebody who showed nothing but a name and a password.
     Stranger,
     /// Somebody with a session, a known browser or a link that works.
@@ -222,10 +222,10 @@ impl Gate {
     /// Takes a place, without waiting.
     ///
     /// # Errors
-    /// `Busy` when none is left for this caller.
-    pub(crate) fn enter(&self, caller: Caller) -> Result<Place<'_>, Busy> {
+    /// `Busy` when none is left for this standing.
+    pub(crate) fn enter(&self, standing: Standing) -> Result<Place<'_>, Busy> {
         let mut state = self.state();
-        let stranger = caller == Caller::Stranger;
+        let stranger = standing == Standing::Stranger;
         if state.places >= AT_ONCE + WAITING
             || (stranger && state.strangers >= STRANGERS_AT_ONCE + STRANGERS_WAITING)
         {
@@ -233,7 +233,10 @@ impl Gate {
         }
         state.places += 1;
         state.strangers += usize::from(stranger);
-        Ok(Place { gate: self, caller })
+        Ok(Place {
+            gate: self,
+            standing,
+        })
     }
 }
 
@@ -241,27 +244,27 @@ impl Gate {
 #[derive(Debug)]
 pub(crate) struct Place<'a> {
     gate: &'a Gate,
-    caller: Caller,
+    standing: Standing,
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
         let mut state = self.gate.state();
         state.places = state.places.saturating_sub(1);
-        if self.caller == Caller::Stranger {
+        if self.standing == Standing::Stranger {
             state.strangers = state.strangers.saturating_sub(1);
         }
     }
 }
 
 /// One of the computations that may run now.
-struct Turn<'a>(&'a Gate, Caller);
+struct Turn<'a>(&'a Gate, Standing);
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.running = state.running.saturating_sub(1);
-        if self.1 == Caller::Stranger {
+        if self.1 == Standing::Stranger {
             state.strangers_running = state.strangers_running.saturating_sub(1);
         }
         // All, because the first to wake may be a stranger who still may not start.
@@ -272,7 +275,7 @@ impl Drop for Turn<'_> {
 impl Place<'_> {
     /// Waits for a turn, then does the work. Blocks the thread.
     fn turn<T>(&self, work: impl FnOnce() -> T) -> T {
-        let stranger = self.caller == Caller::Stranger;
+        let stranger = self.standing == Standing::Stranger;
         let mut state = self.gate.state();
         while state.running >= AT_ONCE || (stranger && state.strangers_running >= STRANGERS_AT_ONCE)
         {
@@ -285,7 +288,7 @@ impl Place<'_> {
         state.running += 1;
         state.strangers_running += usize::from(stranger);
         drop(state);
-        let turn = Turn(self.gate, self.caller);
+        let turn = Turn(self.gate, self.standing);
         let done = work();
         drop(turn);
         #[cfg(test)]
@@ -394,7 +397,7 @@ mod tests {
     #[test]
     fn a_password_is_kept_with_argon2id_19_mib_and_2_rounds() {
         let gate = Gate::default();
-        let place = gate.enter(Caller::Known).unwrap();
+        let place = gate.enter(Standing::Known).unwrap();
         let password = NewPassword::parse("a long enough one".to_owned()).unwrap();
         let kept = place.hash(&password).unwrap();
         let cost = Cost {
@@ -413,13 +416,17 @@ mod tests {
     fn what_was_kept_at_another_cost_is_still_checked() {
         let password = NewPassword::parse("a long enough one".to_owned()).unwrap();
         let cheap = Gate::cheap();
-        let kept = cheap.enter(Caller::Known).unwrap().hash(&password).unwrap();
+        let kept = cheap
+            .enter(Standing::Known)
+            .unwrap()
+            .hash(&password)
+            .unwrap();
         let other = Gate::of(Cost {
             memory_kib: 16,
             passes: 1,
             lanes: 1,
         });
-        let place = other.enter(Caller::Known).unwrap();
+        let place = other.enter(Standing::Known).unwrap();
         assert!(place.is(password.password(), Some(&kept)).unwrap());
         let wrong = Password::from("a long enough two".to_owned());
         assert!(!place.is(&wrong, Some(&kept)).unwrap());
@@ -451,26 +458,30 @@ mod tests {
     #[test]
     fn two_passwords_are_computed_at_a_time_four_wait_and_more_are_turned_away() {
         let gate = Arc::new(Gate::cheap());
-        let places: Vec<_> = (0..6).map(|_| gate.enter(Caller::Known).unwrap()).collect();
-        assert_eq!(gate.enter(Caller::Known).unwrap_err(), Busy);
-        assert_eq!(gate.enter(Caller::Stranger).unwrap_err(), Busy);
+        let places: Vec<_> = (0..6)
+            .map(|_| gate.enter(Standing::Known).unwrap())
+            .collect();
+        assert_eq!(gate.enter(Standing::Known).unwrap_err(), Busy);
+        assert_eq!(gate.enter(Standing::Stranger).unwrap_err(), Busy);
         assert_eq!(most_at_once(places), 2);
-        assert!(gate.enter(Caller::Known).is_ok(), "places are given back");
+        assert!(gate.enter(Standing::Known).is_ok(), "places are given back");
     }
 
     #[test]
     fn strangers_get_one_computation_and_two_places_to_wait() {
         let gate = Gate::cheap();
         let strangers: Vec<_> = (0..3)
-            .map(|_| gate.enter(Caller::Stranger).unwrap())
+            .map(|_| gate.enter(Standing::Stranger).unwrap())
             .collect();
-        assert_eq!(gate.enter(Caller::Stranger).unwrap_err(), Busy);
-        let known: Vec<_> = (0..3).map(|_| gate.enter(Caller::Known).unwrap()).collect();
-        assert_eq!(gate.enter(Caller::Known).unwrap_err(), Busy);
+        assert_eq!(gate.enter(Standing::Stranger).unwrap_err(), Busy);
+        let known: Vec<_> = (0..3)
+            .map(|_| gate.enter(Standing::Known).unwrap())
+            .collect();
+        assert_eq!(gate.enter(Standing::Known).unwrap_err(), Busy);
         drop(known);
         assert_eq!(most_at_once(strangers), 1);
         assert!(
-            gate.enter(Caller::Stranger).is_ok(),
+            gate.enter(Standing::Stranger).is_ok(),
             "places are given back"
         );
     }
@@ -478,8 +489,8 @@ mod tests {
     #[test]
     fn a_stranger_who_computes_leaves_a_turn_for_who_is_known() {
         let gate = Gate::cheap();
-        let stranger = gate.enter(Caller::Stranger).unwrap();
-        let known = gate.enter(Caller::Known).unwrap();
+        let stranger = gate.enter(Standing::Stranger).unwrap();
+        let known = gate.enter(Standing::Known).unwrap();
         // Would wait for ever if the stranger's computation kept the one who is known out.
         stranger.turn(|| known.turn(|| ()));
     }

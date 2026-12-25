@@ -4,9 +4,9 @@ use rusqlite::{params, Row};
 use serde::Serialize;
 
 use super::{AccessError, Change, Store, StoreError, What};
+use crate::asker::Role;
 use crate::people::{
-    key_end, ApiKey, KeyId, KeyName, Moment, PersonId, Role, SessionId, HIGHEST_KEY_ROLE,
-    SEEN_EVERY,
+    key_end, ApiKey, KeyId, KeyName, Moment, PersonId, SessionId, HIGHEST_KEY_ROLE, SEEN_EVERY,
 };
 
 /// A key, as it is listed. The key itself is not kept.
@@ -91,7 +91,13 @@ impl Change<'_> {
         )?;
         let id = KeyId(self.added());
         let about = format!("{role}: {}", name.text());
-        self.record_of(now, &asker.name, What::KeyMade, &about, &asker.name)?;
+        self.record_of(
+            now,
+            Some(&asker.asker()),
+            What::KeyMade,
+            &about,
+            &asker.name,
+        )?;
         Ok((id, new, ends))
     }
 
@@ -141,7 +147,13 @@ impl Change<'_> {
         }
         self.run("DELETE FROM keys WHERE number = ?1", [id])?;
         let about = format!("{}: {}", info.role, info.name);
-        Ok(self.record_of(now, &asker.name, What::KeyEnded, &about, &info.person_name)?)
+        Ok(self.record_of(
+            now,
+            Some(&asker.asker()),
+            What::KeyEnded,
+            &about,
+            &info.person_name,
+        )?)
     }
 }
 

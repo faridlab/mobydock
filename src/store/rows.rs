@@ -4,7 +4,8 @@ use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, Value
 use rusqlite::{Connection, OptionalExtension as _, Params, Row};
 
 use super::{database, Change, Store, StoreError};
-use crate::people::{KeyId, Moment, PersonId, Role, SessionId};
+use crate::asker::Role;
+use crate::people::{KeyId, Moment, PersonId, SessionId};
 
 fn one<T>(
     connection: &Connection,

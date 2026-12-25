@@ -15,9 +15,11 @@ use std::fmt;
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::asker::Role;
+
 pub(crate) use bucket::BucketKey;
-pub(crate) use password::Caller;
 pub(crate) use password::Place;
+pub(crate) use password::Standing;
 pub use password::{Busy, Cost, Gate, Hashed, NewPassword, Password, PasswordProblem};
 pub(crate) use text::{is_plain, plain};
 pub use token::{ApiKey, DeviceToken, LinkCode, SessionToken, TokenHash};
@@ -45,59 +47,6 @@ impl Moment {
     #[must_use]
     pub const fn since(self, earlier: Self) -> u64 {
         self.0.saturating_sub(earlier.0)
-    }
-}
-
-/// What somebody may do. A later one may do all that an earlier one may.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    /// Sees how the stacks are.
-    Viewer,
-    /// Also reads what programs wrote, and changes a stack.
-    Operator,
-    /// Also manages viewers and operators, and takes stacks off the list.
-    Admin,
-    /// Also manages admins and owners.
-    Owner,
-}
-
-impl Role {
-    /// Every role, the lowest first.
-    pub const ALL: [Self; 4] = [Self::Viewer, Self::Operator, Self::Admin, Self::Owner];
-
-    /// The word for it.
-    #[must_use]
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Viewer => "viewer",
-            Self::Operator => "operator",
-            Self::Admin => "admin",
-            Self::Owner => "owner",
-        }
-    }
-
-    /// The role of this word.
-    #[must_use]
-    pub fn of(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.word() == word)
-    }
-
-    /// Whether somebody with this role may invite, change and remove somebody with that one. The
-    /// same answer says which roles they may give.
-    #[must_use]
-    pub fn manages(self, other: Self) -> bool {
-        match self {
-            Self::Owner => true,
-            Self::Admin => other <= Self::Operator,
-            Self::Operator | Self::Viewer => false,
-        }
-    }
-}
-
-impl fmt::Display for Role {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.word())
     }
 }
 
@@ -272,22 +221,6 @@ pub fn wait_after(wrong: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn who_may_manage_whom_is_as_the_table_says() {
-        for actor in Role::ALL {
-            for other in Role::ALL {
-                let expected = match actor {
-                    Role::Owner => true,
-                    Role::Admin => matches!(other, Role::Viewer | Role::Operator),
-                    _ => false,
-                };
-                assert_eq!(actor.manages(other), expected, "{actor} about {other}");
-            }
-            assert_eq!(Role::of(actor.word()), Some(actor));
-        }
-        assert_eq!(Role::of("root"), None);
-    }
 
     #[test]
     fn a_wait_begins_after_five_wrong_tries_and_doubles_up_to_thirty_seconds() {

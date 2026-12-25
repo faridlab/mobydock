@@ -259,7 +259,7 @@ work: one page for the stacks of a machine, where a person sees a problem and do
 ### Rules the page keeps
 
 - **A key, not a password.** Whoever can use Docker controls the machine, and other accounts of a machine can reach `127.0.0.1`.
-  The key is 32 random bytes in a file only its owner reads. It travels in a header, never in a cookie: browsers share cookies
+  The key is 32 random bytes, new at every start, in a file only its owner reads. It travels in a header, never in a cookie: browsers share cookies
   between all ports of `localhost`, and send them along when another website asks.
 - **The key reaches the browser after a `#`,** which browsers do not send to a server; the page then takes it out of the address.
 - **Only the name `127.0.0.1`.** Another website can point its own name at that address, so a request for any other name is
@@ -297,6 +297,25 @@ terminal or a crash ends the page and not a migration.
   terminal has no such file.
 
 Builds and backups will run the same way.
+
+### One program for every stack
+
+`orcargo serve` is the same server with the stacks of the list, and the alerts.
+
+- **The list is read again every five seconds,** and every settings file with it, with the check of who may write it. A stack keeps
+  its number. One that cannot be used stays on the page with why.
+- **One thread watches one stack** and sleeps between two looks. One that hangs holds only itself; one that panics is tried again
+  half a minute later. What a panic says is not written, as it may hold a value of a setting.
+- **The page asks about one stack at most eight times at once,** so a stack whose programs hang cannot take every place.
+- **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with nobody until there are accounts.
+- **`problems` reads what the watching program wrote down** and asks Docker nothing. It says `on`, `behind`, `paused` (a change
+  runs), `off` (nobody watches, so nothing is known) or `unset`. Only what is watched has problems in it.
+- **`SIGTERM` and `SIGINT` end it.** A change is a program of its own in its own process group and goes on. A message that was not
+  sent waits in its file.
+- **Text of programs has a type of its own** (`ProgramText`). One place decides for an answer whether it is written or replaced by
+  "an operator can read why", which is what a viewer gets.
+- **A change writes down who asked,** in the first line of its job file and in the history; an answer, who gave it. A key for
+  programs answers only the questions of its own changes.
 
 ### How the page is built
 

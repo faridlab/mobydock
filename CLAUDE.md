@@ -16,8 +16,9 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
 - The page is `webapp/src/orcargo/`; the rest of `webapp/` is a copy of our React base. Rust reads the built files in
   `webapp/page/`, which are committed: run `scripts/page.sh` after a change and commit both.
-- `web` listens on `127.0.0.1` only, and every answer except the page itself needs the key. A new address goes into the table in `src/http/rules.rs`. A new order from the page goes into
+- `web` and `serve` listen on `127.0.0.1` only, and every answer except the page itself needs the key. A new address goes into the table in `src/http/rules.rs`. A new order from the page goes into
   `Order` in `src/job.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
+- Text of another program in an answer of the API has the type `ProgramText` (`src/text.rs`), so a viewer does not get it.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`, Node and `pnpm`; `CARGO` may name a wrapper).
 - A release needs `rustup component add llvm-tools` on the computer that runs `scripts/release.sh`.
 - A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, and ask the owner. Then push the tag:
@@ -45,13 +46,15 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/history.rs` | What was updated, as events in a file |
 | `src/version.rs` | The version in the env file |
 | `src/watch.rs`, `src/telegram.rs` | `watch`: what is a problem, what was told; sending it |
-| `src/http/mod.rs`, `server.rs`, `socket.rs` | `web`: listening, how many at once, how large and how slow |
+| `src/http/mod.rs`, `server.rs`, `socket.rs` | The server: listening, "who is this?", how many at once, how large and how slow |
 | `src/http/entry.rs`, `rules.rs`, `key.rs` | The one way in: the name, the origin, who asks, and who may call what |
 | `src/http/api.rs`, `assets.rs` | The routes under `/api/v1/`; the files of the page |
 | `src/panel.rs` | What the page asks and orders |
+| `src/serve.rs` | `serve`: reading the list again, and one thread that watches each stack |
+| `src/asker.rs`, `src/text.rs` | Who asks, and their role; text of programs that a viewer does not get |
 | `src/job.rs` | A change from the page: its own program, and the file it writes |
 | `src/act.rs`, `src/lock.rs` | Start, stop, restart; one change at a time |
-| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs`, `tests/starting.rs`, `tests/settings_file.rs`, `tests/http.rs` | The commands against a pretend machine |
+| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs`, `tests/starting.rs`, `tests/settings_file.rs`, `tests/http.rs`, `tests/serve.rs` | The commands against a pretend machine |
 | `tests/stacks.rs`, `tests/without_store.rs` | The program itself on real folders: the list, and updating without the data folder |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->

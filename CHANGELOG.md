@@ -5,6 +5,16 @@ break something, and says so here.
 
 ## [Unreleased]
 
+- `orcargo serve` is one program for every stack of `orcargo stacks`: it serves the page on `127.0.0.1` and runs the alerts of
+  every stack that sets `watch`. A stack added or removed counts within seconds. One that hangs or breaks does not stop the
+  others. **Nobody can sign in to its page yet**: accounts come next, so for now use it for the alerts.
+- `web` makes a new key at every start. Open the new link after a restart; `~/.config/orcargo/web.key` holds the current one.
+- A stack of the list that cannot be used is now shown on the page with why, not left out.
+- Every change writes down who asked for it: the name of your system user in a terminal, "web key" from the page. `history --json`
+  and the jobs of the page show it as `by`.
+- The page asks for a stack by its number, which stays. Programs that used `/api/v1/stacks/<place>` of `web` without folders
+  must use the `number` of `/api/v1/stacks`.
+- New address `/api/v1/problems`: what the alerts see now, since when, and how many messages wait.
 - `orcargo stacks` keeps a list of the stacks of a machine: `stacks add`, `stacks remove`, and `--json`. A stack that moved or
   cannot be read is shown with why. A settings file that others can change is refused. `orcargo web` without folders, where
   there is no settings file, shows this list.

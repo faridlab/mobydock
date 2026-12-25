@@ -2,19 +2,26 @@
 
 use std::fs::File;
 use std::io;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::asker::{Asker, Caller, Role};
 use crate::config::Stack;
 use crate::history::History;
 use crate::job::{self, Jobs, Order};
+use crate::lock;
 use crate::machine::Machine;
 use crate::probe::{self, message_of};
-use crate::{check, compose, status, version};
+use crate::report::Report;
+use crate::stacks::{Listed, State};
+use crate::store::Number;
+use crate::text::{self, ProgramText};
+use crate::{check, compose, status, version, watch};
 
 /// Pages that ask at the same time get one look: it runs Docker and the commands of the stack.
 const FRESH: Duration = Duration::from_secs(5);
@@ -22,10 +29,19 @@ const FRESH: Duration = Duration::from_secs(5);
 const SHOWN: usize = 20;
 /// The lines of a log that the page shows.
 const LOG_LINES: u32 = 500;
+/// The most requests about one stack that are in work at a time. A stack whose programs hang then
+/// keeps only so many of the server's places, and the others stay free for the rest.
+const MOST_PER_STACK: usize = 8;
+/// A watched stack that was not looked at for this many times the time between two looks is behind,
+/// and no sooner than after [`LEAST_BEHIND`].
+const BEHIND: u64 = 3;
+const LEAST_BEHIND: u64 = 180;
 
-/// A request of the page, after its key was checked.
+/// A request of the page, after it was settled who asks.
 #[derive(Debug, Clone, Copy)]
 pub struct Ask<'a> {
+    /// Who asks.
+    pub caller: &'a Caller,
     /// `GET` or `POST`.
     pub method: &'a str,
     /// The path after `/api/v1/`.
@@ -90,34 +106,171 @@ pub type Launch = Box<dyn Fn(&Stack, u64, &str, File) -> io::Result<()> + Send +
 struct Look {
     made: Instant,
     after: (u64, bool),
-    text: String,
+    report: Report,
 }
 
-struct Site<M> {
-    stack: Stack,
-    machine: M,
+/// A stack whose settings were read, and the way to its machine.
+#[derive(Debug)]
+pub(crate) struct Ready<M> {
+    pub(crate) stack: Stack,
+    pub(crate) machine: M,
+}
+
+/// One stack of the page.
+pub(crate) struct Site<M> {
+    pub(crate) number: Number,
+    pub(crate) name: String,
+    pub(crate) environment: String,
+    /// Why it cannot be used, when it cannot.
+    pub(crate) ready: Result<Ready<M>, State>,
     look: Mutex<Option<Look>>,
+    busy: AtomicUsize,
+    /// Why it is not watched, as the program that should watch it found.
+    pub(crate) trouble: Mutex<Option<ProgramText>>,
+}
+
+impl<M> Site<M> {
+    fn new(
+        number: Number,
+        name: String,
+        environment: String,
+        ready: Result<Ready<M>, State>,
+    ) -> Self {
+        Self {
+            number,
+            name,
+            environment,
+            ready,
+            look: Mutex::new(None),
+            busy: AtomicUsize::new(0),
+            trouble: Mutex::new(None),
+        }
+    }
+
+    /// Whether this is still what the list says, so what was learned about it stays.
+    fn is(&self, listed: &Listed) -> bool {
+        if (self.number, &self.name, &self.environment)
+            != (listed.number, &listed.name, &listed.environment)
+        {
+            return false;
+        }
+        match (&self.ready, &listed.stack) {
+            // Compared as text, which holds every setting. It is never shown.
+            (Ok(ready), Some(stack)) => format!("{:?}", ready.stack) == format!("{stack:?}"),
+            (Err(state), None) => *state == listed.state,
+            _ => false,
+        }
+    }
+}
+
+/// One of the requests about a stack that are in work.
+struct Turn<'a>(&'a AtomicUsize);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The stacks of one page.
 pub struct Panel<M> {
-    sites: Vec<Site<M>>,
+    sites: RwLock<Vec<Arc<Site<M>>>>,
     launch: Launch,
 }
 
+/// How the alerts of a stack stand.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Watched {
+    /// The settings file does not say to watch it.
+    Unset,
+    /// Nobody watches it now, so nothing is known.
+    Off,
+    /// A change runs, and alerts wait for its end.
+    Paused,
+    /// Somebody watches it, and has not looked for long.
+    Behind,
+    /// Looked at in time.
+    On,
+}
+
+#[derive(Serialize)]
+struct Problems<'a> {
+    number: Number,
+    name: &'a str,
+    environment: &'a str,
+    watch: Watched,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<ProgramText>,
+    #[serde(flatten)]
+    alerts: watch::Alerts,
+}
+
 impl<M: Machine + Sync> Panel<M> {
-    /// A page for these stacks, in this order.
+    /// A page for these stacks, numbered from 0 in this order.
     #[must_use]
     pub fn new(stacks: Vec<(Stack, M)>, launch: Launch) -> Self {
-        let sites = stacks
-            .into_iter()
-            .map(|(stack, machine)| Site {
-                stack,
-                machine,
-                look: Mutex::new(None),
+        let sites = (0..)
+            .zip(stacks)
+            .map(|(number, (stack, machine))| {
+                Arc::new(Site::new(
+                    Number(number),
+                    stack.name.clone(),
+                    stack.environment.clone(),
+                    Ok(Ready { stack, machine }),
+                ))
             })
             .collect();
-        Self { sites, launch }
+        Self {
+            sites: RwLock::new(sites),
+            launch,
+        }
+    }
+
+    /// A page for the stacks of the list, with their numbers there. One that cannot be used is shown
+    /// with why.
+    #[must_use]
+    pub fn listed(list: Vec<Listed>, machine: &dyn Fn(&Stack) -> M, launch: Launch) -> Self {
+        let panel = Self {
+            sites: RwLock::new(Vec::new()),
+            launch,
+        };
+        panel.update(list, machine);
+        panel
+    }
+
+    /// Takes over what the list says now. What was learned about a stack that did not change stays.
+    pub fn update(&self, list: Vec<Listed>, machine: &dyn Fn(&Stack) -> M) {
+        let mut sites = self.sites.write().unwrap_or_else(PoisonError::into_inner);
+        *sites = list
+            .into_iter()
+            .map(|listed| {
+                if let Some(known) = sites.iter().find(|site| site.is(&listed)) {
+                    return known.clone();
+                }
+                let ready = match listed.stack {
+                    Some(stack) => Ok(Ready {
+                        machine: machine(&stack),
+                        stack,
+                    }),
+                    None => Err(listed.state),
+                };
+                Arc::new(Site::new(
+                    listed.number,
+                    listed.name,
+                    listed.environment,
+                    ready,
+                ))
+            })
+            .collect();
+    }
+
+    /// The stacks as they are now.
+    pub(crate) fn sites(&self) -> Vec<Arc<Site<M>>> {
+        self.sites
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Answers a request. A change goes on in a program of its own.
@@ -125,69 +278,183 @@ impl<M: Machine + Sync> Panel<M> {
     /// # Errors
     /// Why there is no result, for the page.
     pub fn answer(&self, ask: Ask<'_>) -> Answer {
+        let role = ask.caller.role;
+        // The one place that keeps the text of programs from a viewer.
+        text::shown_to(role, || self.route(ask)).map_err(|mut refusal| {
+            // What went wrong on this side can hold what a program said.
+            if role < Role::Operator && refusal.status.is_server_error() {
+                text::HIDDEN.clone_into(&mut refusal.message);
+            }
+            refusal
+        })
+    }
+
+    fn route(&self, ask: Ask<'_>) -> Answer {
         let mut parts = ask.path.split('/');
-        if parts.next() != Some("stacks") {
-            return Err(unknown());
+        match parts.next() {
+            Some("problems") if parts.next().is_none() && ask.method == "GET" => {
+                return self.problems();
+            }
+            Some("stacks") => {}
+            _ => return Err(unknown()),
         }
         let Some(number) = parts.next() else {
             if ask.method != "GET" {
                 return Err(unknown());
             }
-            let all: Vec<_> = self.sites.iter().map(Site::overview).collect();
+            let all: Vec<_> = self.sites().iter().map(|site| site.overview()).collect();
             return text_of(&all);
         };
-        let site = number
-            .parse::<usize>()
-            .ok()
-            .and_then(|number| self.sites.get(number))
+        let number = number.parse().map(Number).map_err(|_| unknown())?;
+        let site = self
+            .sites()
+            .into_iter()
+            .find(|site| site.number == number)
             .ok_or_else(unknown)?;
         let what = parts.next().unwrap_or_default();
         if parts.next().is_some() {
             return Err(unknown());
         }
+        let ready = site.ready.as_ref().map_err(|state| {
+            refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "this stack cannot be used: {}",
+                    state.sentence().unwrap_or_default()
+                ),
+            )
+        })?;
+        let before = site.busy.fetch_add(1, Ordering::SeqCst);
+        let _turn = Turn(&site.busy);
+        if before >= MOST_PER_STACK {
+            return Err(refuse(
+                StatusCode::TOO_MANY_REQUESTS,
+                "this stack answers slowly; try again",
+            ));
+        }
         match (ask.method, what) {
-            ("GET", "status") => site.status(),
-            ("GET", "check") => text_of(&check::run(&site.stack, &site.machine)),
-            ("GET", "usage") => site.usage(),
+            ("GET", "status") => ready.status(&site.look),
+            ("GET", "check") => text_of(&check::run(&ready.stack, &ready.machine)),
+            ("GET", "usage") => ready.usage(),
             ("GET", "history") => {
-                let history = History::read(&site.stack, &site.machine)
+                let history = History::read(&ready.stack, &ready.machine)
                     .map_err(|error| failed(error.to_string()))?;
                 text_of(&history)
             }
-            ("GET", "logs") => site.logs(ask.query),
-            ("GET", "job") => site.job(ask.query),
-            ("GET", "jobs") => text_of(&site.jobs().recent(SHOWN).map_err(unreadable)?),
-            ("POST", "act") => site.begin(&self.launch, ask.body),
-            ("POST", "reply") => site.reply(ask.body),
+            ("GET", "logs") => ready.logs(ask.query),
+            ("GET", "job") => ready.job(ask.query),
+            ("GET", "jobs") => text_of(&ready.jobs().recent(SHOWN).map_err(unreadable)?),
+            ("POST", "act") => ready.begin(&self.launch, &ask.caller.asker, ask.body),
+            ("POST", "reply") => ready.reply(&ask.caller.asker, ask.body),
             _ => Err(unknown()),
         }
+    }
+
+    /// What the alerts see, for every stack. It reads what the program that watches wrote down, and
+    /// asks Docker nothing.
+    fn problems(&self) -> Answer {
+        let sites = self.sites();
+        let all: Vec<_> = sites
+            .iter()
+            .map(|site| {
+                let trouble = site
+                    .trouble
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let (watched, why, alerts) = match &site.ready {
+                    Ok(ready) => ready.alerts(trouble),
+                    Err(state) => (
+                        Watched::Off,
+                        state.sentence().map(ProgramText::from),
+                        watch::Alerts::default(),
+                    ),
+                };
+                Problems {
+                    number: site.number,
+                    name: &site.name,
+                    environment: &site.environment,
+                    watch: watched,
+                    why,
+                    alerts,
+                }
+            })
+            .collect();
+        text_of(&all)
     }
 }
 
 impl<M: Machine + Sync> Site<M> {
     fn overview(&self) -> serde_json::Value {
-        let set = &self.stack.settings;
-        let settings = probe::settings(&self.stack, &self.machine).unwrap_or_default();
-        let version = set
-            .version_setting
-            .as_ref()
-            .and_then(|name| version::current(&settings, name).ok());
-        json!({
-            "name": self.stack.name,
-            "environment": self.stack.environment,
+        let ready = self.ready.as_ref().ok();
+        let version = ready.and_then(|ready| {
+            let name = ready.stack.settings.version_setting.as_ref()?;
+            let settings = probe::settings(&ready.stack, &ready.machine).unwrap_or_default();
+            version::current(&settings, name).ok()
+        });
+        let set = ready.map(|ready| &ready.stack.settings);
+        let mut overview = json!({
+            "number": self.number,
+            "name": self.name,
+            "environment": self.environment,
             "version": version,
-            "can_update": set.update.is_some() && set.version_setting.is_some(),
-            "can_restore": !set.rollback.restore_database.is_empty(),
-        })
+            "can_update": set.is_some_and(|set| set.update.is_some() && set.version_setting.is_some()),
+            "can_restore": set.is_some_and(|set| !set.rollback.restore_database.is_empty()),
+        });
+        let why = self.ready.as_ref().err().and_then(State::sentence);
+        if let (Some(why), Some(overview)) = (why, overview.as_object_mut()) {
+            overview.insert("problem".to_owned(), json!(ProgramText::from(why)));
+        }
+        overview
     }
+}
 
+impl<M: Machine + Sync> Ready<M> {
     fn jobs(&self) -> Jobs {
         Jobs::of(&self.stack)
     }
 
+    fn alerts(
+        &self,
+        trouble: Option<ProgramText>,
+    ) -> (Watched, Option<ProgramText>, watch::Alerts) {
+        let Some(set) = &self.stack.settings.watch else {
+            return (Watched::Unset, None, watch::Alerts::default());
+        };
+        let alerts = watch::alerts(&self.stack, &self.machine);
+        // What nobody keeps up to date is not what is there now.
+        if !self.machine.locked(&watch::lock_file(&self.stack)) {
+            let waiting = alerts.waiting;
+            let looked = alerts.looked;
+            let old = watch::Alerts {
+                looked,
+                waiting,
+                problems: Vec::new(),
+            };
+            return (Watched::Off, trouble, old);
+        }
+        let late = set
+            .every
+            .0
+            .as_secs()
+            .saturating_mul(BEHIND)
+            .max(LEAST_BEHIND);
+        let watched = if self.machine.locked(&lock::change_file(&self.stack)) {
+            Watched::Paused
+        } else if alerts
+            .looked
+            .is_some_and(|looked| self.machine.now().saturating_sub(looked) <= late)
+        {
+            Watched::On
+        } else {
+            Watched::Behind
+        };
+        (watched, None, alerts)
+    }
+
     /// One look at a time: who asks during a look waits for it and gets the same answer.
-    fn status(&self) -> Answer {
-        let mut last = self.look.lock().unwrap_or_else(PoisonError::into_inner);
+    fn status(&self, last: &Mutex<Option<Look>>) -> Answer {
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
         let jobs = self.jobs();
         let job = jobs
             .last()
@@ -197,14 +464,16 @@ impl<M: Machine + Sync> Site<M> {
         let after = (job.id, job.running);
         if let Some(look) = last.as_ref() {
             if look.after == after && look.made.elapsed() < FRESH {
-                return Ok(look.text.clone());
+                // Written for each who asks: what one may read, another may not.
+                return text_of(&look.report);
             }
         }
-        let text = text_of(&status::run(&self.stack, &self.machine))?;
+        let report = status::run(&self.stack, &self.machine);
+        let text = text_of(&report)?;
         *last = Some(Look {
             made: Instant::now(),
             after,
-            text: text.clone(),
+            report,
         });
         Ok(text)
     }
@@ -245,7 +514,8 @@ impl<M: Machine + Sync> Site<M> {
             .iter()
             .map(|line| {
                 let (time, text) = line.split_once(' ').unwrap_or((line, ""));
-                json!({ "time": time, "text": probe::clean(&settings, text) })
+                let text = ProgramText::from(probe::clean(&settings, text));
+                json!({ "time": time, "text": text })
             })
             .collect();
         text_of(&lines)
@@ -276,7 +546,7 @@ impl<M: Machine + Sync> Site<M> {
         text_of(&answer)
     }
 
-    fn begin(&self, launch: &Launch, body: &str) -> Answer {
+    fn begin(&self, launch: &Launch, asker: &Asker, body: &str) -> Answer {
         let order: Order = serde_json::from_str(body)
             .map_err(|_| refuse(StatusCode::BAD_REQUEST, "this is not something to do"))?;
         let jobs = self.jobs();
@@ -291,14 +561,14 @@ impl<M: Machine + Sync> Site<M> {
             ));
         }
         let order_text = text_of(&order)?;
-        let (id, file) =
-            jobs.begin(&order.title(), self.machine.now())
-                .map_err(|error| match error.kind() {
-                    io::ErrorKind::AlreadyExists => {
-                        refuse(StatusCode::CONFLICT, "another page was faster; look again")
-                    }
-                    _ => failed(format!("cannot write down what begins: {error}")),
-                })?;
+        let (id, file) = jobs
+            .begin(&order.title(), self.machine.now(), Some(asker))
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => {
+                    refuse(StatusCode::CONFLICT, "another page was faster; look again")
+                }
+                _ => failed(format!("cannot write down what begins: {error}")),
+            })?;
         let ours = file.try_clone().map_err(unreadable)?;
         if let Err(error) = launch(&self.stack, id, &order_text, file) {
             let problem = format!("cannot start it: {error}");
@@ -309,7 +579,7 @@ impl<M: Machine + Sync> Site<M> {
         text_of(&json!({ "id": id }))
     }
 
-    fn reply(&self, body: &str) -> Answer {
+    fn reply(&self, asker: &Asker, body: &str) -> Answer {
         let reply: Reply = serde_json::from_str(body)
             .map_err(|_| refuse(StatusCode::BAD_REQUEST, "this is not an answer"))?;
         let late = || refuse(StatusCode::CONFLICT, "nobody waits for this answer now");
@@ -318,7 +588,13 @@ impl<M: Machine + Sync> Site<M> {
         if job.question.map(|question| question.number) != Some(reply.question) {
             return Err(late());
         }
-        jobs.reply(reply.job, reply.question, reply.yes)
+        if !asker.may_answer(job.by.as_ref()) {
+            return Err(refuse(
+                StatusCode::FORBIDDEN,
+                "a key answers only the questions of its own changes",
+            ));
+        }
+        jobs.reply(reply.job, reply.question, reply.yes, Some(asker))
             .map_err(|error| match error.kind() {
                 io::ErrorKind::AlreadyExists => late(),
                 _ => unreadable(error),

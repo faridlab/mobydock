@@ -7,11 +7,13 @@
 use rusqlite::params;
 use serde::Serialize;
 
+use super::people::person_asking;
 use super::{AccessError, Change, KeyInfo, Store, StoreError, What};
+use crate::asker::Role;
 use crate::people::{
-    must_confirm, session_works, wait_after, AppCode, AuthenticatorSecret, BucketKey, Caller, Cost,
-    DeviceToken, Gate, Hashed, Moment, Name, NewPassword, Password, PersonId, Place, Role,
-    SessionId, SessionToken, TokenHash, FREE_TRIES, SEEN_EVERY, SESSION_IDLE, SESSION_LONGEST,
+    must_confirm, session_works, wait_after, AppCode, AuthenticatorSecret, BucketKey, Cost,
+    DeviceToken, Gate, Hashed, Moment, Name, NewPassword, Password, PersonId, Place, SessionId,
+    SessionToken, Standing, TokenHash, FREE_TRIES, SEEN_EVERY, SESSION_IDLE, SESSION_LONGEST,
     TRIES_FORGOTTEN_AFTER,
 };
 use crate::secret::{self, Vault};
@@ -388,7 +390,7 @@ impl Change<'_> {
     pub fn sign_out_others(&self, by: SessionId, now: Moment) -> Result<(), AccessError> {
         let asker = self.asker(by, now)?;
         self.end_other_sessions(asker.id, by)?;
-        Ok(self.record(now, &asker.name, What::SignedOut, &asker.name)?)
+        Ok(self.record(now, Some(&asker.asker()), What::SignedOut, &asker.name)?)
     }
 
     /// Ends every session, for a panel that cannot know who had its port while it was down.
@@ -450,7 +452,12 @@ impl Change<'_> {
             params![asker.id, sealed],
         )?;
         self.end_other_sessions(asker.id, by)?;
-        Ok(self.record(now, &asker.name, What::AuthenticatorSet, &asker.name)?)
+        Ok(self.record(
+            now,
+            Some(&asker.asker()),
+            What::AuthenticatorSet,
+            &asker.name,
+        )?)
     }
 
     /// Takes away the authenticator app of the one who asks. Other sessions end.
@@ -467,7 +474,12 @@ impl Change<'_> {
             [asker.id],
         )?;
         self.end_other_sessions(asker.id, by)?;
-        Ok(self.record(now, &asker.name, What::AuthenticatorRemoved, &asker.name)?)
+        Ok(self.record(
+            now,
+            Some(&asker.asker()),
+            What::AuthenticatorRemoved,
+            &asker.name,
+        )?)
     }
 }
 
@@ -502,12 +514,12 @@ impl Store {
         let name = Name::counted_as(ask.name);
         let device = ask.device.map(DeviceToken::hash);
         // Who is known is decided here, from a browser token that the database has for this name.
-        let caller = match device {
-            Some(hash) if self.knows(hash, &name)? => Caller::Known,
-            _ => Caller::Stranger,
+        let standing = match device {
+            Some(hash) if self.knows(hash, &name)? => Standing::Known,
+            _ => Standing::Stranger,
         };
         // Taken first: nobody is counted who cannot be served.
-        let turn = gate.enter(caller)?;
+        let turn = gate.enter(standing)?;
         let first = self.change(|change| {
             let kept = change.kept(&name)?;
             let bucket = change.bucket(vault, &name)?;
@@ -546,7 +558,7 @@ impl Store {
             let Some(person) = same else {
                 if tries > FREE_TRIES {
                     let about = kept.as_ref().map_or("a name nobody has", |k| &k.name);
-                    change.record(now, "", What::WrongTry, about)?;
+                    change.record(now, None, What::WrongTry, about)?;
                 }
                 return Ok(Err(AccessError::Wrong));
             };
@@ -556,7 +568,7 @@ impl Store {
                     return Ok(Ok(SignedIn::NeedsCode));
                 };
                 if !change.code_fits(vault, person.person, "authenticator", code, now)? {
-                    change.record(now, "", What::WrongCode, &person.name)?;
+                    change.record(now, None, What::WrongCode, &person.name)?;
                     return Ok(Err(AccessError::Wrong));
                 }
             }
@@ -567,7 +579,12 @@ impl Store {
                 change.set_password(person.person, renewed)?;
             }
             let start = change.begin_session(person.person, ask.device, now)?;
-            change.record(now, &person.name, What::SignedIn, &person.name)?;
+            change.record(
+                now,
+                Some(&person_asking(person.person, &person.name)),
+                What::SignedIn,
+                &person.name,
+            )?;
             Ok::<_, AccessError>(Ok(SignedIn::Session(start)))
         })?
     }
@@ -681,7 +698,7 @@ impl Store {
         now: Moment,
     ) -> Result<Confirmed, AccessError> {
         self.change(|change| change.session_of(by, now).map(drop))?;
-        let turn = gate.enter(Caller::Known)?;
+        let turn = gate.enter(Standing::Known)?;
         let tried = self.try_password(&turn, by, password, now)?;
         drop(turn);
         self.change(|change| {
@@ -714,7 +731,7 @@ impl Store {
         now: Moment,
     ) -> Result<PasswordChange, AccessError> {
         self.change(|change| change.asker(by, now).map(drop))?;
-        let turn = gate.enter(Caller::Known)?;
+        let turn = gate.enter(Standing::Known)?;
         let tried = self.try_password(&turn, by, old, now)?;
         let judged = self.change(|change| change.judge(vault, by, &tried, code, now))??;
         let (Confirmed::Yes, Some(old_hash)) = (judged, &tried.right) else {
@@ -731,7 +748,12 @@ impl Store {
             change.set_password(tried.person, &hashed)?;
             change.run("UPDATE sessions SET wrong = 0 WHERE number = ?1", [by])?;
             change.end_other_sessions(tried.person, by)?;
-            change.record(now, &tried.name, What::PasswordChanged, &tried.name)?;
+            change.record(
+                now,
+                Some(&person_asking(tried.person, &tried.name)),
+                What::PasswordChanged,
+                &tried.name,
+            )?;
             Ok(PasswordChange::Changed(change.keys_of(tried.person, now)?))
         })
     }
@@ -762,7 +784,7 @@ impl Change<'_> {
             };
             right = self.code_fits(vault, tried.person, "authenticator", code, now)?;
             if !right {
-                self.record(now, "", What::WrongCode, &tried.name)?;
+                self.record(now, None, What::WrongCode, &tried.name)?;
             }
         }
         if right {
@@ -777,6 +799,6 @@ impl Change<'_> {
             return Ok(());
         }
         self.run("DELETE FROM sessions WHERE number = ?1", [by])?;
-        self.record(now, "", What::SessionEnded, &tried.name)
+        self.record(now, None, What::SessionEnded, &tried.name)
     }
 }

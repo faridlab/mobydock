@@ -7,36 +7,8 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use super::{AccessError, Store};
-use crate::people::{is_plain, LinkCode, Moment, Name};
-
-/// The user of the system who runs a command, as the activity names them.
-#[derive(Debug, Clone)]
-pub struct Terminal(String);
-
-impl Terminal {
-    /// The user of this program. The name comes from the environment, so the number of the user,
-    /// which does not, is beside it.
-    #[must_use]
-    pub fn here() -> Self {
-        let name = ["SUDO_USER", "USER", "LOGNAME"]
-            .into_iter()
-            .find_map(|variable| std::env::var(variable).ok());
-        Self::of(name.as_deref(), rustix::process::getuid().as_raw())
-    }
-
-    fn of(name: Option<&str>, number: u32) -> Self {
-        let name = name
-            .filter(|name| !name.is_empty() && name.chars().all(is_plain))
-            .unwrap_or("unknown");
-        Self(format!("terminal: {name} (user {number})"))
-    }
-
-    /// The words for the activity.
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.0
-    }
-}
+use crate::asker::Asker;
+use crate::people::{LinkCode, Moment, Name};
 
 /// A link to show once. It is not shown by `Debug`.
 pub struct ShownLink(Zeroizing<String>);
@@ -91,7 +63,7 @@ pub fn setup_link(
     store: &mut Store,
     port: u16,
     answers: impl FnOnce(u16) -> bool,
-    by: &Terminal,
+    by: Option<&Asker>,
     now: Moment,
 ) -> Result<ShownLink, LinkError> {
     if !answers(port) {
@@ -111,7 +83,7 @@ pub fn reset_password(
     name: &Name,
     port: u16,
     answers: impl FnOnce(u16) -> bool,
-    by: &Terminal,
+    by: Option<&Asker>,
     now: Moment,
 ) -> Result<Reset, LinkError> {
     if !answers(port) {
@@ -122,20 +94,4 @@ pub fn reset_password(
         link: ShownLink::new(port, "link", &made.code),
         no_owner_can_sign_in: made.no_owner_can_sign_in,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_name_of_the_user_of_the_system_passes_the_same_filter() {
-        assert_eq!(
-            Terminal::of(Some("ann"), 7).text(),
-            "terminal: ann (user 7)"
-        );
-        for name in [None, Some(""), Some("ann\u{202e}"), Some("a\nb")] {
-            assert_eq!(Terminal::of(name, 7).text(), "terminal: unknown (user 7)");
-        }
-    }
 }

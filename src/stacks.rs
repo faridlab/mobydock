@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::asker::Asker;
 use crate::config::{self, ConfigError, Stack};
 use crate::people::Moment;
-use crate::store::{Entry, Number, Store, StoreError, Terminal, What};
+use crate::store::{Entry, Number, Store, StoreError, What};
 use crate::trust::{self, TrustError};
 
 /// Why the list cannot be changed.
@@ -144,7 +145,13 @@ pub fn listed(store: &Store) -> Result<Vec<Listed>, StoreError> {
 ///
 /// # Errors
 /// Why it was not added.
-pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<Listed, ListError> {
+pub fn add(
+    store: &mut Store,
+    file: &Path,
+    environment: Option<&str>,
+    by: Option<&Asker>,
+    now: Moment,
+) -> Result<Listed, ListError> {
     let unusable = |source| ListError::Folder {
         path: file.to_owned(),
         source,
@@ -164,13 +171,12 @@ pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<
     };
     let folder = text(&stack.folder)?;
     let name = text(Path::new(name))?;
-    let (by, now) = (Terminal::here(), now());
     let number = store.change(|change| {
         let number = change
             .add_stack(&folder, &name, &stack.environment, &stack.name)?
             .map_err(ListError::Already)?;
         let about = format!("{number}: {} {}", stack.name, stack.environment);
-        change.record(now, by.text(), What::StackAdded, &about)?;
+        change.record(now, by, What::StackAdded, &about)?;
         Ok::<_, ListError>(number)
     })?;
     Ok(read(Entry {
@@ -186,7 +192,12 @@ pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<
 ///
 /// # Errors
 /// When no stack or more than one is meant, or the store cannot be used.
-pub fn remove(store: &mut Store, wanted: &str) -> Result<Listed, ListError> {
+pub fn remove(
+    store: &mut Store,
+    wanted: &str,
+    by: Option<&Asker>,
+    now: Moment,
+) -> Result<Listed, ListError> {
     let mut all = listed(store)?;
     let number = wanted.parse().ok().map(Number);
     if all.iter().any(|stack| Some(stack.number) == number) {
@@ -205,20 +216,12 @@ pub fn remove(store: &mut Store, wanted: &str) -> Result<Listed, ListError> {
         return Err(ListError::Unknown(wanted.to_owned()));
     };
     // By its number, which no other stack ever gets.
-    let (by, now) = (Terminal::here(), now());
     store.change(|change| {
         change.remove_stack(stack.number)?;
         let about = format!("{}: {} {}", stack.number, stack.name, stack.environment);
-        change.record(now, by.text(), What::StackRemoved, &about)
+        change.record(now, by, What::StackRemoved, &about)
     })?;
     Ok(stack)
-}
-
-/// The time, for the activity. Adding and removing here are what a terminal does.
-fn now() -> Moment {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    // A clock before 1970 is wrong either way.
-    Moment(since.map_or(0, |since| since.as_secs()))
 }
 
 /// The list for a terminal.
