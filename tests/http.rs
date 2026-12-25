@@ -467,8 +467,10 @@ fn a_request_that_takes_too_long_to_arrive_is_dropped() {
 fn an_answer_that_nobody_reads_is_given_up() {
     let page = Page::start("unread");
     let mut stream = page.begin("/api/v1/stacks/0/logs?name=shop-app-1");
-    // Longer than making the answer and then waiting for a reader may take.
-    std::thread::sleep(Duration::from_secs(9));
+    // The server waits for a reader from the moment it has an answer, and making this one takes a
+    // while on a slow machine. So the time counts from the first byte, which stays unread here.
+    assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
+    std::thread::sleep(Duration::from_secs(7));
     let mut bytes = Vec::new();
     // Cut off: an end or an error, both before the whole answer.
     drop(stream.read_to_end(&mut bytes));
