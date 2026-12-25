@@ -480,6 +480,11 @@ mod tests {
         (&theirs).write_all(b"{\"event\":\"li").unwrap();
         assert_eq!(jobs.read(first).unwrap().lines, Vec::<String>::new());
         drop(theirs);
+        // Another test may start a program now, which has a copy of every open file for an instant.
+        let until = Instant::now() + Duration::from_secs(5);
+        while jobs.read(first).unwrap().running && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let job = jobs.read(first).unwrap();
         assert!(!job.running);
         assert_eq!(job.problem.as_deref(), Some(INTERRUPTED));
