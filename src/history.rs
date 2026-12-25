@@ -55,14 +55,14 @@ pub enum Event {
         from: Version,
         /// The version asked for.
         to: Version,
-        /// The moment before the database could change; earlier than `time` after a failed attempt.
-        before: u64,
-        /// Whether an earlier, unfinished attempt may have changed the database.
-        database_touched: bool,
+        /// When the first attempt began that is not finished or taken back yet; `time` when this is it.
+        first: u64,
+        /// The moment before the database could change, when an earlier, unfinished attempt came that far.
+        before: Option<u64>,
     },
     /// The next step can change the database.
     DatabaseTouched {
-        /// When.
+        /// When: the moment to go back to, unless an earlier attempt has one.
         time: u64,
     },
     /// The change ended.
@@ -87,10 +87,10 @@ pub struct Attempt {
     pub to: Version,
     /// When it began.
     pub started: u64,
-    /// The moment before the database could change.
-    pub before: u64,
-    /// Whether the database may have changed since then.
-    pub database_touched: bool,
+    /// When the first attempt began that was not finished or taken back yet. It names the backup.
+    pub first: u64,
+    /// The moment before the database could change; absent while it cannot have changed.
+    pub before: Option<u64>,
     /// When it ended; absent when it was interrupted.
     pub finished: Option<u64>,
     /// How it ended; absent when it was interrupted.
@@ -173,24 +173,24 @@ impl History {
                     kind,
                     from,
                     to,
+                    first,
                     before,
-                    database_touched,
                 } => {
                     attempts.push(Attempt {
                         kind,
                         from,
                         to,
                         started: time,
+                        first,
                         before,
-                        database_touched,
                         finished: None,
                         ending: None,
                         message: String::new(),
                     });
                 }
-                Event::DatabaseTouched { .. } => {
+                Event::DatabaseTouched { time } => {
                     if let Some(last) = attempts.last_mut() {
-                        last.database_touched = true;
+                        last.before = last.before.or(Some(time));
                     }
                 }
                 Event::Finished {
@@ -239,7 +239,7 @@ pub fn write(stack: &Stack, machine: &dyn Machine, event: &Event) -> Result<(), 
 mod tests {
     use super::*;
 
-    const START: &str = r#"{"event":"started","time":100,"kind":"update","from":"1.0","to":"1.1","before":100,"database_touched":false}"#;
+    const START: &str = r#"{"event":"started","time":100,"kind":"update","from":"1.0","to":"1.1","first":100,"before":null}"#;
 
     #[test]
     fn puts_events_together() {
@@ -250,7 +250,7 @@ mod tests {
         );
         let history = History::parse(&text);
         let last = history.attempts.last().unwrap();
-        assert!(last.database_touched && !last.settled());
+        assert!(last.before == Some(110) && !last.settled());
         assert_eq!(last.finished, Some(120));
     }
 

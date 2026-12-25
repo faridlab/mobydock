@@ -127,7 +127,7 @@ pub struct UpdateConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RollbackConfig {
-    /// Put the database back to the moment in `MOBYDOCK_BEFORE`. Empty when a person does that by hand.
+    /// Put the database back to the moment before the migration. Empty when a person does that by hand.
     #[serde(default)]
     pub restore_database: Vec<String>,
     /// Start the old version. Without it, `docker compose up -d` does.

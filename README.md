@@ -122,15 +122,17 @@ What happens after a failure depends on where it is:
 **Going back changes the code, not the data.** After a migration you choose:
 
 - `mobydock rollback --database keep` starts the old version on the database as it is now.
-- `mobydock rollback --database restore` runs your `restore_database` steps first. Everything written since the update
-  began is lost, so Mobydock asks, also with `confirm: false`. Only `--yes` skips the question.
+- `mobydock rollback --database restore` runs your `restore_database` steps first. Everything written since the
+  migration began is lost, so Mobydock asks, also with `confirm: false`. Only `--yes` skips the question.
 
-Three things your steps must get right:
+What your steps must get right:
 
-- **The backup belongs to a moment.** Every step gets `MOBYDOCK_BEFORE`, the moment to go back to, such as
-  `2026-12-25 10:00:00+00`, and `MOBYDOCK_VERSION`. Name a dump after `MOBYDOCK_BEFORE`, and leave it alone when it is
-  there already: an update tried again after a failed migration has the same moment, and a new dump would hold the
-  changed database.
+- **The backup belongs to an update.** Every step gets `MOBYDOCK_UPDATE`, a number that names the update. Use it in the
+  name of a dump or restore point, and leave that alone when it is there already: an update tried again after a failed
+  migration keeps its number, and a new dump would hold the changed database.
+- **Make it after the application stopped,** or what was written in between is lost in a restore. `MOBYDOCK_BEFORE` holds
+  the moment just before the migration, such as `2026-12-25 10:00:00+00`; it is empty until then. `MOBYDOCK_VERSION`
+  holds the version.
 - **A restore must also remove what the new version added.** For PostgreSQL that means a fresh database, not
   `pg_restore --clean` over the old one.
 - **Set `backup` as well.** Then Mobydock refuses to migrate when no backup was made.

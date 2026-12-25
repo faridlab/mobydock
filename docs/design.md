@@ -67,9 +67,10 @@ says how the server checks and updates itself. The web page can never edit it.
 ## How an update works
 
 1. Run `check`. Stop if something must be fixed.
-2. Write down the current version and the exact time.
+2. Write down the current version.
 3. Run `before_migrate`: fetch the new images, stop the app, back up.
-4. Run `migrate`.
+4. Write down the exact time, then run `migrate`. A restore goes back to this moment: until here only the old version
+   wrote to the database.
 5. Run `after_migrate`: start the new version.
 6. Wait until it is healthy, then record the result.
 
