@@ -177,6 +177,11 @@ impl Machine for Docker {
                 said("orcargo-gateway\t10.213.217.0/29,\n")
             }
             ["network", "inspect", ..] => said("shop_default\t172.20.0.0/16,\n"),
+            ["network", "connect", .., network, _]
+                if state.joined.iter().any(|one| one == network) =>
+            {
+                failed("Error response from daemon: endpoint already exists in network")
+            }
             ["network", "connect", .., network, _] => {
                 state.joined.push((*network).to_owned());
                 said("")
@@ -675,6 +680,15 @@ fn a_public_name_is_given_a_certificate_only_once_it_leads_here() {
 fn fresh(test: &Test) -> Projects<Docker> {
     let theirs = test.docker.clone();
     Projects::new(move |_: &Stack| theirs.clone())
+}
+
+#[test]
+fn a_certificate_given_at_once_joins_no_network_twice() {
+    let mut test = Test::new("twice");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.dns = vec!["93.184.216.34"]);
+    let applied = test.apply();
+    assert_eq!(applied.problems.iter().find(|one| one.contains("cannot join")), None);
 }
 
 #[test]

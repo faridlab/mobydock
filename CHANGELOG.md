@@ -5,13 +5,17 @@ break something, and says so here.
 
 ## [Unreleased]
 
-Names for stacks, on your own machine.
+Names for stacks, on your own machine and on a server.
 
 **Before you upgrade:** once this version has opened the data folder, 0.5.0 cannot open its database any more.
 
 - `orcargo gateway install` starts one Caddy container that serves names such as `http://shop.localhost`, taken from `routes` in
   `orcargo.yaml` or added with `orcargo gateway add`. No file of a stack changes and no port needs to be published.
   `gateway status`, `give`, `leave`, `apply` and `remove` go with it. See [names for stacks](docs/guide/addresses.md).
+- `orcargo gateway install --public` serves public names on ports 80 and 443 with certificates that Caddy gets and renews. A
+  certificate is asked for only once the name leads to the machine; `gateway status` shows the DNS record to make.
+  Docker opens the ports past a firewall such as `ufw`.
+- `orcargo status`, `check` and `watch` warn about the certificate of each public address.
 - `orcargo serve` keeps the names right: it hears from Docker when a container is made again.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
 - With a gateway, `update`, `rollback` and the start button leave a network first when the Compose file asks for another one,

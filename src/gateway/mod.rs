@@ -677,6 +677,11 @@ impl Carried<'_> {
                 )?;
                 waiting = lines;
                 if any {
+                    // The networks joined just now are part of what there is.
+                    match self.look() {
+                        Ok(again) => seen = again,
+                        Err(why) => return Ok(Err(why)),
+                    }
                     continue;
                 }
                 self.applied.problems.append(&mut waiting.clone());
