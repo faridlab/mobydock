@@ -1,0 +1,110 @@
+[
+  {
+    "written": "shop.localhost",
+    "wrong": null
+  },
+  {
+    "written": "Shop.LocalHost",
+    "wrong": null
+  },
+  {
+    "written": "shop.localhost.",
+    "wrong": null
+  },
+  {
+    "written": "a.b.localhost",
+    "wrong": null
+  },
+  {
+    "written": "xn--bcher-kva.localhost",
+    "wrong": null
+  },
+  {
+    "written": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+    "wrong": null
+  },
+  {
+    "written": "",
+    "wrong": "length"
+  },
+  {
+    "written": ".",
+    "wrong": "length"
+  },
+  {
+    "written": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost",
+    "wrong": "length"
+  },
+  {
+    "written": "*.localhost",
+    "wrong": "wildcard"
+  },
+  {
+    "written": "127.0.0.1",
+    "wrong": "number"
+  },
+  {
+    "written": "shop.5",
+    "wrong": "number"
+  },
+  {
+    "written": "::1",
+    "wrong": "number"
+  },
+  {
+    "written": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "-shop.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "shop-.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "sh op.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "shop_1.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "shop..localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "bücher.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "http://shop.localhost",
+    "wrong": "characters"
+  },
+  {
+    "written": "shop.localhost:80",
+    "wrong": "characters"
+  },
+  {
+    "written": "localhost",
+    "wrong": "localhost"
+  },
+  {
+    "written": "orcargo.localhost",
+    "wrong": "kept"
+  },
+  {
+    "written": "shop.example.com",
+    "wrong": "public"
+  },
+  {
+    "written": "shop",
+    "wrong": "public"
+  },
+  {
+    "written": "shoplocalhost",
+    "wrong": "public"
+  }
+]

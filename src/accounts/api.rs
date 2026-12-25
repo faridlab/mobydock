@@ -256,6 +256,30 @@ pub(crate) fn answer<M: Machine + Sync>(
             panel.forget(number);
             text(&Done {})
         }
+        (_, Endpoint::Addresses) => panel.addresses()?.list(person(request.caller)),
+        (_, Endpoint::LookAtAddress(number)) => {
+            nothing(request.body)?;
+            panel.addresses()?.look(number, person(request.caller))
+        }
+        (
+            Some(accounts),
+            endpoint @ (Endpoint::AddAddress | Endpoint::GiveName | Endpoint::RemoveAddress(_)),
+        ) => {
+            let by = session(request.caller)?;
+            // Before anything is looked at: who may not, or has to give the password, learns nothing.
+            accounts.change(|change, now| change.may_change_addresses(by, now))?;
+            let book = panel.addresses()?;
+            let asker = &request.caller.ok_or_else(unknown)?.asker;
+            match endpoint {
+                Endpoint::AddAddress => book.add(asker, request.body),
+                Endpoint::GiveName => book.give(asker, request.body),
+                Endpoint::RemoveAddress(number) => {
+                    nothing(request.body)?;
+                    book.remove(asker, number)
+                }
+                _ => Err(unknown()),
+            }
+        }
         (Some(accounts), _) => accounts.answer(request),
         (None, Endpoint::Hello) => text(&Hello {
             mode: "key",
@@ -266,6 +290,11 @@ pub(crate) fn answer<M: Machine + Sync>(
         }
         (None, _) => Err(unknown()),
     })
+}
+
+/// The number of the person who asks, when it is one.
+fn person(caller: Option<&Caller>) -> Option<i64> {
+    caller.and_then(|caller| caller.asker.person())
 }
 
 fn before(query: &str) -> Result<Option<At>, Refusal> {

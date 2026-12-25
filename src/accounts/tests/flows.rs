@@ -171,6 +171,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
     let data = world.folder.data();
     let accounts = Arc::new(Accounts::with_gate(&data, number, Gate::cheap(), || T).unwrap());
     let options = serve::Options {
+        addresses: None,
         gateway: None,
         data,
         reread: Duration::from_secs(1),
@@ -431,4 +432,122 @@ fn a_link_of_the_terminal_that_still_works_is_told_to_its_person() {
     let again = world.member(reply.json()["token"].as_str().unwrap());
     let me = world.ok("GET", "me", &again, &Value::Null);
     assert_eq!(me["terminal_link_until"], world.now() + 30 * 60);
+}
+
+#[test]
+fn an_address_is_added_looked_at_and_removed_and_written_down_with_who_did_it() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let stack = world.stack_with_addresses();
+    let ask = |method: &str, path: &str, body: &Value| {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        world.send(method, path, Some(&owner.token), &body)
+    };
+    let new = |name: &str, service: &str| json!({ "stack": stack, "name": name, "service": service, "port": 8080 });
+
+    let services = world.ok("GET", "stacks/0/services", &owner, &Value::Null);
+    assert_eq!(
+        services,
+        json!([{ "name": "web", "ports": [8080], "on_host": false }])
+    );
+
+    let added = world.ok("POST", "addresses", &owner, &new("Shop.LocalHost", "web"));
+    assert!(
+        added["next"].as_str().unwrap().contains("no gateway"),
+        "{added}"
+    );
+    for (body, status, part) in [
+        (new("shop.localhost", "web"), 409, "added already"),
+        (new("other.localhost", "db"), 409, "has no service `db`"),
+        (
+            new("shop.example.com", "web"),
+            400,
+            "public names come later",
+        ),
+        (
+            json!({ "stack": stack }),
+            400,
+            "not what this address takes",
+        ),
+        (
+            json!({ "stack": 99, "name": "x.localhost", "service": "web", "port": 1 }),
+            404,
+            "99",
+        ),
+    ] {
+        let reply = ask("POST", "addresses", &body);
+        assert_eq!(reply.status, status, "{body}: {}", reply.body);
+        assert!(reply.body.contains(part), "{body}: {}", reply.body);
+    }
+
+    let seen = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(seen["gateway"]["state"], "not_installed");
+    let one = &seen["addresses"][0];
+    assert_eq!(one["name"], "shop.localhost");
+    assert_eq!(one["from"], "added");
+    assert_eq!(one["id"], added["id"]);
+
+    for path in ["addresses/999", "addresses/999/look"] {
+        let method = if path.ends_with("look") {
+            "POST"
+        } else {
+            "DELETE"
+        };
+        assert_eq!(ask(method, path, &Value::Null).status, 404, "{path}");
+    }
+    let path = format!("addresses/{}", added["id"]);
+    world.ok("DELETE", &path, &owner, &Value::Null);
+    let seen = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(seen["addresses"], json!([]), "what was seen before is gone");
+
+    let viewer = world.add(&owner, "vic", Viewer);
+    let activity = world.ok("GET", "activity", &viewer, &Value::Null);
+    let deeds: Vec<(&str, &str, &str)> = activity["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| {
+            Some((
+                entry["what"].as_str()?,
+                entry["about"].as_str()?,
+                entry["by"]["name"].as_str()?,
+            ))
+        })
+        .filter(|(what, ..)| what.starts_with("address_"))
+        .collect();
+    assert_eq!(
+        deeds,
+        [
+            ("address_removed", "shop.localhost", "ann"),
+            ("address_added", "shop.localhost", "ann"),
+        ]
+    );
+}
+
+#[test]
+fn who_may_only_look_reads_no_text_of_programs_about_the_gateway() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let viewer = world.add(&owner, "vic", Viewer);
+    let refused = json!({
+        "installed": true,
+        "port": 80,
+        "names": [],
+        "refused": { "container": "c", "config": "{}", "message": "marker of caddy", "at": 0 }
+    });
+    std::fs::write(
+        world.folder.data().join("gateway.json"),
+        refused.to_string(),
+    )
+    .unwrap();
+    let seen = world.ok("GET", "addresses", &viewer, &Value::Null);
+    assert_eq!(seen["gateway"]["state"], "missing");
+    assert_eq!(seen["gateway"]["refused"], "an operator can read why");
+    // The look is shared; what each reads of it is not.
+    let seen = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(seen["gateway"]["refused"], "marker of caddy");
 }

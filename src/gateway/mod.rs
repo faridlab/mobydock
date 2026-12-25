@@ -33,7 +33,10 @@ use crate::lock::{self, LockError};
 use crate::machine::Machine;
 use crate::stacks::{self, ListError, Listed};
 use crate::store::{Added, Number, Store, StoreError};
-pub use commands::{add, findings, give, install, leave_stack, remove, remove_address, New};
+pub use commands::{
+    add, findings, forget_added, give, install, keep_added, keep_given, leave_stack, remove,
+    remove_address, New,
+};
 pub use follow::follow;
 use name::Name;
 use plan::{Claim, Container, Held, Plan, StackRef, Standing, PER_MACHINE, PER_STACK};

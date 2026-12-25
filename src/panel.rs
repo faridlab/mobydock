@@ -1,6 +1,7 @@
 //! What the web page can ask and do. A change runs apart from it; see [`crate::job`].
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::addresses::AddressBook;
 use crate::asker::{Asker, Caller, Role};
 use crate::config::Stack;
 use crate::history::{Attempt, History};
@@ -111,7 +113,7 @@ fn unreadable(error: io::Error) -> Refusal {
     failed(format!("cannot use the files of the changes: {error}"))
 }
 
-fn text_of(value: &impl Serialize) -> Answer {
+pub(crate) fn text_of(value: &impl Serialize) -> Answer {
     serde_json::to_string(value)
         .map_err(|error| refuse(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
@@ -195,14 +197,14 @@ impl<M> Site<M> {
 }
 
 /// One of the requests about a stack that are in work.
-struct Turn<'a> {
+pub(crate) struct Turn<'a> {
     busy: &'a Mutex<Vec<Option<i64>>>,
     person: Option<i64>,
 }
 
 impl<'a> Turn<'a> {
     /// Nothing when the stack, or this person, has as many in work as may be.
-    fn take(busy: &'a Mutex<Vec<Option<i64>>>, person: Option<i64>) -> Option<Self> {
+    pub(crate) fn take(busy: &'a Mutex<Vec<Option<i64>>>, person: Option<i64>) -> Option<Self> {
         let mut held = busy.lock().unwrap_or_else(PoisonError::into_inner);
         let full = match person {
             Some(_) => {
@@ -242,6 +244,8 @@ pub struct Panel<M> {
     launch: Launch,
     /// Where the gateway says who holds each name.
     data: Option<PathBuf>,
+    /// The names of the stacks of the list; nothing for a page of folders.
+    addresses: Option<Box<dyn AddressBook>>,
 }
 
 /// How the alerts of a stack stand.
@@ -291,6 +295,7 @@ impl<M: Machine + Sync> Panel<M> {
             sites: RwLock::new(sites),
             launch,
             data: None,
+            addresses: None,
         }
     }
 
@@ -302,6 +307,7 @@ impl<M: Machine + Sync> Panel<M> {
             sites: RwLock::new(Vec::new()),
             launch,
             data: None,
+            addresses: None,
         };
         panel.update(list, machine);
         panel
@@ -312,6 +318,18 @@ impl<M: Machine + Sync> Panel<M> {
     pub fn names_in(mut self, data: PathBuf) -> Self {
         self.data = Some(data);
         self
+    }
+
+    /// Lets the page show the names of the stacks, and change them.
+    #[must_use]
+    pub fn with_addresses(mut self, addresses: Box<dyn AddressBook>) -> Self {
+        self.addresses = Some(addresses);
+        self
+    }
+
+    /// The names of the stacks, when this page has them.
+    pub(crate) fn addresses(&self) -> Result<&dyn AddressBook, Refusal> {
+        self.addresses.as_deref().ok_or_else(unknown)
     }
 
     /// Takes over what the list says now. What was learned about a stack that did not change stays.
@@ -395,7 +413,7 @@ impl<M: Machine + Sync> Panel<M> {
         // Only what asks the programs of the stack can hang. Reading its files, ordering a change
         // and answering a question cannot, and are not held up by what does.
         let _turn = match what {
-            "status" | "check" | "usage" | "logs" => Some(
+            "status" | "check" | "usage" | "logs" | "services" => Some(
                 Turn::take(&site.busy, ask.caller.asker.person()).ok_or_else(|| Refusal {
                     retry_after: Some(5),
                     ..refuse(
@@ -414,6 +432,7 @@ impl<M: Machine + Sync> Panel<M> {
                 self.data.as_deref(),
             )),
             ("GET", "usage") => ready.usage(),
+            ("GET", "services") => ready.services(),
             ("GET", "history") => ready.history(ask.query),
             ("GET", "logs") => ready.logs(ask.query),
             ("GET", "job") => ready.job(ask.query),
@@ -598,6 +617,33 @@ impl<M: Machine + Sync> Ready<M> {
         }
     }
 
+    /// The services of the Compose file with the ports it names, for an address to choose from.
+    fn services(&self) -> Answer {
+        #[derive(Serialize)]
+        struct Offered<'a> {
+            name: &'a str,
+            ports: BTreeSet<u16>,
+            on_host: bool,
+        }
+        let project =
+            compose::project(&self.stack, &self.machine).map_err(|error| self.message(&error))?;
+        let all: Vec<_> = project
+            .services
+            .iter()
+            .map(|(name, service)| Offered {
+                name,
+                ports: service
+                    .expose
+                    .iter()
+                    .filter_map(|port| port.split('/').next()?.parse().ok())
+                    .chain(service.ports.iter().filter_map(|port| port.target))
+                    .collect(),
+                on_host: service.network_mode == "host",
+            })
+            .collect();
+        text_of(&all)
+    }
+
     fn usage(&self) -> Answer {
         let containers = self.containers()?;
         let running: Vec<&str> = containers
@@ -761,7 +807,7 @@ fn newest(lines: &[ProgramText]) -> (usize, Vec<Cow<'_, ProgramText>>) {
 }
 
 /// An order from its text. Only an object is one: a list would be read field by field.
-fn object<T: DeserializeOwned>(body: &str) -> Option<T> {
+pub(crate) fn object<T: DeserializeOwned>(body: &str) -> Option<T> {
     let body = body.trim_start();
     body.starts_with('{')
         .then(|| serde_json::from_str(body).ok())

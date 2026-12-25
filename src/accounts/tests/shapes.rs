@@ -202,6 +202,23 @@ impl Page {
         let stack = format!("stacks/{}", self.world.listed_stack());
         self.of("DELETE stacks/<id>", &stack, ann, &null);
     }
+
+    /// The names of the stacks: added, looked at, given and removed.
+    fn addresses(&mut self, ann: &Member) {
+        let null = Value::Null;
+        let stack = self.world.stack_with_addresses();
+        let body =
+            json!({ "stack": stack, "name": "shop.localhost", "service": "web", "port": 8080 });
+        let added = self.of("POST addresses", "addresses", ann, &body);
+        self.of("GET addresses", "addresses", ann, &null);
+        let path = format!("addresses/{}", added["id"]);
+        let look = format!("{path}/look");
+        self.of("POST addresses/<id>/look", &look, ann, &null);
+        self.world.free_name(stack, "free.localhost");
+        let gift = json!({ "stack": stack, "name": "free.localhost" });
+        self.of("POST addresses/give", "addresses/give", ann, &gift);
+        self.of("DELETE addresses/<id>", &path, ann, &null);
+    }
 }
 
 #[test]
@@ -213,6 +230,7 @@ fn the_page_of_the_api_shows_what_is_taken_and_answered() {
     let ann = page.people();
     page.keys_and_activity(&ann);
     page.own_account(&ann);
+    page.addresses(&ann);
     page.settings(&ann);
     // Every address that is not about looking at a stack or changing one is shown and was checked.
     let all: BTreeSet<String> = ADDRESSES

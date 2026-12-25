@@ -211,7 +211,7 @@ impl Store {
         self.read_many(
             "SELECT number, at, by, what, about, person FROM activity
              WHERE (at < ?1 OR (at = ?1 AND number < ?2))
-                 AND (?3 OR what IN ('stack_added', 'stack_removed'))
+                 AND (?3 OR what IN ('stack_added', 'stack_removed', 'address_added', 'address_removed', 'name_given'))
              ORDER BY at DESC, number DESC LIMIT ?4",
             params![at, number, people, limit],
             entry,
@@ -219,7 +219,7 @@ impl Store {
     }
 
     /// What happened, newest first, as far as this role may see it (who is no admin sees only the
-    /// entries about the list of stacks): at most `limit` entries, older
+    /// entries about the list of stacks and the addresses): at most `limit` entries, older
     /// than the number `before` when that is given.
     ///
     /// # Errors
@@ -233,7 +233,7 @@ impl Store {
         let people = role >= Role::Admin;
         self.read_many(
             "SELECT number, at, by, what, about, person FROM activity
-             WHERE number < ?1 AND (?2 OR what IN ('stack_added', 'stack_removed'))
+             WHERE number < ?1 AND (?2 OR what IN ('stack_added', 'stack_removed', 'address_added', 'address_removed', 'name_given'))
              ORDER BY number DESC LIMIT ?3",
             params![before.unwrap_or(i64::MAX), people, limit],
             entry,

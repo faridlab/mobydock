@@ -173,12 +173,16 @@ plain file that the gateway leaves in the data folder, not from the database, so
 |---|---|---|
 | `GET addresses`: every address and its state; the gateway itself | viewer | yes |
 | `POST addresses`, `DELETE addresses/<id>` | admin | no |
-| `POST addresses/<id>/look`: ask DNS now | operator | yes |
+| `POST addresses/give`: a free name to a stack that waits for it | admin | no |
+| `POST addresses/<id>/look`: ask DNS now; for a name of this machine, look at its state again | operator | yes |
 
 - Installing and removing the gateway is done in the terminal only: it opens ports of the machine.
 - An admin who adds an address decides what the internet can reach. So it is one of the acts that ask for the password again, and it is in
   the activity with its name.
-- A viewer sees the addresses and their states, not the text of other programs.
+- A viewer sees the addresses and their states, not the text of other programs. The activity of adding, removing and giving
+  is shown to everybody who is signed in, as that of the list of stacks is.
+- The page only keeps a change; `serve` applies it within seconds, as `gateway apply` does.
+- `orcargo web` shows the addresses of the list and changes none; a page of folders has none.
 - The page of a stack has its addresses at the top, as links.
 
 ## A stack that has a proxy of its own

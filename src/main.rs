@@ -11,6 +11,7 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use orcargo::accounts::Accounts;
+use orcargo::addresses::{AddressBook, Addresses};
 use orcargo::asker::Asker;
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
@@ -444,6 +445,7 @@ fn web(
             print(&stacks::text(&list))?;
             let machine = |stack: &Stack| Local::new(stack.folder.clone());
             Panel::listed(list, &machine, launcher(true)?)
+                .with_addresses(addresses(store::data_folder_here()?))
         }
     };
     if browser {
@@ -475,6 +477,13 @@ fn listen(port: u16) -> anyhow::Result<(std::net::TcpListener, u16)> {
         .context("cannot read the port")?
         .port();
     Ok((listener, port))
+}
+
+/// The names of the stacks of the list, as a page asks for them.
+fn addresses(data: PathBuf) -> Box<dyn AddressBook> {
+    Box::new(Addresses::new(data, this_machine(), |stack: &Stack| {
+        Local::new(stack.folder.clone())
+    }))
 }
 
 /// `orcargo serve`.
@@ -527,6 +536,7 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
     });
     let options = serve::Options {
         gateway: Some(gateway),
+        addresses: Some(addresses(data.clone())),
         data,
         reread: serve::REREAD,
         launch: launcher(true)?,

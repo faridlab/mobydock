@@ -351,7 +351,87 @@ Takes the stack off the list. Nothing of the stack is touched.
 {}
 ```
 
+## Addresses
+
+The names under which visitors reach the stacks of the list; [addresses.md](addresses.md) has the rules. A change is only kept
+by the panel; `serve` applies it within seconds. `orcargo web` answers the two that look, and only when it shows the list.
+
+### `GET addresses`
+
+What `orcargo gateway status --json` prints. `gateway.state` is `not_installed`, `running`, `stopped`, `missing`, `foreign` or
+`unknown`; `gateway` may also have `current` (whether it runs the Caddy of this program), `refused` and `detail`. The `state` of
+an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `too_many`, `no_service`, `not_reachable`,
+`waiting`, `refused`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `from` is `added` or
+`settings_file`; only an added one has an `id`. An address may also have `decoded` (the name with its `xn--` parts read),
+`taken_by` (a stack, as in `stack`) and `detail`. A viewer reads "an operator can read why" for `refused` and `detail`.
+
+```json answer
+{
+  "format": 1,
+  "gateway": { "state": "not_installed", "port": 0 },
+  "addresses": [
+    { "id": 1, "name": "shop.localhost", "url": "http://shop.localhost",
+      "stack": { "number": 1, "name": "shop", "environment": "dev" },
+      "service": "web", "port": 8080, "from": "added", "state": "gateway_down" }
+  ],
+  "notes": []
+}
+```
+
+### `POST addresses`
+
+`stack` is the number of a stack of the list; `port` is the one inside the container. An important act. `409` says why a name
+cannot be had: taken, added already, no such service.
+
+```json request
+{ "stack": 1, "name": "shop.localhost", "service": "web", "port": 8080 }
+```
+
+```json answer
+{ "id": 1, "next": "a sentence about what happens now" }
+```
+
+### `POST addresses/<id>/look`
+
+Looks again now, for an added address; the answer is that of `GET addresses`.
+
+```json answer
+{
+  "format": 1,
+  "gateway": { "state": "not_installed", "port": 0 },
+  "addresses": [
+    { "id": 1, "name": "shop.localhost", "url": "http://shop.localhost",
+      "stack": { "number": 1, "name": "shop", "environment": "dev" },
+      "service": "web", "port": 8080, "from": "added", "state": "gateway_down" }
+  ],
+  "notes": []
+}
+```
+
+### `POST addresses/give`
+
+Gives a name that became free to a stack that asks for it. An important act.
+
+```json request
+{ "stack": 1, "name": "shop.localhost" }
+```
+
+```json answer
+{ "next": "a sentence about what happens now" }
+```
+
+### `DELETE addresses/<id>`
+
+An important act. Nothing of the stack is touched; an address of a settings file is removed there.
+
+```json answer
+{ "next": "a sentence about what happens now" }
+```
+
 ## The stacks
 
 `stacks`, `stacks/<id>/...` and `problems` answer as for `orcargo web`; their shapes are typed in
 `webapp/src/orcargo/api.ts`.
+
+`GET stacks/<id>/services`, for an admin, lists the services of the Compose file with the ports it names, to choose from:
+`[{"name": "web", "ports": [8080], "on_host": false}]`.

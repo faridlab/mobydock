@@ -23,12 +23,16 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::Accounts;
+use crate::addresses::Addresses;
 use crate::asker::Role;
 use crate::config::{self, Stack};
+use crate::gateway::name::Name;
+use crate::gateway::plan::Held;
 use crate::http::{self, Identity};
 use crate::machine::{Machine, Output, RunError};
 use crate::panel::Panel;
 use crate::people::{Gate, Moment, SessionToken};
+use crate::store::Number;
 
 /// When the tests begin.
 const T: u64 = 1_800_000_000;
@@ -39,10 +43,16 @@ const OTHER: &str = "another long password";
 struct Pretend;
 
 impl Machine for Pretend {
-    fn run(&self, _: &str, _: &[&str], _: Duration) -> Result<Output, RunError> {
+    fn run(&self, _: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+        // What Docker Compose says about the stack, for its addresses.
+        let stdout = if args.contains(&"config") {
+            r#"{"name":"shop","services":{"web":{"expose":["8080"]}}}"#.to_owned()
+        } else {
+            String::new()
+        };
         Ok(Output {
             success: true,
-            stdout: String::new(),
+            stdout,
             stderr: String::new(),
         })
     }
@@ -117,10 +127,9 @@ impl Folder {
     }
 
     fn panel(&self) -> Arc<Panel<Pretend>> {
-        Arc::new(Panel::new(
-            vec![(self.stack(), Pretend)],
-            Box::new(|_, _, _, _| Ok(())),
-        ))
+        let panel = Panel::new(vec![(self.stack(), Pretend)], Box::new(|_, _, _, _| Ok(())));
+        let addresses = Addresses::new(self.data(), Pretend, |_| Pretend);
+        Arc::new(panel.with_addresses(Box::new(addresses)))
     }
 }
 
@@ -364,6 +373,47 @@ impl World {
         crate::people::code_at(secret, Moment(self.now()))
             .typed()
             .to_owned()
+    }
+
+    /// The stack of this world on the list, as the addresses see it.
+    fn stack_with_addresses(&self) -> i64 {
+        // As `stacks add` keeps it: without a link in the path.
+        let folder = std::fs::canonicalize(&self.folder.0).unwrap();
+        let folder = folder.to_str().unwrap().to_owned();
+        self.accounts
+            .with(|store| {
+                store.change(|change| change.add_stack(&folder, "orcargo.yaml", "dev", "shop"))
+            })
+            .unwrap()
+            .unwrap()
+            .0
+    }
+
+    /// An added address of a stack, and its number.
+    fn added_address(&self, stack: i64, name: &str) -> i64 {
+        let name = Name::parse(name).unwrap();
+        let port = std::num::NonZeroU16::new(8080).unwrap();
+        self.accounts
+            .with(|store| {
+                store.change(|change| change.add_address(&name, Number(stack), "web", port))
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A name that became free while a stack asks for it.
+    fn free_name(&self, stack: i64, name: &str) {
+        self.added_address(stack, name);
+        let held = Held {
+            name: Name::parse(name).unwrap(),
+            stack: None,
+            service: "web".to_owned(),
+            port: std::num::NonZeroU16::new(8080).unwrap(),
+            upstreams: Vec::new(),
+        };
+        self.accounts
+            .with(|store| store.change(|change| change.hold_names(&[held])))
+            .unwrap();
     }
 
     /// A stack on the list, to take off.
