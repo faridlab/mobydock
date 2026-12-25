@@ -10,7 +10,7 @@ mod tests;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use thiserror::Error;
 
@@ -22,10 +22,6 @@ use crate::http::{Identity, KeyError};
 use crate::people::{ApiKey, Gate, Moment, SessionToken};
 use crate::secret::Vault;
 use crate::store::{self, AccessError, ShownLink, Store, StoreError, VaultError};
-
-/// How many connections to the database are kept open between requests. Opening one costs more
-/// than a millisecond; more than this are used only while requests come all at once.
-const KEPT_OPEN: usize = 8;
 
 /// Why the accounts cannot be used, so the panel does not start.
 #[derive(Debug, Error)]
@@ -44,7 +40,6 @@ pub enum StartError {
 /// The accounts of one running panel: one for every thread of it.
 pub struct Accounts {
     data: PathBuf,
-    open: Mutex<Vec<Store>>,
     /// One for the whole program: it limits how many passwords are computed at a time.
     gate: Gate,
     vault: Vault,
@@ -78,7 +73,6 @@ impl Accounts {
         Ok(Self {
             data: data.to_owned(),
             proof: proof::Prover::fresh(data, port)?,
-            open: Mutex::new(vec![store]),
             gate,
             vault,
             clock: Box::new(clock),
@@ -101,31 +95,18 @@ impl Accounts {
         Moment((self.clock)())
     }
 
-    /// Runs `work` with a connection to the database that no other thread uses meanwhile.
+    /// Runs `work` with a connection to the database of its own. One is opened each time: that
+    /// costs about a tenth of a millisecond, and a connection is not shared between threads.
     fn with<T, E: From<StoreError>>(
         &self,
         work: impl FnOnce(&mut Store) -> Result<T, E>,
     ) -> Result<T, E> {
-        let kept = self
-            .open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop();
-        let mut store = match kept {
-            Some(store) => store,
-            // Never made anew here: a data folder that went away is not quietly replaced.
-            None => Store::existing(&self.data)?.ok_or_else(|| StoreError::File {
-                path: self.data.clone(),
-                source: io::ErrorKind::NotFound.into(),
-            })?,
-        };
-        let done = work(&mut store);
-        // A transaction that did not end is rolled back when it is dropped, so it can be used again.
-        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        if open.len() < KEPT_OPEN {
-            open.push(store);
-        }
-        done
+        // Never made anew here: a data folder that went away is not quietly replaced.
+        let mut store = Store::existing(&self.data)?.ok_or_else(|| StoreError::File {
+            path: self.data.clone(),
+            source: io::ErrorKind::NotFound.into(),
+        })?;
+        work(&mut store)
     }
 
     /// The link that makes the first owner, for a panel that holds its port; nothing when there are
