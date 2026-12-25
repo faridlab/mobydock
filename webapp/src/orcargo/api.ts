@@ -1,6 +1,6 @@
 import type { Report } from "./report";
 
-/** One stack of the page, as `/api/stacks` lists it. Its place in the list is its number. */
+/** One stack of the page, as `/api/v1/stacks` lists it. Its place in the list is its number. */
 export interface Stack {
   name: string;
   environment: string;
@@ -104,10 +104,14 @@ function keep(): void {
 }
 
 async function ask<T>(path: string, body?: unknown): Promise<T> {
-  const answer = await fetch(`api/${path}`, {
+  const answer = await fetch(`api/v1/${path}`, {
     method: body === undefined ? "GET" : "POST",
     // Only characters a header can hold, or the browser would refuse to ask at all.
-    headers: { Authorization: `Bearer ${key.replace(/[^0-9a-f]/gi, "")}` },
+    headers: {
+      Authorization: `Bearer ${key.replace(/[^0-9a-f]/gi, "")}`,
+      // Orcargo takes a change only as JSON, which another website cannot send without asking.
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
