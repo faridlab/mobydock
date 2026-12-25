@@ -28,8 +28,15 @@ A refusal is a sentence as plain text, to show as it is, except where the page h
 | 404 | No such address, or no person, key or stack with this number |
 | 409 | It does not fit what is there now, such as a name that is taken |
 | 410 | The link does not work any more |
-| 429 | Wait as many seconds as `Retry-After` says: too many wrong tries, too many requests of one person at once (8), or a stack that answers slowly |
-| 503 | With `Retry-After`: too many strangers at this moment, or who asks cannot be told now; try again, and keep the session. Without: a stack that cannot be used |
+| 429 | Wait as many seconds as `Retry-After` says: too many wrong tries, too many requests of one person at once (8, of which 4 by keys), or a stack that answers slowly |
+| 503 | With `Retry-After`: too many requests or strangers at this moment, or who asks cannot be told now; try again, and keep the session. Without: a stack that cannot be used |
+
+## Answers that come in parts
+
+- `GET stacks/<n>/history` gives `{"attempts": [...], "next": <number or null>}`: the newest 50 changes, oldest first. When
+  `next` is a number, `?before=<next>` gives the 50 before them.
+- `GET stacks/<n>/job` gives the newest lines that fit in 256 KiB, from the number asked for with `after=` on. `left_out` says
+  how many lines before them are not in the answer; `next` is still what to ask with `after=` for what comes later.
 
 ## Before signing in
 

@@ -1,42 +1,80 @@
-//! Taking connections: one request on each, no more than [`MOST`] at a time, and no more than
-//! [`STRANGERS`] of them for callers we do not know.
+//! Taking connections: one request on each. A connection that was only opened costs little, and many
+//! may wait to be read; what a request holds once it goes to work is limited by the entry.
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::io;
 use std::net::TcpListener;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::Router;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 use tokio::net::TcpStream;
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::entry::Entry;
 use super::socket::{Socket, Spoken};
-use super::{Identity, Until, MOST, PATIENCE, STRANGERS};
+use super::{Identity, Until, FILES, MOST_WAITING, PATIENCE};
 
-/// The place of one request among the [`MOST`]. It is free again when the last holder lets go: work that
-/// goes on after its browser left still counts.
-pub(crate) type Place = Arc<OwnedSemaphorePermit>;
+/// What a request holds while it is in work, such as a place; free again when the last holder lets go.
+pub(crate) type Held = Arc<dyn Any + Send + Sync>;
 
-/// What the server knows of one connection while its request is not answered.
-#[derive(Default)]
-pub(crate) struct Marks {
-    /// Its bearer is being looked up.
-    pub(crate) asked: AtomicBool,
-    /// It is somebody we know.
-    pub(crate) let_in: AtomicBool,
+/// What one connection holds. It keeps it until its answer is written or given up, so an answer that
+/// is not read still counts.
+#[derive(Clone, Default)]
+pub(crate) struct Slot(Arc<OnceLock<Held>>);
+
+impl Slot {
+    pub(crate) fn hold(&self, held: Held) {
+        // A connection has one request, so nothing is there yet.
+        drop(self.0.set(held));
+    }
+
+    fn holds(&self) -> bool {
+        self.0.get().is_some()
+    }
 }
 
 /// How long requests that are being answered may take when the server is told to stop.
 const LAST: Duration = Duration::from_secs(5);
-/// How long a new connection is not dropped to make room. A browser has sent its request by then.
-const GRACE: Duration = Duration::from_millis(20);
+
+/// The connections that hold nothing, the oldest first: still sending, being looked up, or refused.
+type Waiting = VecDeque<(JoinHandle<()>, Slot)>;
+
+/// How many connections may wait: a quarter of the files that the program may have open, so that the
+/// rest is there for the database, for Docker and for changes. The limit is raised first; a Mac gives
+/// a program 256.
+fn waiting_room() -> usize {
+    let limit = getrlimit(Resource::Nofile);
+    let wanted = limit.maximum.map_or(FILES, |maximum| maximum.min(FILES));
+    let mut files = limit.current.unwrap_or(FILES);
+    if files < wanted {
+        let raised = Rlimit {
+            current: Some(wanted),
+            maximum: limit.maximum,
+        };
+        if setrlimit(Resource::Nofile, raised).is_ok() {
+            files = wanted;
+        }
+    }
+    usize::try_from(files / 4).map_or(MOST_WAITING, |room| room.clamp(16, MOST_WAITING))
+}
+
+/// Ends the connection that waited longest; whether there was one.
+async fn drop_oldest(waiting: &mut Waiting) -> bool {
+    let Some((oldest, _)) = waiting.pop_front() else {
+        return false;
+    };
+    oldest.abort();
+    // Its file handle is free when it has ended.
+    drop(oldest.await);
+    true
+}
 
 /// Serves `router` behind the entry on a socket that already listens.
 pub(crate) fn run(
@@ -57,72 +95,37 @@ pub(crate) fn run(
         let listener = tokio::net::TcpListener::from_std(listener)?;
         // Asked for before the first connection is taken, so no signal is missed.
         let stop = until.signals()?;
-        let places = Arc::new(Semaphore::new(MOST));
-        // The connections of callers we do not know (yet), the one that waited longest first.
-        let mut strangers: VecDeque<(JoinHandle<()>, Arc<Marks>, Instant)> = VecDeque::new();
-        // Told when a connection was looked up, or ended.
-        let moved = Arc::new(Notify::new());
+        let room = waiting_room();
+        let mut waiting = Waiting::new();
         let accept = async {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
-                    // Out of file handles, for example: give the open connections time to end.
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    // Out of file handles, for example.
+                    if !drop_oldest(&mut waiting).await {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
                     continue;
                 };
-                // Who comes now may be the one with the key, and we cannot know before we read. So a new
-                // connection is not turned away: the stranger that waited longest makes room. There
-                // are never more than [`STRANGERS`] of them, so the rest stays free for the others.
-                loop {
-                    strangers.retain(|(task, marks, _)| {
-                        !task.is_finished() && !marks.let_in.load(Ordering::Relaxed)
-                    });
-                    if strangers.len() < STRANGERS && places.available_permits() > 0 {
-                        break;
-                    }
-                    // One that is being looked up is left alone: it may be somebody we know, and
-                    // the answer is a moment away.
-                    let waiting = strangers
-                        .iter()
-                        .position(|(_, marks, _)| !marks.asked.load(Ordering::Relaxed));
-                    // One that only just came is given the time to be read: else, while all the
-                    // others are being looked up, each would be dropped by the one after it.
-                    let young = waiting
-                        .and_then(|at| strangers.get(at))
-                        .and_then(|(_, _, came)| GRACE.checked_sub(came.elapsed()));
-                    if let Some(left) = young {
-                        tokio::select! {
-                            () = moved.notified() => {}
-                            () = tokio::time::sleep(left) => {}
-                        }
-                    } else if let Some((oldest, ..)) = waiting.and_then(|at| strangers.remove(at)) {
-                        oldest.abort();
-                        // Its file handle and place are free when it has ended.
-                        drop(oldest.await);
-                    } else if strangers.is_empty() {
-                        break;
-                    } else {
-                        moved.notified().await;
-                    }
+                // Who comes now may be the one with the key, and we cannot know before we read. So a
+                // new connection is not turned away: the one that waited longest makes room.
+                waiting.retain(|(task, slot)| !task.is_finished() && !slot.holds());
+                while waiting.len() >= room {
+                    drop_oldest(&mut waiting).await;
                 }
-                // Every place is taken by somebody we know: the connection is closed at once.
-                let Ok(place) = places.clone().try_acquire_owned() else {
-                    continue;
-                };
-                let marks = Arc::new(Marks::default());
+                let slot = Slot::default();
                 // A panic in a task ends that task, and with it that connection only.
-                let task = tokio::spawn(connection(
-                    stream,
-                    entry.clone(),
-                    Arc::new(place),
-                    marks.clone(),
-                    Told(moved.clone()),
-                ));
-                strangers.push_back((task, marks, Instant::now()));
+                let task = tokio::spawn(connection(stream, entry.clone(), slot.clone()));
+                waiting.push_back((task, slot));
+                // What came is read before the next one is taken.
+                tokio::task::yield_now().await;
             }
         };
         tokio::select! {
             () = accept => {}
-            () = stop.wait() => {}
+            stopping = stop.wait() => {
+                // While the port is still ours.
+                stopping();
+            }
         }
         Ok(())
     });
@@ -131,33 +134,16 @@ pub(crate) fn run(
     result
 }
 
-/// Tells the server that a connection ended, however it did.
-struct Told(Arc<Notify>);
-
-impl Drop for Told {
-    fn drop(&mut self) {
-        self.0.notify_one();
-    }
-}
-
 /// Reads one request, answers it and closes.
-async fn connection(
-    stream: TcpStream,
-    entry: Arc<Entry>,
-    place: Place,
-    marks: Arc<Marks>,
-    moved: Told,
-) {
+async fn connection(stream: TcpStream, entry: Arc<Entry>, slot: Slot) {
     let spoken = Spoken::default();
-    let looked_up = moved.0.clone();
     let whole = Arc::new(Notify::new());
     let service = {
-        let (spoken, whole) = (spoken.clone(), whole.clone());
+        let (spoken, whole, slot) = (spoken.clone(), whole.clone(), slot.clone());
         service_fn(move |request| {
             spoken.allow();
-            let (entry, place, whole) = (entry.clone(), place.clone(), whole.clone());
-            let (marks, moved) = (marks.clone(), looked_up.clone());
-            async move { entry.answer(request, place, &whole, &marks, &moved).await }
+            let (entry, whole, slot) = (entry.clone(), whole.clone(), slot.clone());
+            async move { entry.answer(request, slot, &whole).await }
         })
     };
     let mut connection = pin!(hyper::server::conn::http1::Builder::new()

@@ -557,15 +557,24 @@ fn a_change_must_come_from_our_page_or_a_program() {
     assert_eq!(look.status, 200);
 }
 
+/// Whether the server still holds the other end of a connection.
+fn held_open(stream: &TcpStream) -> bool {
+    stream.set_nonblocking(true).unwrap();
+    matches!(
+        stream.peek(&mut [0]),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    )
+}
+
 #[test]
 fn connections_that_only_open_never_keep_out_who_has_the_key() {
     let page = Page::start("places");
     // Idle ones and half-sent ones count alike.
-    let held: Vec<_> = (0..32)
+    let held: Vec<_> = (0..300)
         .map(|number| {
             let mut stream = page.connect();
             if number % 2 == 0 {
-                stream.write_all(b"GET / HT").unwrap();
+                drop(stream.write_all(b"GET / HT"));
             }
             stream
         })
@@ -573,30 +582,9 @@ fn connections_that_only_open_never_keep_out_who_has_the_key() {
     let began = Instant::now();
     assert_eq!(page.get("/api/v1/stacks").status, 200);
     assert!(began.elapsed() < Duration::from_secs(2));
-    // No more than 24 of them are held: the ones that waited longest were closed to make room.
-    let open = held
-        .into_iter()
-        .filter(|stream| {
-            stream.set_nonblocking(true).unwrap();
-            matches!(
-                stream.peek(&mut [0]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
-            )
-        })
-        .count();
-    assert!((20..=24).contains(&open), "{open}");
-}
-
-/// Asks again while there is no place.
-fn until_answered(page: &Page) -> Answer {
-    let until = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(answer) = page.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") {
-            return answer;
-        }
-        assert!(Instant::now() < until, "no place becomes free");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // Many may wait, and no more than 256: the ones that waited longest were closed to make room.
+    let open = held.iter().filter(|stream| held_open(stream)).count();
+    assert!((240..=256).contains(&open), "{open}");
 }
 
 #[test]
@@ -605,7 +593,6 @@ fn a_slow_docker_holds_up_nothing_else_and_its_work_keeps_its_place() {
     page.docker.stuck.store(true, Ordering::SeqCst);
     let mut first = page.begin("/api/v1/stacks/0/usage");
     assert_eq!(page.get("/api/v1/stacks").status, 200);
-    assert_eq!(page.get("/").status, 200);
     // Browsers that leave do not free a place while their work still runs.
     let others: Vec<_> = (1..32)
         .map(|number| {
@@ -616,12 +603,16 @@ fn a_slow_docker_holds_up_nothing_else_and_its_work_keeps_its_place() {
     std::thread::sleep(Duration::from_millis(500));
     drop(others);
     std::thread::sleep(Duration::from_millis(200));
-    assert!(page
-        .send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-        .is_none());
+    // Every place is taken. The files of the page need none.
+    assert_eq!(page.get("/api/v1/stacks").status, 503);
+    assert_eq!(page.get("/").status, 200);
     page.docker.open();
     assert_eq!(answer(&mut first).unwrap().status, 200);
-    assert_eq!(until_answered(&page).status, 200);
+    let until = Instant::now() + Duration::from_secs(3);
+    while page.get("/api/v1/stacks").status != 200 {
+        assert!(Instant::now() < until, "no place becomes free");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -658,7 +649,7 @@ impl http::Identity for SlowIdentity {
 }
 
 #[test]
-fn strangers_never_take_the_places_that_are_kept_also_while_they_are_looked_up() {
+fn few_are_looked_up_at_once_and_the_others_wait_their_turn() {
     let listener = http::listen(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let slow = Arc::<Slow>::default();
@@ -683,17 +674,10 @@ fn strangers_never_take_the_places_that_are_kept_also_while_they_are_looked_up()
             stream
         })
         .collect();
-    // Some are dropped before their request is read, to make room; the others are answered in the
-    // end, also those that had to wait until one of the lookups was over.
-    let answered = asked
-        .into_iter()
-        .filter_map(|mut stream| {
-            let mut answer = String::new();
-            stream.read_to_string(&mut answer).ok()?;
-            (!answer.is_empty()).then_some(answer)
-        })
-        .inspect(|answer| assert!(answer.starts_with("HTTP/1.1 401 "), "{answer:?}"))
-        .count();
-    assert!(answered >= 24, "{answered}");
-    assert!(slow.most.load(Ordering::SeqCst) <= 24);
+    for mut stream in asked {
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 401 "), "{answer:?}");
+    }
+    assert!(slow.most.load(Ordering::SeqCst) <= 4);
 }

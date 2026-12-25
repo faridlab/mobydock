@@ -307,18 +307,19 @@ Builds and backups will run the same way.
 - **One thread watches one stack** and sleeps between two looks. One that hangs holds only itself; one that panics is tried again
   half a minute later. What a panic says is not written, as it may hold a value of a setting.
 - **The page asks about one stack at most eight times at once,** so a stack whose programs hang cannot take every place.
-  For people with accounts and their keys it is four, so that one hung stack does not take every place of one person.
+  With accounts it is four, and two of one person. Only what runs programs of the stack counts.
 - **One thing answers "who is this?"** (`http::Identity`): `web` with its key, `serve` with its accounts (`src/accounts/`): a
   bearer that starts with `orc_` is a key, anything else a session. Each request opens its own connection to the database, which
   costs about a tenth of a millisecond.
 - **The entry decides once who may call an address** (`src/http/rules.rs`), also that whoever must set up an authenticator app
   does nothing else. What is about one person, the store checks again inside its transaction.
-- **What strangers ask holds no place of the server** while its work runs, and at most eight run at once, apart for `hello`,
-  signing in and links, so that strangers who make the panel compute passwords do not take the places of who is signed in.
-  `hello` needs no place and no database once there are people. A request with a link that waits or a known browser is looked
-  up first (one read) and then treated as of somebody signed in.
-- **One person holds at most 8 places,** taken as soon as it is known who asks and given back when the work ends.
-- **A connection that is being looked up is not dropped** to make room; when all the strangers are, a new one waits.
+- **A connection is not work.** Up to 256 may wait to be read; the oldest makes room, and taking them never waits. A place of
+  the 32 is taken when a request is all here and it is known who asks, and held until its answer is written.
+- **What strangers ask takes none of those places,** and at most eight run at once, apart for `hello`, signing in and links, so
+  that strangers who make the panel compute passwords do not take the places of who is signed in. `hello` needs no place and no
+  database once there are people. A request with a link that waits or a known browser is looked up first (one read) and then
+  treated as of somebody signed in.
+- **One person holds at most 8 places, their keys at most 4 of them.**
 - **One panel for one data folder.** `serve` holds `serve.lock` and writes its port in it, which the terminal commands read.
 - **A finished change is read from its file once;** the activity keeps its summary as long as the file keeps size and time.
 - **It can take its port from the system** (`LISTEN_PID`, `LISTEN_FDS`), only a socket that listens on `127.0.0.1`. Which of the

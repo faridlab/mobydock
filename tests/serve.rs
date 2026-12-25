@@ -153,23 +153,22 @@ impl Machine for Pretend {
     }
 }
 
-/// Knows one bearer for each role.
+/// Knows one bearer for each role, without a person as the key of `web`, and three people.
 struct Invented;
 
 impl Identity for Invented {
     fn who(&self, bearer: &str) -> Result<Option<Caller>, Unknown> {
-        let role = match bearer {
-            "viewer" => Role::Viewer,
-            "operator" => Role::Operator,
+        let (asker, role) = match bearer {
+            "viewer" => (Asker::WebKey, Role::Viewer),
+            "operator" => (Asker::WebKey, Role::Operator),
+            "one" | "two" | "three" => {
+                let id = 1 + i64::from(bearer != "one") + i64::from(bearer == "three");
+                let name = bearer.to_owned();
+                (Asker::Person { id, name }, Role::Operator)
+            }
             _ => return Ok(None),
         };
-        Ok(Some(Caller::new(
-            Asker::Person {
-                id: 1,
-                name: bearer.to_owned(),
-            },
-            role,
-        )))
+        Ok(Some(Caller::new(asker, role)))
     }
 }
 
@@ -230,6 +229,7 @@ fn start(folders: &Folders, world: &Arc<World>) -> u16 {
         launch: Box::new(|_, _, _, _| unreachable!("nothing is changed here")),
         accounts: None,
         port: serve::Port::Own,
+        stopping: Box::new(|| {}),
     };
     let world = world.clone();
     let machine = move |stack: &Stack| Pretend {
@@ -328,10 +328,11 @@ fn a_stack_that_hangs_or_panics_stops_nothing_else_and_the_list_is_read_again() 
         .unwrap();
         hanging.push(stream);
     }
-    let end = Instant::now() + Duration::from_secs(10);
-    while ask(port, &format!("stacks/{number}/jobs"), "operator").0 != 429 {
-        assert!(Instant::now() < end);
-    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        ask(port, &format!("stacks/{number}/usage"), "operator").0,
+        429
+    );
     assert_eq!(json(port, "stacks/3/status")["name"], "fine");
 
     // A stack added while it runs is shown and watched, without a restart.
@@ -343,6 +344,64 @@ fn a_stack_that_hangs_or_panics_stops_nothing_else_and_the_list_is_read_again() 
     let all = until(port, "stacks", |all| all.as_array().unwrap().len() == 3);
     assert_eq!(named(&all, "fine")["number"], 3);
     assert_eq!(ask(port, "stacks/1/status", "operator").0, 404);
+}
+
+/// Asks and does not wait; nothing when the answer is not here a moment later, so it is in work.
+fn answered_at_once(port: u16, path: &str, bearer: &str, held: &mut Vec<TcpStream>) -> Option<u16> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "GET /api/v1/{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\n\r\n"
+    )
+    .unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let mut answer = String::new();
+    if stream.read_to_string(&mut answer).is_err() {
+        held.push(stream);
+        return None;
+    }
+    Some(answer.split(' ').nth(1).unwrap().parse().unwrap())
+}
+
+#[test]
+fn one_person_takes_half_of_what_a_stack_that_hangs_may_hold() {
+    let folders = Folders::new("share");
+    let world = Arc::<World>::default();
+    world
+        .moods
+        .lock()
+        .unwrap()
+        .insert("slow".to_owned(), Mood::Hangs);
+    folders.add("slow");
+    let port = start(&folders, &world);
+    until(port, "stacks", |all| all.as_array().unwrap().len() == 1);
+    let mut held = Vec::new();
+    let mut ask_for = |path: &str, bearer: &str| answered_at_once(port, path, bearer, &mut held);
+    let usage = "stacks/1/usage";
+    assert_eq!(ask_for(usage, "one"), None);
+    assert_eq!(ask_for(usage, "one"), None);
+    assert_eq!(ask_for(usage, "one"), Some(429));
+    assert_eq!(ask_for(usage, "two"), None);
+    assert_eq!(ask_for(usage, "two"), None);
+    assert_eq!(ask_for(usage, "three"), Some(429));
+    // What asks no program of the stack is not held up, and neither is an order or an answer.
+    for path in ["stacks/1/history", "stacks/1/jobs", "stacks/1/job"] {
+        assert_eq!(ask_for(path, "three"), Some(200), "{path}");
+    }
+    for path in ["stacks/1/act", "stacks/1/reply"] {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            stream,
+            "POST /api/v1/{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer one\r\n\
+             Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400 "), "{path}: {answer}");
+    }
 }
 
 #[test]

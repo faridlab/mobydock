@@ -2,7 +2,6 @@
 
 use std::fs::File;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -13,7 +12,7 @@ use serde_json::json;
 
 use crate::asker::{Asker, Caller, Role};
 use crate::config::Stack;
-use crate::history::History;
+use crate::history::{Attempt, History};
 use crate::job::{self, Jobs, Order};
 use crate::lock;
 use crate::machine::Machine;
@@ -33,9 +32,14 @@ const LOG_LINES: u32 = 500;
 /// The most requests about one stack that are in work at a time. A stack whose programs hang then
 /// keeps only so many of the server's places, and the others stay free for the rest.
 const MOST_PER_STACK: usize = 8;
-/// The same for people with accounts and their keys: one person holds only eight places of the
-/// server, and a stack that hangs must not take all of them.
+/// The same for people with accounts and their keys, and how many of them one person may hold, so
+/// that one person leaves room for another.
 const MOST_PER_STACK_WITH_ACCOUNTS: usize = 4;
+const OF_ONE_PERSON_PER_STACK: usize = 2;
+/// How many changes one answer about the history holds.
+const HISTORY_PAGE: usize = 50;
+/// The most that one answer about a change holds of what it showed, in bytes.
+const JOB_BYTES: usize = 256 * 1024;
 /// A watched stack that was not looked at for this many times the time between two looks is behind,
 /// and no sooner than after [`LEAST_BEHIND`].
 const BEHIND: u64 = 3;
@@ -147,7 +151,8 @@ pub(crate) struct Site<M> {
     look: Mutex<Option<Look>>,
     /// What was read of its changes that are over.
     ended: Mutex<job::Summaries>,
-    busy: AtomicUsize,
+    /// Who has a request in work that asks the programs of this stack.
+    busy: Mutex<Vec<Option<i64>>>,
     /// Why it is not watched, as the program that should watch it found.
     pub(crate) trouble: Mutex<Option<ProgramText>>,
 }
@@ -166,7 +171,7 @@ impl<M> Site<M> {
             ready,
             look: Mutex::new(None),
             ended: Mutex::default(),
-            busy: AtomicUsize::new(0),
+            busy: Mutex::default(),
             trouble: Mutex::new(None),
         }
     }
@@ -188,11 +193,35 @@ impl<M> Site<M> {
 }
 
 /// One of the requests about a stack that are in work.
-struct Turn<'a>(&'a AtomicUsize);
+struct Turn<'a> {
+    busy: &'a Mutex<Vec<Option<i64>>>,
+    person: Option<i64>,
+}
+
+impl<'a> Turn<'a> {
+    /// Nothing when the stack, or this person, has as many in work as may be.
+    fn take(busy: &'a Mutex<Vec<Option<i64>>>, person: Option<i64>) -> Option<Self> {
+        let mut held = busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let full = match person {
+            Some(_) => {
+                held.len() >= MOST_PER_STACK_WITH_ACCOUNTS
+                    || held.iter().filter(|one| **one == person).count() >= OF_ONE_PERSON_PER_STACK
+            }
+            None => held.len() >= MOST_PER_STACK,
+        };
+        (!full).then(|| {
+            held.push(person);
+            Self { busy, person }
+        })
+    }
+}
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut held = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = held.iter().position(|one| *one == self.person) {
+            held.swap_remove(at);
+        }
     }
 }
 
@@ -350,30 +379,25 @@ impl<M: Machine + Sync> Panel<M> {
                 ),
             )
         })?;
-        let before = site.busy.fetch_add(1, Ordering::SeqCst);
-        let _turn = Turn(&site.busy);
-        let most = match ask.caller.asker.person() {
-            Some(_) => MOST_PER_STACK_WITH_ACCOUNTS,
-            None => MOST_PER_STACK,
+        // Only what asks the programs of the stack can hang. Reading its files, ordering a change
+        // and answering a question cannot, and are not held up by what does.
+        let _turn = match what {
+            "status" | "check" | "usage" | "logs" => Some(
+                Turn::take(&site.busy, ask.caller.asker.person()).ok_or_else(|| Refusal {
+                    retry_after: Some(5),
+                    ..refuse(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "this stack answers slowly; try again",
+                    )
+                })?,
+            ),
+            _ => None,
         };
-        if before >= most {
-            return Err(Refusal {
-                retry_after: Some(5),
-                ..refuse(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "this stack answers slowly; try again",
-                )
-            });
-        }
         match (ask.method, what) {
             ("GET", "status") => ready.status(&site.look),
             ("GET", "check") => text_of(&check::run(&ready.stack, &ready.machine)),
             ("GET", "usage") => ready.usage(),
-            ("GET", "history") => {
-                let history = History::read(&ready.stack, &ready.machine)
-                    .map_err(|error| failed(error.to_string()))?;
-                text_of(&history)
-            }
+            ("GET", "history") => ready.history(ask.query),
             ("GET", "logs") => ready.logs(ask.query),
             ("GET", "job") => ready.job(ask.query),
             ("GET", "jobs") => text_of(&ready.jobs().recent(SHOWN).map_err(unreadable)?),
@@ -567,6 +591,26 @@ impl<M: Machine + Sync> Ready<M> {
         text_of(&compose::usage(&self.machine, &running).map_err(|error| self.message(&error))?)
     }
 
+    /// The newest changes, oldest first; `next` is what to ask with `before=` for the older ones.
+    fn history(&self, query: &str) -> Answer {
+        #[derive(Serialize)]
+        struct Page<'a> {
+            attempts: &'a [Attempt],
+            next: Option<usize>,
+        }
+        let history =
+            History::read(&self.stack, &self.machine).map_err(|error| failed(error.to_string()))?;
+        let all = history.attempts;
+        let end = value(query, "before")
+            .and_then(|before| before.parse().ok())
+            .map_or(all.len(), |before: usize| before.min(all.len()));
+        let start = end.saturating_sub(HISTORY_PAGE);
+        text_of(&Page {
+            attempts: all.get(start..end).unwrap_or_default(),
+            next: (start > 0).then_some(start),
+        })
+    }
+
     fn logs(&self, query: &str) -> Answer {
         let name = value(query, "name").ok_or_else(unknown)?;
         if !self.containers()?.iter().any(|one| one.name == name) {
@@ -606,6 +650,8 @@ impl<M: Machine + Sync> Ready<M> {
         let mut answer = serde_json::to_value(&job).map_err(|error| failed(error.to_string()))?;
         if let Some(answer) = answer.as_object_mut() {
             let lines = job.lines.get(after..).unwrap_or_default();
+            let (left_out, lines) = newest(lines);
+            answer.insert("left_out".to_owned(), json!(left_out));
             answer.insert("lines".to_owned(), json!(lines));
             answer.insert("next".to_owned(), json!(job.lines.len()));
         }
@@ -667,6 +713,23 @@ impl<M: Machine + Sync> Ready<M> {
             })?;
         text_of(&json!({}))
     }
+}
+
+/// The newest lines that fit in one answer, and how many before them are left out.
+fn newest(lines: &[ProgramText]) -> (usize, &[ProgramText]) {
+    let mut room = JOB_BYTES;
+    let kept = lines
+        .iter()
+        .rev()
+        .take_while(|line| {
+            // The quotes and the comma count too, so that empty lines end somewhere.
+            let left = room.checked_sub(line.as_str().len().saturating_add(3));
+            room = left.unwrap_or(0);
+            left.is_some()
+        })
+        .count();
+    let left_out = lines.len().saturating_sub(kept);
+    (left_out, lines.get(left_out..).unwrap_or_default())
 }
 
 /// An order from its text. Only an object is one: a list would be read field by field.
