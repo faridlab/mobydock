@@ -30,6 +30,12 @@ impl Machine for Fake {
             .map(|(_, output)| output.clone())
             .ok_or_else(|| RunError::Missing(program.to_owned()))
     }
+    fn feed(&self, _: &str, _: &[&str], _: &str, _: Duration) -> Result<Output, RunError> {
+        unreachable!("only watch sends messages")
+    }
+    fn locked(&self, _: &Path) -> bool {
+        unreachable!("only watch looks at the lock")
+    }
     fn read(&self, path: &Path) -> std::io::Result<String> {
         self.files
             .get(path)
@@ -97,6 +103,7 @@ fn machine(first: Vec<(&'static str, Output)>, ps: &[String]) -> Fake {
         ("config --format json", good(PROJECT)),
         ("ps -a --format json", good(ps.join("\n"))),
         ("df -Pk /var/lib/docker", good("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/sda1 100000000 41000000 59000000 41% /\n")),
+        ("--verbose", Output { stderr: "* expire date: Jan  1 00:00:00 2030 GMT\n".to_owned(), ..good("") }),
         ("curl", good("200")),
         ("last-backup", good(format!("{}\n", NOW - 6 * 3600))),
         ("preflight", good("")),

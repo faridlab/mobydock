@@ -12,9 +12,38 @@ use crate::report::{Finding, Outcome, Report, Service};
 use crate::settings::Settings;
 use crate::units::Length;
 
+/// The label of a finding about all services together: they could not be read, or there are none.
+pub const SERVICES: &str = "services";
+
+/// What a quick look saw.
+#[derive(Debug)]
+pub struct Seen {
+    /// Whether Docker answered; without it there are no services here.
+    pub docker: bool,
+    /// The services.
+    pub services: Vec<Service>,
+    /// The disk, the application and the last update.
+    pub findings: Vec<Finding>,
+}
+
 /// Looks at the services, the disk, the application, the last backup and the last update.
 #[must_use]
 pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
+    let mut seen = quick(stack, machine);
+    let settings = probe::settings(stack, machine).unwrap_or_default();
+    seen.findings.extend(slow(stack, machine, &settings));
+    Report::new(
+        "status",
+        &stack.name,
+        &stack.environment,
+        seen.services,
+        seen.findings,
+    )
+}
+
+/// What can change from one minute to the next.
+#[must_use]
+pub fn quick(stack: &Stack, machine: &dyn Machine) -> Seen {
     let mut findings = Vec::new();
     // An unreadable env file is reported once; the messages below then have nothing to hide.
     let settings = probe::settings(stack, machine).unwrap_or_else(|error| {
@@ -42,18 +71,34 @@ pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
     } else {
         Vec::new()
     };
-    findings.push(match &stack.settings.backup {
-        Some(backup) => last_backup(backup, machine, &settings),
-        None => Finding::new("backup", Outcome::Unknown, "no backup command is set"),
-    });
     findings.extend(last_update(stack, machine));
-    Report::new(
-        "status",
-        &stack.name,
-        &stack.environment,
+    Seen {
+        docker: engine.is_some(),
         services,
         findings,
-    )
+    }
+}
+
+/// What changes slowly: the last backup and the certificate.
+#[must_use]
+pub fn slow(stack: &Stack, machine: &dyn Machine, settings: &Settings) -> Vec<Finding> {
+    let mut findings = vec![match &stack.settings.backup {
+        Some(backup) => last_backup(backup, machine, settings),
+        None => Finding::new("backup", Outcome::Unknown, "no backup command is set"),
+    }];
+    let health = &stack.settings.health;
+    let url = health
+        .url
+        .as_deref()
+        .filter(|url| url.starts_with("https://"));
+    match &health.certificate {
+        Some(certificate) => {
+            let address = settings.get(&certificate.address_setting).unwrap_or("");
+            findings.push(probe::certificate(machine, address));
+        }
+        None => findings.extend(url.map(|url| probe::certificate(machine, url))),
+    }
+    findings
 }
 
 /// The services and the application: what must be good before a new version counts as started.
@@ -66,14 +111,14 @@ pub fn running(
     let mut findings = Vec::new();
     let services = services_of(stack, machine).unwrap_or_else(|error| {
         findings.push(Finding::new(
-            "services",
+            SERVICES,
             Outcome::Fail,
             message_of(settings, &error),
         ));
         Vec::new()
     });
     if services.is_empty() && findings.is_empty() {
-        findings.push(Finding::new("services", Outcome::Fail, "none"));
+        findings.push(Finding::new(SERVICES, Outcome::Fail, "none"));
     }
     let health = &stack.settings.health;
     if let Some(url) = &health.url {

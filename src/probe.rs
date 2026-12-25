@@ -172,6 +172,61 @@ pub fn address(machine: &dyn Machine, url: &str) -> Finding {
     }
 }
 
+/// How long the certificate of a web address is still valid. Two weeks leave time to repair a renewal
+/// that stopped working.
+pub fn certificate(machine: &dyn Machine, address: &str) -> Finding {
+    const LABEL: &str = "certificate";
+    const LEAST: Duration = Duration::from_hours(14 * 24);
+    if !address.starts_with("https://") {
+        return Finding::new(
+            LABEL,
+            Outcome::Unknown,
+            "the address does not start with https://",
+        );
+    }
+    let args = [
+        "--silent",
+        "--verbose",
+        "--head",
+        "--output",
+        "/dev/null",
+        "--max-time",
+        "10",
+        "--proto",
+        "=https",
+        "--url",
+        address,
+    ];
+    let output = match machine.run("curl", &args, QUICK) {
+        Ok(output) => output,
+        Err(error) => return Finding::new(LABEL, Outcome::Unknown, error.to_string()),
+    };
+    let end = output
+        .stderr
+        .lines()
+        .find_map(|line| line.split_once("expire date:"))
+        .and_then(|(_, text)| crate::time::from_words(text));
+    match end {
+        // An address that does not answer is a problem of its own; this one is about the date.
+        None if output.stderr.contains("certificate has expired") => {
+            Finding::new(LABEL, Outcome::Fail, "has expired")
+        }
+        None => Finding::new(LABEL, Outcome::Unknown, "its end date could not be read"),
+        Some(end) => match end.checked_sub(machine.now()).map(Duration::from_secs) {
+            None => Finding::new(LABEL, Outcome::Fail, "has expired"),
+            Some(left) => Finding::new(
+                LABEL,
+                if left < LEAST {
+                    Outcome::Fail
+                } else {
+                    Outcome::Ok
+                },
+                format!("valid for {} more", crate::units::Length(left)),
+            ),
+        },
+    }
+}
+
 /// The last lines of a message of another program, on one line, without values of settings and
 /// without the codes that change colours or move the cursor.
 #[must_use]

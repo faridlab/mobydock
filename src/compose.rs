@@ -64,6 +64,29 @@ impl Container {
     }
 }
 
+/// How often Docker restarted each container since it was made. A container that is gone by now is
+/// left out.
+#[must_use]
+pub fn restarts(machine: &dyn Machine, containers: &[&str]) -> Vec<(String, u64)> {
+    if containers.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec!["inspect", "--format", "{{.RestartCount}} {{.Name}}"];
+    args.extend(containers);
+    let Ok(output) = machine.run("docker", &args, LIMIT) else {
+        return Vec::new();
+    };
+    output
+        .stdout
+        .lines()
+        .filter_map(|line| {
+            let (count, name) = line.split_once(' ')?;
+            let name = name.strip_prefix('/').unwrap_or(name);
+            Some((name.to_owned(), count.parse().ok()?))
+        })
+        .collect()
+}
+
 /// The Compose file after its settings are filled in. Only the parts used here are read, so the
 /// values of the settings are dropped at once.
 #[derive(Debug, Deserialize)]
