@@ -5,6 +5,8 @@ break something, and says so here.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 - `web`: the same as `status`, as a page in a browser, on phone and desktop. It listens on this machine only and changes nothing.
 - An update that finds nothing here now says first that the project name may have changed, before it names the first start.
 
