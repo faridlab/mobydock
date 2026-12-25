@@ -139,7 +139,13 @@ impl Report {
                 &service.since,
             ]);
         }
-        let mut text = format!("{}  {}\n\n", self.name, self.environment);
+        // `config` has no name when the file cannot be read, and no environment when it looks at all.
+        let title = format!("{}  {}", self.name, self.environment);
+        let title = title.trim();
+        let mut text = String::new();
+        if !title.is_empty() {
+            text = format!("{title}\n\n");
+        }
         text.push_str(&table(&rows));
         if !rows.is_empty() {
             text.push('\n');

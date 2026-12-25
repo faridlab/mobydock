@@ -170,6 +170,12 @@ impl Machine for Server {
             .insert(path.to_path_buf(), text.to_owned());
         Ok(())
     }
+    fn create(&self, _: &Path, _: &str) -> std::io::Result<()> {
+        unreachable!("only init makes a file")
+    }
+    fn list(&self, _: &Path) -> std::io::Result<Vec<String>> {
+        unreachable!("only init lists a folder")
+    }
     fn append(&self, path: &Path, line: &str) -> std::io::Result<()> {
         let mut files = self.files.borrow_mut();
         let file = files.entry(path.to_path_buf()).or_default();

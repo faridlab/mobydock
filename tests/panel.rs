@@ -121,6 +121,12 @@ impl Machine for Shared {
     fn replace(&self, _: &Path, _: &str) -> std::io::Result<()> {
         Ok(())
     }
+    fn create(&self, _: &Path, _: &str) -> std::io::Result<()> {
+        unreachable!("only init makes a file")
+    }
+    fn list(&self, _: &Path) -> std::io::Result<Vec<String>> {
+        unreachable!("only init lists a folder")
+    }
     fn append(&self, _: &Path, line: &str) -> std::io::Result<()> {
         self.0.history.lock().unwrap().push_str(line);
         Ok(())

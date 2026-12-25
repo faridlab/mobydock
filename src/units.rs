@@ -25,6 +25,14 @@ fn parse(text: &str, units: &[(&str, u64)]) -> Option<u64> {
     number.parse::<u64>().ok()?.checked_mul(factor)
 }
 
+const SIZE_UNITS: [(&str, u64); 3] = [
+    ("MB", 1_000_000),
+    ("GB", 1_000_000_000),
+    ("TB", 1_000_000_000_000),
+];
+
+const TIME_UNITS: [(&str, u64); 4] = [("s", 1), ("m", 60), ("h", 3_600), ("d", 86_400)];
+
 /// A number of bytes, written like `500MB` or `10GB` (1 GB is 1,000,000,000 bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Bytes(pub u64);
@@ -33,16 +41,7 @@ impl std::str::FromStr for Bytes {
     type Err = UnitError;
 
     fn from_str(text: &str) -> Result<Self, UnitError> {
-        parse(
-            text,
-            &[
-                ("MB", 1_000_000),
-                ("GB", 1_000_000_000),
-                ("TB", 1_000_000_000_000),
-            ],
-        )
-        .map(Self)
-        .ok_or_else(|| UnitError {
+        parse(text, &SIZE_UNITS).map(Self).ok_or_else(|| UnitError {
             text: text.to_owned(),
             kind: "size",
             example: "500MB or 10GB",
@@ -77,7 +76,7 @@ impl std::str::FromStr for Length {
     type Err = UnitError;
 
     fn from_str(text: &str) -> Result<Self, UnitError> {
-        parse(text, &[("s", 1), ("m", 60), ("h", 3_600), ("d", 86_400)])
+        parse(text, &TIME_UNITS)
             .map(|seconds| Self(Duration::from_secs(seconds)))
             .ok_or_else(|| UnitError {
                 text: text.to_owned(),
@@ -117,6 +116,27 @@ mod tests {
         assert_eq!("10GB".parse(), Ok(Bytes(10_000_000_000)));
         assert_eq!("500 mb".parse(), Ok(Bytes(500_000_000)));
         assert_eq!("26h".parse(), Ok(Length(Duration::from_hours(26))));
+    }
+
+    #[test]
+    fn the_schema_knows_the_same_units() {
+        let schema: serde_json::Value = serde_json::from_str(crate::config::SCHEMA).unwrap();
+        let pattern = |units: &[(&str, u64)]| {
+            let either = |c: char| ['[', c.to_ascii_uppercase(), c.to_ascii_lowercase(), ']'];
+            let units: Vec<String> = units
+                .iter()
+                .map(|(name, _)| name.chars().flat_map(either).collect())
+                .collect();
+            format!(r"^\s*[0-9]+\s*({})\s*$", units.join("|"))
+        };
+        assert_eq!(
+            schema["definitions"]["size"]["pattern"],
+            pattern(&SIZE_UNITS)
+        );
+        assert_eq!(
+            schema["definitions"]["length"]["pattern"],
+            pattern(&TIME_UNITS)
+        );
     }
 
     #[test]
