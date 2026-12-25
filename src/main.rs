@@ -6,7 +6,6 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
-use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -18,6 +17,7 @@ use orcargo::http;
 use orcargo::init;
 use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
+use orcargo::people::Moment;
 use orcargo::report::{Outcome, Report};
 use orcargo::serve;
 use orcargo::stacks;
@@ -232,13 +232,7 @@ struct Terminal {
 impl Terminal {
     /// The person at this terminal, by the name the system has for the user.
     fn new(yes: bool, machine: &Local) -> Self {
-        let user = machine
-            .run("id", &["-un"], Duration::from_secs(10))
-            .ok()
-            .filter(|output| output.success)
-            .map(|output| output.stdout.trim().to_owned())
-            .filter(|name| !name.is_empty());
-        let asker = user.map(|user| Asker::Terminal { user });
+        let asker = Asker::at_terminal(machine);
         Self { yes, asker }
     }
 }
@@ -498,12 +492,22 @@ fn here_or_listed(place: &Place) -> anyhow::Result<Shown> {
 /// `orcargo stacks`: the list, and the two changes to it.
 fn list_stacks(action: Option<ListAction>, json: bool) -> anyhow::Result<ExitCode> {
     let folder = store::data_folder_here()?;
+    // Who changes the list and when, for the activity of the panel.
+    let machine = Local::new(".".into());
+    let now = Moment(machine.now());
     match action {
         Some(ListAction::Add { stack }) => {
             let (path, environment) = with_environment(&stack);
             let mut store = Store::create(&folder)?;
-            let added = stacks::add(&mut store, &settings_file(path), environment)
-                .with_context(|| format!("cannot add {}", stack.display()))?;
+            let by = Asker::at_terminal(&machine);
+            let added = stacks::add(
+                &mut store,
+                &settings_file(path),
+                environment,
+                by.as_ref(),
+                now,
+            )
+            .with_context(|| format!("cannot add {}", stack.display()))?;
             print(&format!(
                 "Added number {}: {} {}, in {}.\n",
                 added.number,
@@ -516,7 +520,8 @@ fn list_stacks(action: Option<ListAction>, json: bool) -> anyhow::Result<ExitCod
             let Some(mut store) = Store::existing(&folder)? else {
                 return Err(stacks::ListError::Unknown(stack).into());
             };
-            let removed = stacks::remove(&mut store, &stack)?;
+            let by = Asker::at_terminal(&machine);
+            let removed = stacks::remove(&mut store, &stack, by.as_ref(), now)?;
             print(&format!(
                 "Removed number {} from the list: {} {}. Nothing of the stack was touched: its \
                  containers, files and data in {} are as they were.\n",

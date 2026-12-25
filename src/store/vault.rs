@@ -265,11 +265,11 @@ mod tests {
         let sealed = vault.seal(PLACE, &words(secret)).unwrap();
         store
             .connection
-            .execute_batch("CREATE TABLE people (code BLOB)")
+            .execute_batch("CREATE TABLE sealed_here (code BLOB)")
             .unwrap();
         store
             .connection
-            .execute("INSERT INTO people VALUES (?1)", [&sealed])
+            .execute("INSERT INTO sealed_here VALUES (?1)", [&sealed])
             .unwrap();
         let holds = |bytes: &[u8], text: &[u8]| bytes.windows(text.len()).any(|at| at == text);
         let read = |name: &str| std::fs::read(data.join(name)).unwrap();

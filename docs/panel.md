@@ -39,8 +39,10 @@ Both are the same server and the same rules. They differ in one part: what answe
 - **A viewer sees no text of programs:** no logs, and in status, history, activity and problems only how something ended, with
   "an operator can read why". A failed migration can name a customer. Such text has a type of its own in the code, and one
   place leaves it out. *Proof:* a failing step prints a marker, and no answer to a viewer holds it.
-- **There is always an owner who can sign in.** One with an unused invitation does not count.
-- **Nobody raises themselves.** A person gives at most a role that the table lets them manage, and never changes their own.
+- **There is always an owner who can sign in.** One with an unused invitation, or shut out, does not count. The one exception is a
+  reset in the terminal (see "Locked out"): who runs it controls the machine and can make another link.
+- **Nobody raises themselves.** A person gives at most a role that the table lets them manage, and never changes their own. Nor do
+  they remove, shut out or make a link for themselves.
 - **A role counts from the next request on,** because it is read with every request, not kept in the session.
 - **Changes to people, roles, keys, links and the first owner are one transaction each** (`BEGIN IMMEDIATE`). It reads the role of the
   one who asks again, looks at the role of the one it is about, and counts the owners. *Proof:* two owners who lower each other at
@@ -51,20 +53,36 @@ Both are the same server and the same rules. They differ in one part: what answe
 
 ## Signing in
 
-- **The first owner.** `orcargo setup-link` on the machine makes a code of 32 random bytes and shows a link that holds it after a `#`.
+- **Names** have 1 to 64 characters of `a-z 0-9 . _ - + @`; capital letters count as small ones. So two names that look the same are
+  the same.
+- **The first owner.** `orcargo setup-link` on the machine makes a code of 32 random bytes and shows a link that holds it after a `#`
+  (`#setup=`; a link of a person has `#link=`).
   `serve` does the same when it starts in a terminal. It works once, for 30 minutes, and only while there are no people; a new
   one ends the old one. It is shown only when the panel itself answers on the port. *Proof:* two requests at the same moment
   make one owner.
-- **Passwords:** 12 to 256 characters, any of them, and not one of the well-known ones. Stored as Argon2id (19 MiB, 2 rounds).
+- **Passwords:** 12 to 256 characters, any of them, and not one of the well-known ones (those of 12 characters or more among the
+  100,000 most used of SecLists). Stored as Argon2id (19 MiB, 2 rounds), with the cost beside it. A sign-in with a password that was
+  kept at another cost keeps it again at today's, so that after a raise all names take the same time again only after each person
+  has signed in once.
 - **A wrong try costs time.** One counter for each name counts wrong passwords and wrong codes together. It goes up in the
-  database before the check, so tries at the same moment do not pass, and back to zero only after a whole sign-in. After five, the
-  next try waits 1 second, then twice as long each time, up to 30 seconds.
+  database before the check, so tries at the same moment do not pass. A right sign-in takes back only its own try, never the
+  count: a count can belong to more than one name. After five, the
+  next try waits 1 second, then twice as long each time, up to 30 seconds. A count is forgotten after a day without a try.
+- **No typed name is kept.** A name is counted in one of 65,536 buckets: HMAC-SHA-256 of the typed text with a random key that is
+  sealed in the database. A count for each name would need a limit and something to remove, and strangers could use that to remove
+  the count of a real name; and what is typed as a name is sometimes a password. Two names can share a bucket, and then its wait.
 - **A stranger can only slow down strangers.** A browser that signed in once keeps a random token, stored as a hash, and has a
   counter of its own.
-- **Names do not leak.** A name that does not exist costs the same time and follows the same rules. Counts of such names expire, and
-  there is a most of them.
-- **Sign-in cannot stop the panel.** Two passwords are computed at the same time and four may wait; more get `503`. Of the 32
-  requests at a time, eight are kept for those who are signed in.
+- **What remains.** Somebody who tries a name all the time can hold out a browser that never signed in as it. A link (see below) gets
+  its person in all the same. Three connections that sign in with invented names all the time can fill the places of strangers, and so
+  hold out every browser that never signed in, for all names; a link gets in all the same. A limit for each address belongs in the
+  proxy in front, when there is one.
+- **Names do not leak.** A name that does not exist costs the same time and follows the same rules.
+- **Sign-in cannot stop the panel.** Two passwords are computed at the same time and four may wait; more get `503`. A stranger (no
+  session, known browser or working link) gets at most one of the two and two of the four, so strangers cannot fill what the others
+  need. One person holds at most two places, however many sessions and browsers they use. The panel decides who is a stranger from
+  what it checked itself. Of the 32 requests at a time, eight are kept for those who
+  are signed in.
 - **No other website can send anything.** Everything that changes needs `Content-Type: application/json`, and an `Origin`, when there is
   one, must be the panel's own.
 - **An authenticator app** (TOTP, RFC 6238) is offered to everybody. One step early or late is accepted. The number of the last step
@@ -73,28 +91,52 @@ Both are the same server and the same rules. They differ in one part: what answe
   goes into the activity.
 - **A session** is 32 random bytes; the database holds only its SHA-256. It ends after 7 days without use, after 30 days in any case,
   at sign-out, when the person is removed, and when the password or the authenticator changes (all but the one that changed it).
-  The page sends it in a header: a cookie would go to every port of this machine.
+  The page sends it in a header: a cookie would go to every port of this machine. "Last used" is written at most once an hour, so
+  the 7 days can be up to an hour shorter.
 - **Important acts ask for the password again,** and the code when there is one, after 10 minutes: people, roles, making a key, the
-  authenticator, taking a stack off. This belongs to the session, and signing in counts. Five wrong ones end the session. Taking away
-  your own access (a key, another session) never asks.
+  authenticator, taking a stack off. This belongs to the session, and signing in counts. Five wrong ones end the session; a right one
+  never does: no more are checked at once than may still be wrong, and one too many is told to try again. Taking away
+  your own access (a key, another session) never asks. Changing your password always asks for the old one, and the code when there
+  is one; wrong ones count in the same way.
+- **A clock that went back** shortens nothing: a confirmation from "later than now" counts for nothing, and a wrong try from "later
+  than now" counts as one of now.
 
 ### Links that work once
 
 The first owner, an invitation (3 days) and a reset (30 minutes) are the same thing.
 
 - Only the SHA-256 is stored. The code travels in the body of a request, never in an address.
-- A new link for a person ends the older ones. A link ends with the person who made it, and their role is read again when it is used.
-- **Nothing changes until it is used.** Then the new password, the end of the authenticator, of all sessions and of all keys, and of the
-  link itself, are one transaction. For an account in wrong hands, whoever manages the person can end its sessions and keys at once.
-- **Locked out:** `orcargo reset-password <name>` on the machine shows such a link. Who can run it already controls Docker.
+- A new link for a person ends the older ones. One made on the page never ends or replaces one made in the terminal, or else who
+  took over an account could cancel the way back; a second one of the terminal does, and so does removing the person. A change of
+  the password ends no link, for the same reason.
+- A link ends with the person who made it, and their role is read again when it is used.
+- **Nothing changes until it is used** (but see "Locked out"). Then, in one transaction: the new password; the end of the
+  authenticator, of all sessions and keys, of the links that person made, of those the page made for them, and of the link itself;
+  and a session for who used it. A link of the terminal that was not the one used still works; the page says until when.
+  It signs in at once, so that nobody who tries the name can hold out who just chose a password.
+- **Shut out,** for an account in wrong hands: whoever manages the person ends at once their password, authenticator, sessions,
+  known browsers, keys, the links they made, and the links the page made for them. Ending only sessions and keys would leave the password to who has it, and the
+  invitations they made. A reset link then lets the real person in.
+- **Locked out:** `orcargo reset-password <name>` on the machine shows such a link. It takes effect **at once**: in the transaction
+  that makes the link, it ends the same things as "shut out". Who can run it already controls Docker, and a link that waits could be
+  undone by who is in the account. This may leave no owner who can sign in until the link is used; the command says so, the terminal
+  can always make another link, and the setup link stays closed, because there are people. The command names the other owners who
+  can still sign in.
+- **When another owner is not to be trusted,** a reset of one account is not enough: a thief with the password of the only owner can
+  invite a second one, who then removes the first. `orcargo reset-password <name> --shut-out-others` is the way of the terminal that
+  always works. In one transaction: this name is an owner, made when nobody has it; everybody is shut out, not only owners, because
+  an operator controls Docker; every link ends, also the setup link; and a reset link for this name is shown. The people stay in
+  the list and get back in with new links.
 
 ## Keys for programs
 
 - A key has a name, a role and an end (at most one year ahead; 90 days unless chosen). It is shown once. The database holds its
   SHA-256, and when it was last used.
 - **At most operator, and only for the stacks.** No key can call an address about people, keys, sessions or the list.
-- **It never outlives its person.** It ends when they are removed, when their role falls below that of the key, and when the password is
-  reset by a link. A normal change of the password shows the keys and offers to end them.
+- **It never outlives its person.** It ends when they are removed, when their role falls below that of the key, when they are shut
+  out, and when the password is reset. A normal change of the password shows the keys and offers to end them.
+- **While an authenticator is required,** the keys of a person who has none get no answer; they work again once it is set up. Before
+  an owner switches it on, the page says how many people and keys that stops.
 - **It answers only its own questions.** A key can say yes only to a change that the same key began. People may answer for each other,
   because somebody may have closed the page.
 - It starts with `orc_`, so that scanners for leaked secrets can find it.
@@ -107,6 +149,13 @@ From a terminal that is the name of the system's user; from a key, the name of t
 after the fifth, and every change to people, roles, keys and the list go into the activity of the panel too, which
 nobody can edit there. Names of people are shown to people who are signed in, never in alerts.
 
+- The newest 10,000 changes are kept; apart from them the newest 2,000 entries about signing in, and apart from those the newest
+  2,000 wrong tries, so that what strangers cause pushes out nothing else.
+- A wrong try for a name that nobody has says only that: the text can be a password.
+- The name of a key and the person it belongs to are apart, so that a name cannot pass for a person. Characters that are not seen,
+  or that turn text around, are refused in the name of a key and replaced in every other text there, also in the name of the
+  system's user.
+
 ## The API
 
 Everything is under `/api/v1/`, in JSON. "Role" is the lowest one. "Key" says whether a key for programs may call it. `web` with its own
@@ -117,15 +166,15 @@ key counts as an operator, and has no people, keys or list to manage.
 | `GET hello` | nobody | | `{"mode": "key" \| "people", "setup": bool}`: which sign-in to show. Nothing else, no version |
 | `POST setup` | the code | | `{code, name, password}` makes the first owner, and gives a session |
 | `POST session` | nobody | | `{name, password, code?, device?}` gives `{token, device}`; `{"needs": "code"}` when the password is right and a code is missing |
-| `POST link/look`, `POST link` | the code | | See whose link it is; choose the password |
+| `POST link/look`, `POST link` | the code | | See whose link it is; choose the password, and get a session |
 | `DELETE session` | viewer | no | Sign out here |
 | `GET me` | viewer | no | Name, role, authenticator, sessions |
-| `POST me/password`, `POST me/confirm` | viewer | no | Change it, with the old one; give it again for an important act |
+| `POST me/password`, `POST me/confirm` | viewer | no | Change it, with the old one; give it again for an important act. Both take the code when there is one |
 | `POST me/authenticator`, `DELETE me/authenticator` | viewer | no | Begin (the secret, shown once) and finish with a code; take it away |
 | `DELETE me/sessions` | viewer | no | Sign out everywhere else |
 | `GET people` | admin | no | Name, role, authenticator yes or no, last seen |
 | `POST people` | admin | no | Invite, with a role the caller may manage |
-| `PATCH people/<id>`, `DELETE people/<id>`, `POST people/<id>/link`, `POST people/<id>/sign-out` | admin | no | Role; remove; a reset link; end sessions and keys. Only about somebody the caller may manage |
+| `PATCH people/<id>`, `DELETE people/<id>`, `POST people/<id>/link`, `POST people/<id>/shut-out` | admin | no | Role; remove; a reset link; shut out. Only about somebody the caller may manage |
 | `GET keys`, `DELETE keys/<id>` | viewer | no | Your own; an admin also those of people they manage |
 | `POST keys` | operator | no | A new one, at most with your own role |
 | `GET activity` | viewer | yes | Changes of every stack and of the panel, newest first; entries about people for admins only |

@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::asker::Asker;
 use crate::config::{self, ConfigError, Stack};
-use crate::store::{Entry, Number, Store, StoreError};
+use crate::people::Moment;
+use crate::store::{Entry, Number, Store, StoreError, What};
 use crate::trust::{self, TrustError};
 
 /// Why the list cannot be changed.
@@ -143,7 +145,13 @@ pub fn listed(store: &Store) -> Result<Vec<Listed>, StoreError> {
 ///
 /// # Errors
 /// Why it was not added.
-pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<Listed, ListError> {
+pub fn add(
+    store: &mut Store,
+    file: &Path,
+    environment: Option<&str>,
+    by: Option<&Asker>,
+    now: Moment,
+) -> Result<Listed, ListError> {
     let unusable = |source| ListError::Folder {
         path: file.to_owned(),
         source,
@@ -164,9 +172,12 @@ pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<
     let folder = text(&stack.folder)?;
     let name = text(Path::new(name))?;
     let number = store.change(|change| {
-        change
+        let number = change
             .add_stack(&folder, &name, &stack.environment, &stack.name)?
-            .map_err(ListError::Already)
+            .map_err(ListError::Already)?;
+        let about = format!("{number}: {} {}", stack.name, stack.environment);
+        change.record(now, by, What::StackAdded, &about)?;
+        Ok::<_, ListError>(number)
     })?;
     Ok(read(Entry {
         number,
@@ -181,7 +192,12 @@ pub fn add(store: &mut Store, file: &Path, environment: Option<&str>) -> Result<
 ///
 /// # Errors
 /// When no stack or more than one is meant, or the store cannot be used.
-pub fn remove(store: &mut Store, wanted: &str) -> Result<Listed, ListError> {
+pub fn remove(
+    store: &mut Store,
+    wanted: &str,
+    by: Option<&Asker>,
+    now: Moment,
+) -> Result<Listed, ListError> {
     let mut all = listed(store)?;
     let number = wanted.parse().ok().map(Number);
     if all.iter().any(|stack| Some(stack.number) == number) {
@@ -200,7 +216,11 @@ pub fn remove(store: &mut Store, wanted: &str) -> Result<Listed, ListError> {
         return Err(ListError::Unknown(wanted.to_owned()));
     };
     // By its number, which no other stack ever gets.
-    store.change(|change| change.remove_stack(stack.number))?;
+    store.change(|change| {
+        change.remove_stack(stack.number)?;
+        let about = format!("{}: {} {}", stack.number, stack.name, stack.environment);
+        change.record(now, by, What::StackRemoved, &about)
+    })?;
     Ok(stack)
 }
 

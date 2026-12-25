@@ -20,6 +20,7 @@ use orcargo::asker::{Asker, Caller, Role};
 use orcargo::config::Stack;
 use orcargo::http::{self, Identity};
 use orcargo::machine::{Machine, Output, RunError};
+use orcargo::people::Moment;
 use orcargo::serve;
 use orcargo::stacks;
 use orcargo::store::Store;
@@ -208,7 +209,7 @@ impl Folders {
         .unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         let mut store = Store::create(&self.data()).unwrap();
-        stacks::add(&mut store, &file, None).unwrap();
+        stacks::add(&mut store, &file, None, None, Moment(0)).unwrap();
         folder
     }
 }
@@ -336,7 +337,7 @@ fn a_stack_that_hangs_or_panics_stops_nothing_else_and_the_list_is_read_again() 
     until(port, "problems", |all| named(all, "late")["watch"] == "on");
     // One that is taken off is gone, and the numbers of the others stay.
     let mut store = Store::create(&folders.data()).unwrap();
-    stacks::remove(&mut store, "slow").unwrap();
+    stacks::remove(&mut store, "slow", None, Moment(0)).unwrap();
     let all = until(port, "stacks", |all| all.as_array().unwrap().len() == 3);
     assert_eq!(named(&all, "fine")["number"], 3);
     assert_eq!(ask(port, "stacks/1/status", "operator").0, 404);

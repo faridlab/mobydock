@@ -16,6 +16,7 @@ pub mod job;
 pub mod lock;
 pub mod machine;
 pub mod panel;
+pub mod people;
 pub mod probe;
 pub mod report;
 pub mod review;
