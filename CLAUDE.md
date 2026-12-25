@@ -13,6 +13,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - Everything that touches the machine goes through the `Machine` trait, so tests need no Docker.
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`; `CARGO` may name a wrapper).
+- A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, then run `scripts/release.sh`. It builds and
+  prints the command that publishes; the owner decides about that one.
 
 ## Where things are
 
