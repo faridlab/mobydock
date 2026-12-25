@@ -38,6 +38,18 @@ pub struct Options {
     pub reread: Duration,
     /// How a change is started.
     pub launch: Launch,
+    /// Who opened the port.
+    pub port: Port,
+}
+
+/// Who opened the port that is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Port {
+    /// The system did, and keeps it while this program is down.
+    System,
+    /// This program did. While it was down, another one could have held the port and received what a
+    /// browser sent.
+    Own,
 }
 
 /// Serves the page on a socket that already listens, and watches the stacks, until the program gets
@@ -58,7 +70,12 @@ where
         data,
         reread,
         launch,
+        port,
     } = options;
+    if port == Port::Own {
+        // Sessions of people start here once there are accounts: end every one of them, because
+        // another program could have held this port and read them (docs/panel.md).
+    }
     let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
     let (stop, stopped) = mpsc::channel::<()>();
     let supervisor = {

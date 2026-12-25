@@ -14,6 +14,7 @@ use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
 use orcargo::history::History;
 use orcargo::http;
+use orcargo::inherited;
 use orcargo::init;
 use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
@@ -26,6 +27,8 @@ use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::{self, Watcher};
 use orcargo::{check, config, job, lock, review, status, trust};
+
+mod service_command;
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -133,6 +136,11 @@ enum Command {
         /// The port on 127.0.0.1
         #[arg(long, default_value_t = http::PORT)]
         port: u16,
+    },
+    /// Make `serve` start with the machine: install, look at, or remove its service
+    Service {
+        #[command(subcommand)]
+        action: service_command::Action,
     },
     /// The stacks of this machine: list them, add one, remove one
     #[command(args_conflicts_with_subcommands = true)]
@@ -449,7 +457,16 @@ fn listen(port: u16) -> anyhow::Result<(std::net::TcpListener, u16)> {
 /// `orcargo serve`.
 fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
     let data = store::data_folder_here()?;
-    let (listener, port) = listen(port)?;
+    let (listener, port, from) = if let Some(listener) = inherited::listener()? {
+        let port = listener
+            .local_addr()
+            .context("cannot read the port")?
+            .port();
+        (listener, port, serve::Port::System)
+    } else {
+        let (listener, port) = listen(port)?;
+        (listener, port, serve::Port::Own)
+    };
     // What a panic says may hold a value of a setting, so only its place is written.
     std::panic::set_hook(Box::new(|panic| {
         let place = panic
@@ -467,6 +484,7 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
         data,
         reread: serve::REREAD,
         launch: launcher(true)?,
+        port: from,
     };
     serve::run(listener, http::NoSignIn, options, machine).context("the panel stopped")?;
     Ok(ExitCode::SUCCESS)
@@ -732,6 +750,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             port,
         } => web(&stacks, env.as_deref(), port, open),
         Command::Serve { port } => serve_all(port),
+        Command::Service { action } => service_command::run(action),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
             number,
