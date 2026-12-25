@@ -329,6 +329,34 @@ pub fn decide(stacks: &[Stack], containers: Option<&[Container]>, held: &[Held])
     plan
 }
 
+impl Plan {
+    /// For when Docker told of containers that could not be read: a service of which none was seen
+    /// may run all the same. So it is not called stopped, and leads where it led `before`.
+    #[must_use]
+    pub fn with_unread(mut self, before: &[Held]) -> Self {
+        for address in &mut self.addresses {
+            if address.standing != Standing::Stopped {
+                continue;
+            }
+            address.standing =
+                Standing::Unknown("not every answer of Docker could be read".to_owned());
+            let (name, service) = (&address.claim.name, &address.claim.service);
+            let holds = |held: &&Held| {
+                held.name == *name
+                    && held.service == *service
+                    && held.stack == Some(address.stack.number)
+            };
+            if let (Some(had), Some(held)) = (
+                before.iter().find(holds),
+                self.held.iter_mut().find(|held| held.name == *name),
+            ) {
+                held.upstreams.clone_from(&had.upstreams);
+            }
+        }
+        self
+    }
+}
+
 /// What of the containers that were led to before is still so: the same container, with the same
 /// address in the same network.
 fn still(before: Option<&Held>, containers: Option<&[Container]>) -> Vec<Upstream> {

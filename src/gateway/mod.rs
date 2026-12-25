@@ -88,6 +88,13 @@ pub enum GatewayError {
          or remove it from there with `orcargo gateway remove`"
     )]
     Elsewhere(String),
+    /// The volume of a gateway that is gone, of another data folder.
+    #[error(
+        "the volume `{name}` was left by a gateway of the data folder {0}, which is gone; nothing was changed. If \
+         nobody needs it any more, `docker volume rm {name}` removes it",
+        name = docker::NAME
+    )]
+    VolumeElsewhere(String),
     /// Something holds the port.
     #[error(
         "port {port} is taken by {by}; nothing was started. Stop that first, or choose another port with --http-port"
@@ -288,6 +295,16 @@ fn holders(plan: &Plan, stacks: &[plan::Stack]) -> Vec<file::Holder> {
         .collect()
 }
 
+/// What is to be, by the containers that were seen and the number of those that could not be read.
+fn decided(gathered: &Gathered, containers: Option<&[Container]>, unread: usize) -> Plan {
+    let plan = plan::decide(&gathered.stacks, containers, &gathered.held);
+    if unread > 0 {
+        plan.with_unread(&gathered.held)
+    } else {
+        plan
+    }
+}
+
 /// What to say when lines of `docker ps` could not be read.
 fn left_out(unread: usize) -> Option<String> {
     (unread > 0).then(|| {
@@ -463,7 +480,7 @@ fn carry_out<M: Machine + Send + 'static>(
     };
     for _ in 0..ROUNDS {
         let (rows, unread, containers) = &seen;
-        let plan = plan::decide(&gathered.stacks, Some(containers), &gathered.held);
+        let plan = decided(gathered, Some(containers), *unread);
         keep(store, gathered, &plan)?;
         state.names = holders(&plan, &gathered.stacks);
         applied.problems = troubles(&plan);
@@ -484,7 +501,7 @@ fn carry_out<M: Machine + Send + 'static>(
                 Ok(again) => seen = again,
                 Err(why) => return Ok(Err(why)),
             }
-            let after = plan::decide(&gathered.stacks, Some(&seen.2), &gathered.held);
+            let after = decided(gathered, Some(&seen.2), seen.1);
             if after.held != plan.held {
                 continue;
             }

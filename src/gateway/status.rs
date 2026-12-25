@@ -361,7 +361,7 @@ pub fn status<M: Machine + Send + 'static>(
         Some(row) if row.state == "running" => GatewayState::Running,
         Some(_) => GatewayState::Stopped,
     };
-    let plan = plan::decide(&gathered.stacks, containers.as_deref(), &gathered.held);
+    let plan = super::decided(&gathered, containers.as_deref(), skipped);
     let wanted = row
         .and_then(|row| row.address)
         .filter(|_| gateway == GatewayState::Running)

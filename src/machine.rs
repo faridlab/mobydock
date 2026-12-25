@@ -212,7 +212,6 @@ fn collect(stream: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io
     receiver
 }
 
-/// Sends every line of a stream as soon as it is there.
 /// The longest a line of a followed program can be; what comes after it in the same line is dropped.
 const LONGEST_FOLLOWED: u64 = 4096;
 
@@ -246,6 +245,7 @@ fn stream_short_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::
     });
 }
 
+/// Sends every line of a stream as soon as it is there.
 fn stream_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender<String>) {
     std::thread::spawn(move || {
         let Some(stream) = stream else { return };
