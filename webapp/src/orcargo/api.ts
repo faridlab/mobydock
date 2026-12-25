@@ -1,7 +1,9 @@
 import type { Report } from "./report";
 
-/** One stack of the page, as `/api/v1/stacks` lists it. Its place in the list is its number. */
+/** One stack of the page, as `/api/v1/stacks` lists it. */
 export interface Stack {
+  /** What the API calls it; it stays when other stacks come and go. */
+  number: number;
   name: string;
   environment: string;
   /** The version in the env file; null when the settings file names no setting for it. */
@@ -9,6 +11,8 @@ export interface Stack {
   can_update: boolean;
   /** Whether going back can also put the database back. */
   can_restore: boolean;
+  /** Why it cannot be used now; then there is nothing to ask about it. */
+  problem?: string;
 }
 
 export interface Usage {

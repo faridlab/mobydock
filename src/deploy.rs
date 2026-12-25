@@ -217,7 +217,7 @@ impl<'a> Server<'a> {
         let wrong: Vec<String> = check::compare(self.stack, self.machine, &settings)
             .into_iter()
             .filter(|finding| finding.outcome == Outcome::Fail)
-            .map(|finding| finding.detail)
+            .map(|finding| finding.detail.into_string())
             .collect();
         if wrong.is_empty() {
             Ok(Some(path))

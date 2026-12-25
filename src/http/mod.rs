@@ -19,8 +19,11 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::signal::unix::{signal, Signal, SignalKind};
+
 pub use key::{Key, KeyError};
 
+use crate::asker::{Asker, Caller, Role};
 use crate::machine::Machine;
 use crate::panel::Panel;
 
@@ -45,15 +48,97 @@ pub fn listen(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port))
 }
 
+/// The one thing the server asks about a request for the API: who is this?
+///
+/// It is asked for every request that carries `Authorization: Bearer`, on a thread where it may wait.
+pub trait Identity: Send + Sync + 'static {
+    /// Who holds `bearer`, and what they may do now; nothing when it is nobody's.
+    fn who(&self, bearer: &str) -> Option<Caller>;
+}
+
+/// The key of `orcargo web`: who has it may see and change the stacks.
+impl Identity for Key {
+    fn who(&self, bearer: &str) -> Option<Caller> {
+        self.is(bearer).then_some(Caller {
+            asker: Asker::WebKey,
+            role: Role::Operator,
+        })
+    }
+}
+
+/// Nobody can sign in, so every request about the stacks is refused.
+#[derive(Debug, Clone, Copy)]
+pub struct NoSignIn;
+
+impl Identity for NoSignIn {
+    fn who(&self, _: &str) -> Option<Caller> {
+        None
+    }
+}
+
+/// When the server ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Until {
+    /// When the program is killed.
+    Killed,
+    /// At `SIGTERM` or `SIGINT`, after which the caller goes on.
+    Signal,
+}
+
+impl Until {
+    fn signals(self) -> io::Result<Stop> {
+        Ok(Stop(match self {
+            Self::Killed => None,
+            Self::Signal => Some((
+                signal(SignalKind::terminate())?,
+                signal(SignalKind::interrupt())?,
+            )),
+        }))
+    }
+}
+
+/// The signals that end the server, when it waits for them.
+pub(crate) struct Stop(Option<(Signal, Signal)>);
+
+impl Stop {
+    async fn wait(self) {
+        match self.0 {
+            Some((mut terminate, mut interrupt)) => tokio::select! {
+                _ = terminate.recv() => {}
+                _ = interrupt.recv() => {}
+            },
+            None => std::future::pending().await,
+        }
+    }
+}
+
 /// Answers browsers until the program is stopped.
 ///
 /// # Errors
 /// When the server cannot start; once it answers, it does not return.
-pub fn serve<M>(listener: TcpListener, panel: Panel<M>, key: Key) -> io::Result<()>
+pub fn serve<M>(
+    listener: TcpListener,
+    panel: impl Into<Arc<Panel<M>>>,
+    identity: impl Identity,
+) -> io::Result<()>
 where
     M: Machine + Send + Sync + 'static,
 {
-    server::run(listener, key, api::router(Arc::new(panel)))
+    let router = api::router(panel.into());
+    server::run(listener, Arc::new(identity), router, Until::Killed)
+}
+
+/// The same, until the program gets `SIGTERM` or `SIGINT`.
+pub(crate) fn serve_until_signal<M>(
+    listener: TcpListener,
+    panel: Arc<Panel<M>>,
+    identity: impl Identity,
+) -> io::Result<()>
+where
+    M: Machine + Send + Sync + 'static,
+{
+    let router = api::router(panel);
+    server::run(listener, Arc::new(identity), router, Until::Signal)
 }
 
 #[cfg(test)]
@@ -65,25 +150,24 @@ mod tests {
     use axum::routing::get;
     use axum::Router;
 
-    use super::rules::Who;
     use super::*;
 
     #[test]
     fn a_route_that_is_added_later_is_refused_until_the_table_names_it() {
         let folder = std::env::temp_dir().join(format!("orcargo-later-{}", std::process::id()));
-        let key = Key::of(&folder.join("web.key")).unwrap();
+        let key = Key::fresh(&folder.join("web.key")).unwrap();
         let listener = listen(0).unwrap();
         let port = listener.local_addr().unwrap().port();
         let link = key.link(port);
         let (_, given) = link.split_once("key=").unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
         // One address that the table has, and routes that nobody said anything about.
-        let who = async |Extension(who): Extension<Who>| format!("{who:?}");
+        let who = async |Extension(caller): Extension<Caller>| format!("{:?}", caller.asker);
         let router = Router::new()
             .route("/api/v1/stacks", get(who))
             .route("/api/v1/later", get(who))
             .route("/later", get(who));
-        std::thread::spawn(move || server::run(listener, key, router));
+        std::thread::spawn(move || server::run(listener, Arc::new(key), router, Until::Killed));
         let ask = |path: &str, header: &str| {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
             write!(
@@ -96,7 +180,7 @@ mod tests {
             answer
         };
         let with = format!("Authorization: Bearer {given}\r\n");
-        assert!(ask("/api/v1/stacks", &with).ends_with("KeyHolder"));
+        assert!(ask("/api/v1/stacks", &with).ends_with("WebKey"));
         assert!(ask("/api/v1/stacks", "").starts_with("HTTP/1.1 401 "));
         assert!(ask("/api/v1/later", "").starts_with("HTTP/1.1 401 "));
         assert!(ask("/api/v1/later", &with).ends_with("there is nothing here"));

@@ -18,9 +18,10 @@ use hyper::body::{Body as _, Incoming};
 use tokio::sync::Notify;
 use tower::ServiceExt as _;
 
-use super::rules::{self, Who};
+use super::rules;
 use super::server::Place;
-use super::{assets, Key, LARGEST};
+use super::{assets, Identity, LARGEST};
+use crate::asker::Caller;
 
 /// Everything under this path is about the stacks, and needs to know who asks.
 const PRIVATE: &str = "/api/";
@@ -50,14 +51,18 @@ pub(crate) fn refused(status: StatusCode) -> Response<Body> {
 }
 
 pub(crate) struct Entry {
-    key: Key,
+    identity: Arc<dyn Identity>,
     port: u16,
     router: Router,
 }
 
 impl Entry {
-    pub(crate) fn new(key: Key, port: u16, router: Router) -> Self {
-        Self { key, port, router }
+    pub(crate) fn new(identity: Arc<dyn Identity>, port: u16, router: Router) -> Self {
+        Self {
+            identity,
+            port,
+            router,
+        }
     }
 
     /// Answers a request. `whole` is told when there is nothing more to wait for from the client, and
@@ -80,8 +85,8 @@ impl Entry {
             whole.notify_one();
         }
         let (mut parts, body) = request.into_parts();
-        let who = match self.admit(&parts) {
-            Ok(who) => who,
+        let caller = match self.admit(&parts).await {
+            Ok(caller) => caller,
             Err(refusal) => return Ok(protected(refusal)),
         };
         let_in.store(true, Ordering::Relaxed);
@@ -91,7 +96,7 @@ impl Entry {
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?
             .to_bytes();
         whole.notify_one();
-        parts.extensions.insert(who);
+        parts.extensions.insert(caller);
         parts.extensions.insert(place);
         let request = Request::from_parts(parts, Body::from(body));
         let response = match self.router.clone().oneshot(request).await {
@@ -103,7 +108,7 @@ impl Entry {
 
     /// Who may go on to the router. Everybody else gets their whole answer here: a file of the page, or
     /// why not.
-    fn admit(&self, request: &Parts) -> Result<Who, Response<Body>> {
+    async fn admit(&self, request: &Parts) -> Result<Caller, Response<Body>> {
         let Parts {
             method,
             uri,
@@ -131,14 +136,14 @@ impl Entry {
                 return Err(refused(StatusCode::UNSUPPORTED_MEDIA_TYPE));
             }
         }
-        let Some(who) = self.who(headers) else {
+        let Some(caller) = self.who(headers).await else {
             return Err(refused(StatusCode::UNAUTHORIZED));
         };
         let rule = address
             .strip_prefix(VERSION)
             .and_then(|address| rules::of(method, address));
         match rule {
-            Some(rule) if rule.allows(who) => Ok(who),
+            Some(rule) if rule.allows(&caller) => Ok(caller),
             Some(_) => Err(refused(StatusCode::FORBIDDEN)),
             None => Err(text(StatusCode::NOT_FOUND, PLAIN, "there is nothing here")),
         }
@@ -146,13 +151,17 @@ impl Entry {
 
     /// The key comes in a header, not a cookie: a browser never adds it to a request of another
     /// site, and programs on other ports never see it.
-    fn who(&self, headers: &HeaderMap) -> Option<Who> {
-        let given = headers
-            .get(header::AUTHORIZATION)?
-            .to_str()
-            .ok()?
-            .strip_prefix("Bearer ")?;
-        self.key.is(given).then_some(Who::KeyHolder)
+    async fn who(&self, headers: &HeaderMap) -> Option<Caller> {
+        let given = only(headers, &header::AUTHORIZATION)?
+            .strip_prefix("Bearer ")?
+            .to_owned();
+        let identity = self.identity.clone();
+        // Looking somebody up may wait for a database, so it does not run on the server's thread.
+        // One that panics knows nobody.
+        tokio::task::spawn_blocking(move || identity.who(&given))
+            .await
+            .ok()
+            .flatten()
     }
 }
 

@@ -7,7 +7,7 @@
 )]
 
 use std::fs::Permissions;
-use std::io::{BufRead as _, BufReader, Read as _};
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -209,7 +209,6 @@ fn the_page_shows_the_list_where_there_is_no_settings_file() {
     let mut page = machine
         .orcargo(&["web", "--port", "0"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let mut shown = String::new();
@@ -220,13 +219,8 @@ fn the_page_shows_the_list_where_there_is_no_settings_file() {
     }
     page.kill().unwrap();
     page.wait().unwrap();
-    let mut told = String::new();
-    page.stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut told)
-        .unwrap();
-    assert!(shown.contains("shop dev"), "{shown}");
-    assert!(!shown.contains("gone dev"), "{shown}");
-    assert!(told.contains("not shown: number 1 gone dev"), "{told}");
+    // One that cannot be read is named with why, and the page shows it too.
+    assert!(shown.contains("shop  dev"), "{shown}");
+    assert!(shown.contains("gone  dev"), "{shown}");
+    assert!(shown.contains("FAIL  the folder is not there"), "{shown}");
 }

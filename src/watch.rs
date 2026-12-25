@@ -16,6 +16,7 @@ use crate::probe;
 use crate::report::{Finding, Outcome, Service};
 use crate::status;
 use crate::telegram::{Chat, ChatError};
+use crate::text::ProgramText;
 use crate::time::utc;
 use crate::units::Length;
 
@@ -57,6 +58,9 @@ struct Problem {
     seen: u32,
     /// How many looks in a row did not see it any more.
     gone: u32,
+    /// What the last look that saw it said.
+    #[serde(default)]
+    detail: ProgramText,
 }
 
 /// How often Docker restarted a container.
@@ -81,6 +85,66 @@ struct Memory {
     problems: BTreeMap<String, Problem>,
     restarts: BTreeMap<String, Restarts>,
     waiting: Vec<Line>,
+    /// When the last whole look was; 0 before the first one.
+    looked: u64,
+}
+
+/// What the alerts of a stack see now.
+#[derive(Debug, Default, Serialize)]
+pub struct Alerts {
+    /// When the last look was; absent before the first one.
+    pub looked: Option<u64>,
+    /// How many messages wait to be sent.
+    pub waiting: usize,
+    /// The problems that two looks in a row saw, so an alert was made for them.
+    pub problems: Vec<Open>,
+}
+
+/// One problem that is there now.
+#[derive(Debug, Serialize)]
+pub struct Open {
+    /// What is wrong: a service, or something such as the disk.
+    pub label: String,
+    /// When it was first seen.
+    pub since: u64,
+    /// What the last look that saw it said.
+    pub detail: ProgramText,
+}
+
+/// What the program that watches this stack last wrote down. It changes nothing.
+#[must_use]
+pub fn alerts(stack: &Stack, machine: &dyn Machine) -> Alerts {
+    let memory = remembered(stack, machine);
+    Alerts {
+        looked: (memory.looked > 0).then_some(memory.looked),
+        waiting: memory.waiting.len(),
+        problems: memory
+            .problems
+            .into_iter()
+            .filter(|(_, problem)| problem.seen >= SURE)
+            .map(|(label, problem)| Open {
+                label,
+                since: problem.since,
+                detail: problem.detail,
+            })
+            .collect(),
+    }
+}
+
+/// The file that the one program that watches this stack holds.
+#[must_use]
+pub fn lock_file(stack: &Stack) -> PathBuf {
+    history::folder(stack).join("watch.lock")
+}
+
+/// Without a file, or with one that a crash left broken, watching starts afresh. At worst a problem
+/// is told a second time.
+fn remembered(stack: &Stack, machine: &dyn Machine) -> Memory {
+    machine
+        .read(&file(stack))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// How one thing looks now.
@@ -115,13 +179,7 @@ impl<'a> Watcher<'a> {
             .ok_or_else(|| WatchError::NotSet(stack.environment.clone()))?;
         let settings = probe::settings(stack, machine).map_err(WatchError::EnvFile)?;
         let chat = Chat::new(&config.telegram, settings)?;
-        // Without a file, or with one that a crash left broken, watching starts afresh. At worst a
-        // problem is told a second time.
-        let memory = machine
-            .read(&file(stack))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let memory = remembered(stack, machine);
         Ok(Self {
             stack,
             machine,
@@ -152,6 +210,7 @@ impl<'a> Watcher<'a> {
         let mut log = Vec::new();
         let (looks, complete) = self.looks();
         self.compare(looks, complete);
+        self.memory.looked = self.machine.now();
         // Written before sending: a crash in between sends a message twice, never not at all.
         self.save(&before, &mut log);
         let before = self.memory.clone();
@@ -176,7 +235,7 @@ impl<'a> Watcher<'a> {
                 .any(|finding| finding.label == status::SERVICES);
         let mut looks = BTreeMap::new();
         for finding in seen.findings.iter().chain(&slow) {
-            let detail = finding.detail.clone();
+            let detail = finding.detail.clone().into_string();
             let look = match finding.outcome {
                 Outcome::Fail | Outcome::Warn => Look::Bad(detail),
                 Outcome::Ok => Look::Good(detail),
@@ -283,8 +342,10 @@ impl<'a> Watcher<'a> {
                         since: now,
                         seen: 0,
                         gone: 0,
+                        detail: ProgramText::default(),
                     });
                     problem.gone = 0;
+                    problem.detail = detail.as_str().into();
                     if problem.seen < SURE {
                         problem.seen += 1;
                         if problem.seen == SURE {

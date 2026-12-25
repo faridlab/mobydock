@@ -1,0 +1,230 @@
+//! `orcargo serve`: the page and the alerts for every stack of the list, in one program.
+//!
+//! The list is read again while it runs. Every watched stack has a thread of its own, so one that
+//! hangs, breaks or panics stops nothing else. Every thread sleeps until there is something to do.
+
+use std::io::{self, Write as _};
+use std::net::TcpListener;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crate::config::Stack;
+use crate::http::{self, Identity};
+use crate::lock;
+use crate::machine::Machine;
+use crate::panel::{Launch, Panel, Site};
+use crate::stacks::{self, Listed};
+use crate::store::{Number, Store, StoreError};
+use crate::text::ProgramText;
+use crate::watch::{self, Watcher};
+
+/// How often the list and its settings files are read again.
+pub const REREAD: Duration = Duration::from_secs(5);
+/// How long a stack that cannot be watched waits for the next try.
+const RETRY: Duration = Duration::from_secs(30);
+/// How long the alerts may take to finish what they do when the program is told to stop. A message
+/// that was not sent waits in its file for the next start.
+const LAST: Duration = Duration::from_secs(3);
+
+/// What `serve` needs besides its socket and the answer to "who is this?".
+pub struct Options {
+    /// The data folder that holds the list.
+    pub data: PathBuf,
+    /// How often the list is read again.
+    pub reread: Duration,
+    /// How a change is started.
+    pub launch: Launch,
+}
+
+/// Serves the page on a socket that already listens, and watches the stacks, until the program gets
+/// `SIGTERM` or `SIGINT`. A change that runs is a program of its own and goes on.
+///
+/// # Errors
+/// When the server cannot start.
+pub fn run<M>(
+    listener: TcpListener,
+    identity: impl Identity,
+    options: Options,
+    machine: impl Fn(&Stack) -> M + Send + 'static,
+) -> io::Result<()>
+where
+    M: Machine + Send + Sync + 'static,
+{
+    let Options {
+        data,
+        reread,
+        launch,
+    } = options;
+    let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
+    let (stop, stopped) = mpsc::channel::<()>();
+    let supervisor = {
+        let panel = panel.clone();
+        std::thread::Builder::new()
+            .name("alerts".to_owned())
+            .spawn(move || supervise(&data, &panel, &machine, reread, &stopped))?
+    };
+    let result = http::serve_until_signal(listener, panel, identity);
+    drop(stop);
+    // It ends every watcher before it ends itself. Its panic was written by the hook.
+    drop(supervisor.join());
+    result
+}
+
+/// The thread that watches one stack.
+struct Watching<M> {
+    site: Arc<Site<M>>,
+    /// Dropped to end it.
+    stop: Option<mpsc::Sender<()>>,
+    thread: JoinHandle<()>,
+}
+
+/// Reads the list again and again, and keeps one watcher for every stack that wants one.
+fn supervise<M>(
+    data: &Path,
+    panel: &Panel<M>,
+    machine: &dyn Fn(&Stack) -> M,
+    reread: Duration,
+    stopped: &mpsc::Receiver<()>,
+) where
+    M: Machine + Send + Sync + 'static,
+{
+    let mut watchers: Vec<Watching<M>> = Vec::new();
+    let mut said = None;
+    loop {
+        match read(data) {
+            Ok(list) => {
+                panel.update(list, machine);
+                said = None;
+            }
+            // What was known stays; said once.
+            Err(error) => {
+                let error = error.to_string();
+                if said.as_ref() != Some(&error) {
+                    log(&format!("cannot read the list of stacks: {error}"));
+                    said = Some(error);
+                }
+            }
+        }
+        keep(&mut watchers, &panel.sites());
+        if !matches!(stopped.recv_timeout(reread), Err(RecvTimeoutError::Timeout)) {
+            break;
+        }
+    }
+    for watching in &mut watchers {
+        watching.stop = None;
+    }
+    let until = Instant::now() + LAST;
+    while watchers.iter().any(|one| !one.thread.is_finished()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn read(data: &Path) -> Result<Vec<Listed>, StoreError> {
+    match Store::existing(data)? {
+        Some(store) => stacks::listed(&store),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Ends the watchers of stacks that are gone or changed, and starts those that are missing.
+fn keep<M>(watchers: &mut Vec<Watching<M>>, sites: &[Arc<Site<M>>])
+where
+    M: Machine + Send + Sync + 'static,
+{
+    for watching in watchers.iter_mut() {
+        if !sites.iter().any(|site| Arc::ptr_eq(site, &watching.site)) {
+            watching.stop = None;
+        }
+    }
+    // One that still runs keeps its place: it holds the lock of its stack until it ends.
+    watchers.retain(|watching| !watching.thread.is_finished());
+    for site in sites {
+        let wanted = site
+            .ready
+            .as_ref()
+            .is_ok_and(|ready| ready.stack.settings.watch.is_some());
+        if !wanted || watchers.iter().any(|one| one.site.number == site.number) {
+            continue;
+        }
+        let (stop, stopped) = mpsc::channel();
+        let theirs = site.clone();
+        let thread = std::thread::Builder::new()
+            .name(format!("watch {}", site.number))
+            .spawn(move || watch_one(&theirs, &stopped));
+        match thread {
+            Ok(thread) => watchers.push(Watching {
+                site: site.clone(),
+                stop: Some(stop),
+                thread,
+            }),
+            Err(error) => note(site, Some(&format!("cannot start watching: {error}"))),
+        }
+    }
+}
+
+/// Watches a stack until told to stop. What goes wrong is tried again later.
+fn watch_one<M: Machine>(site: &Site<M>, stopped: &mpsc::Receiver<()>) {
+    loop {
+        // A panic ends this try only. The hook writes where it was.
+        let why = catch_unwind(AssertUnwindSafe(|| look_until(site, stopped)))
+            .unwrap_or_else(|_| Some("watching broke off".to_owned()));
+        let Some(why) = why else { return };
+        note(site, Some(&why));
+        if !matches!(stopped.recv_timeout(RETRY), Err(RecvTimeoutError::Timeout)) {
+            return;
+        }
+    }
+}
+
+/// Looks again and again. Gives nothing when told to stop, else why it cannot watch.
+fn look_until<M: Machine>(site: &Site<M>, stopped: &mpsc::Receiver<()>) -> Option<String> {
+    let ready = site.ready.as_ref().ok()?;
+    let every = ready.stack.settings.watch.as_ref()?.every.0;
+    let mut watcher = match Watcher::new(&ready.stack, &ready.machine) {
+        Ok(watcher) => watcher,
+        Err(error) => return Some(error.to_string()),
+    };
+    let _lock = match lock::hold(
+        &ready.stack,
+        &watch::lock_file(&ready.stack),
+        "another orcargo watches this environment already",
+    ) {
+        Ok(lock) => lock,
+        Err(error) => return Some(error.to_string()),
+    };
+    note(site, None);
+    loop {
+        for line in watcher.look() {
+            log(&format!(
+                "{} {} {}: {line}",
+                site.number, site.name, site.environment
+            ));
+        }
+        if !matches!(stopped.recv_timeout(every), Err(RecvTimeoutError::Timeout)) {
+            return None;
+        }
+    }
+}
+
+/// Keeps why a stack is not watched, for the page, and says it once.
+fn note<M>(site: &Site<M>, why: Option<&str>) {
+    let why = why.map(ProgramText::from);
+    let mut trouble = site.trouble.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(why) = why.as_ref().filter(|why| trouble.as_ref() != Some(why)) {
+        let Number(number) = site.number;
+        log(&format!(
+            "{number} {} {}: not watched: {why}",
+            site.name, site.environment
+        ));
+    }
+    *trouble = why;
+}
+
+/// A log that is gone must not stop the alerts.
+fn log(line: &str) {
+    drop(writeln!(std::io::stdout(), "{line}"));
+}

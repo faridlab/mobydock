@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::asker::Asker;
 use crate::config::Stack;
 use crate::machine::Machine;
+use crate::text::ProgramText;
 use crate::time::utc;
 use crate::version::Version;
 
@@ -61,6 +63,9 @@ pub enum Event {
         first: u64,
         /// The moment before the database could change, when an earlier, unfinished attempt came that far.
         before: Option<u64>,
+        /// Who asked for it; absent in what an older Orcargo wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Asker>,
     },
     /// The next step can change the database.
     DatabaseTouched {
@@ -98,7 +103,10 @@ pub struct Attempt {
     /// How it ended; absent when it was interrupted.
     pub ending: Option<Ending>,
     /// What went wrong.
-    pub message: String,
+    pub message: ProgramText,
+    /// Who asked for it; absent when that was not written down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Asker>,
 }
 
 impl Attempt {
@@ -178,6 +186,7 @@ impl History {
                     to,
                     first,
                     before,
+                    by,
                 } => {
                     attempts.push(Attempt {
                         kind,
@@ -188,7 +197,8 @@ impl History {
                         before,
                         finished: None,
                         ending: None,
-                        message: String::new(),
+                        message: ProgramText::default(),
+                        by,
                     });
                 }
                 Event::DatabaseTouched { time } => {
@@ -204,7 +214,7 @@ impl History {
                     if let Some(last) = attempts.last_mut() {
                         last.finished = Some(time);
                         last.ending = Some(ending);
-                        last.message = message;
+                        last.message = message.into();
                     }
                 }
             }
