@@ -1,0 +1,46 @@
+name: orcargo-demo
+
+services:
+  db:
+    image: postgres:16.14-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_DB: demo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, so the temporary server of the first start does not count.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, demo, -d, demo]
+      interval: 1s
+      retries: 60
+
+  app:
+    # The tag is the version, which Orcargo reads and writes in `.env`.
+    image: ${DEMO_IMAGE:-orcargo-demo-app}:${APP_VERSION:?}
+    build:
+      context: ./app
+      args:
+        APP_VERSION: ${APP_VERSION}
+      labels:
+        orcargo.demo: ${COMPOSE_PROJECT_NAME:-orcargo-demo}
+    init: true
+    environment:
+      PGHOST: db
+      PGUSER: demo
+      PGDATABASE: demo
+      PGPASSWORD: ${DB_PASSWORD}
+    # The base image declares a data folder; the application keeps nothing there.
+    tmpfs:
+      - /var/lib/postgresql/data
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:18737:8080
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/health"]
+      interval: 2s
+
+volumes:
+  database:
