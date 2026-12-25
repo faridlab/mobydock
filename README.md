@@ -36,7 +36,17 @@ A `?` means Mobydock could not tell. It never shows that as good.
 
 ## Install
 
-There is no download yet. With [Rust](https://rustup.rs) 1.99 or newer:
+For Linux, on a server (`aarch64` in place of `x86_64` for ARM):
+
+```sh
+base=https://github.com/faridlab/mobydock/releases/latest/download
+file=mobydock-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO "$base/$file" && curl -fsSL "$base/SHA256SUMS" | sha256sum -c --ignore-missing &&
+  tar -xzf "$file" && sudo install mobydock /usr/local/bin/
+```
+
+The program inside runs on any Linux of that processor. On a Mac, or to build it yourself, with
+[Rust](https://rustup.rs) 1.99 or newer:
 
 ```sh
 cargo install --git https://github.com/faridlab/mobydock
@@ -179,7 +189,8 @@ It looks at the server, says what it will do, and asks. Then:
 - **Prepare the server first:** Docker, SSH with a key, the firewall, DNS, and `docker login` for a private registry. The user needs
   to write in `folder` and to use Docker. Images come from your registry; Mobydock does not build or send them.
 - **`--program` sends Mobydock itself,** to `.mobydock/` on the server. It must be built for the server; without it, the server needs
-  `mobydock` on its `PATH`. For Linux on x86-64: `cargo build --release --target x86_64-unknown-linux-musl`.
+  `mobydock` on its `PATH`. Take it from the [releases](https://github.com/faridlab/mobydock/releases) and unpack it; `--program` wants the
+  program, not the `.tar.gz`.
 - **`install` never runs on a stack that exists:** a container, a volume or an earlier update stops it. Only a first start that
   failed can be tried again.
 - **The new files are there before the update starts.** When it fails early, the old version starts again with the new
