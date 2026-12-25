@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mobydock::config::{self, Stack};
-use mobydock::machine::{Machine, Output, RunError};
-use mobydock::report::{Outcome, Report};
-use mobydock::{check, status};
+use orcargo::config::{self, Stack};
+use orcargo::machine::{Machine, Output, RunError};
+use orcargo::report::{Outcome, Report};
+use orcargo::{check, status};
 
 const NOW: u64 = 1_800_000_000;
 
@@ -127,7 +127,7 @@ fn machine(first: Vec<(&'static str, Output)>, ps: &[String]) -> Fake {
 
 fn stack() -> Stack {
     let folder =
-        std::env::temp_dir().join(format!("mobydock-test-{:?}", std::thread::current().id()));
+        std::env::temp_dir().join(format!("orcargo-test-{:?}", std::thread::current().id()));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(config::FILE_NAME);
     std::fs::write(

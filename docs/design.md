@@ -1,11 +1,11 @@
-# Design: Mobydock, a small hosting panel with a safe update
+# Design: Orcargo, a small hosting panel with a safe update
 
 - **Status:** Accepted on 2026-12-25. Stages 0 to 4 and `deploy` are built. What comes next: [roadmap.md](roadmap.md).
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
 
-Mobydock is one program that turns a server or a laptop with Docker into a small hosting panel: it puts apps online from an
+Orcargo is one program that turns a server or a laptop with Docker into a small hosting panel: it puts apps online from an
 image, a Compose file, a ready-made app or a Git repository, and gives every one of them an update that is checked, backed
 up, written down and honest about failure.
 
@@ -17,12 +17,13 @@ Today it checks, runs and updates stacks that already exist. The [roadmap](roadm
 |---|---|
 | The repository is emptied and gets this new purpose | The 2021 toolbox (MariaDB, MongoDB, admin tools) goes; its history stays |
 | It is a hosting panel, like Gocker | Decided on 2026-12-25. It will build images, connect to Git and offer ready-made apps. The safe update stays, for every app |
-| It may set up and configure Caddy | One container for the machine. Mobydock writes its configuration and never carries traffic itself |
+| It may set up and configure Caddy | One container for the machine. Orcargo writes its configuration and never carries traffic itself |
 | It connects with Metaphor, and other people can use it for free | It must run without Metaphor and know nothing about our products |
 | It watches production servers | Health, disk, memory, backups, certificates |
 | It also helps on a laptop | Preparing a deployment, and daily development |
 | The web page is built on `backbone-webapp` | The same React base as our other admin apps. The full copy in `webapp/` stays; the panel will use its sign-in, shell, menu, lists and forms |
-| The name stays for now | See "The name" under Risks |
+| The name is Orcargo | Decided on 2026-12-25; it was Mobydock, and nothing of the old name is supported: nobody used it in production. "Moby Dock" is the whale of Docker, and a search for it finds only that. Orca and cargo: the logo is never a whale like Docker's |
+| The licence is Apache 2.0 | It was MIT until 0.3.0. It also covers patents, as companies ask for |
 | The first alerts go to Telegram | Email comes second |
 
 ## Why build it
@@ -34,10 +35,10 @@ rolls out over SSH, but it does not do stop, back up, migrate, start.
 ## What it is not
 
 - **Not a proxy of its own.** It will set up one Caddy container for the machine and write its configuration. Visitors never
-  pass through Mobydock.
+  pass through Orcargo.
 - **Not a backup format.** It runs the backup and restore commands of an app; later it also decides when, and proves that they work.
-- **Not a second Docker.** An app is a Compose file, an env file and `mobydock.yaml` in a folder. They work without the panel.
-- **Not a cluster.** One Mobydock looks after one machine. A panel may later show several; each keeps its own rules.
+- **Not a second Docker.** An app is a Compose file, an env file and `orcargo.yaml` in a folder. They work without the panel.
+- **Not a cluster.** One Orcargo looks after one machine. A panel may later show several; each keeps its own rules.
 - **Not for strangers.** Apps of one panel can reach each other. Do not run apps of people who must not.
 
 It becomes a hosting panel, as Coolify, Dokploy and Gocker (<https://github.com/boracomet/gocker>) are. We take ideas from
@@ -47,29 +48,29 @@ their documentation, never code. We read them; we did not run them.
 
 | Command | What it does | Changes anything? | Stage |
 |---|---|---|---|
-| `mobydock check` | Is this machine and its settings ready? Tools, disk, memory, ports, missing settings, a valid Compose file | No | 1 |
-| `mobydock status` | Version, state and health of every service, disk, last backup | No | 1 |
-| `mobydock update <version>` | Runs the update steps in order and stops at the first failure | Yes | 2 |
-| `mobydock rollback` | Goes back to the previous version | Yes | 2 |
-| `mobydock install <version>` | The first start on a new server | Yes | 2 |
-| `mobydock deploy <version>` | From a laptop: sends the files of a version, and installs or updates on the server | Yes | 2 |
-| `mobydock history` | Which version ran when, and how each update ended | No | 2 |
-| `mobydock watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
-| `mobydock web` | The same in a browser, with start, stop, restart, logs, update and rollback | Yes | 4 |
+| `orcargo check` | Is this machine and its settings ready? Tools, disk, memory, ports, missing settings, a valid Compose file | No | 1 |
+| `orcargo status` | Version, state and health of every service, disk, last backup | No | 1 |
+| `orcargo update <version>` | Runs the update steps in order and stops at the first failure | Yes | 2 |
+| `orcargo rollback` | Goes back to the previous version | Yes | 2 |
+| `orcargo install <version>` | The first start on a new server | Yes | 2 |
+| `orcargo deploy <version>` | From a laptop: sends the files of a version, and installs or updates on the server | Yes | 2 |
+| `orcargo history` | Which version ran when, and how each update ended | No | 2 |
+| `orcargo watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
+| `orcargo web` | The same in a browser, with start, stop, restart, logs, update and rollback | Yes | 4 |
 
 Every reading command also has `--json`, and exits with code 1 when something must be fixed. The web page and Metaphor
 use those same answers, so there is one source of truth.
 
-The README shows an example. Mobydock always says what it could **not** check: "unknown" is never shown as "healthy".
+The README shows an example. Orcargo always says what it could **not** check: "unknown" is never shown as "healthy".
 
 ## The settings file
 
-One `mobydock.yaml` beside the Compose file; the README lists what it holds today. The tool is generic, so everything
+One `orcargo.yaml` beside the Compose file; the README lists what it holds today. The tool is generic, so everything
 about a product lives there, per environment: a laptop and a server are rarely checked the same way.
 
 The update steps come in three parts, because what may happen after a failure depends on the part.
 
-`metaphor.deploy.yaml` stays. It says how an image gets from the laptop to the registry and the server. `mobydock.yaml`
+`metaphor.deploy.yaml` stays. It says how an image gets from the laptop to the registry and the server. `orcargo.yaml`
 says how the server checks and updates itself. The web page can never edit it.
 
 ## How an update works
@@ -84,16 +85,16 @@ says how the server checks and updates itself. The web page can never edit it.
 
 What happens on a failure depends on **where** it fails:
 
-| Fails at | Database | Mobydock does |
+| Fails at | Database | Orcargo does |
 |---|---|---|
 | Check or image download | Unchanged | Nothing was stopped; the old version still runs |
 | Stop or backup | Unchanged | Starts the old version again by itself |
 | Migration | May be partly changed | Keeps the app stopped, shows the error and the choices |
 | Start or health check | Changed | Shows the choices; does not go back by itself |
-| Mobydock itself is stopped | Depends | `status` says so; run the update again, or go back |
+| Orcargo itself is stopped | Depends | `status` says so; run the update again, or go back |
 
 **Going back changes the code, not the data.** After a migration, the old code may not work with the new tables. Putting
-the database back as well loses every order placed since the backup. So Mobydock explains this and asks; it never decides
+the database back as well loses every order placed since the backup. So Orcargo explains this and asks; it never decides
 it alone.
 
 This does not remove the downtime. Where old and new code must not use the same database at once, the application still
@@ -101,7 +102,7 @@ stops during an update. What improves is that no step is forgotten and a failure
 
 ## From a laptop
 
-`deploy` only brings files and starts the Mobydock on the server; every rule about updates stays in one place, there.
+`deploy` only brings files and starts the Orcargo on the server; every rule about updates stays in one place, there.
 
 - **The work does not hang on the connection.** It runs in its own session and writes a log; the laptop only reads that log.
 - **Files come from a git tag,** so what runs has a name, and secrets that git ignores cannot go along by accident.
@@ -112,7 +113,7 @@ stops during an update. What improves is that no step is forgotten and a failure
 
 ## Watching production
 
-Mobydock alerts when a service stops, restarts repeatedly or becomes unhealthy; when the disk is nearly full; when the
+Orcargo alerts when a service stops, restarts repeatedly or becomes unhealthy; when the disk is nearly full; when the
 last backup is too old; and when a certificate is about to expire. It sends one message when a problem starts and one when
 it ends, not one every minute.
 
@@ -127,8 +128,8 @@ product supplies, because restoring is different for each one.
 
 ## On a laptop
 
-- `mobydock status --env dev`: which services run and which are unhealthy.
-- `mobydock check --env production`: compares the production settings file with its example before a deployment, and names
+- `orcargo status --env dev`: which services run and which are unhealthy.
+- `orcargo check --env production`: compares the production settings file with its example before a deployment, and names
   missing settings without printing any value.
 - A practice update on a local copy of the production stack, with the same command the server uses.
 
@@ -136,10 +137,10 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
 
 ## How it connects with Metaphor
 
-- `metaphor mobydock <command>` passes the command to the `mobydock` program, from the workspace root or any
+- `metaphor orcargo <command>` passes the command to the `orcargo` program, from the workspace root or any
   folder in it. It is in `metaphor-cli` after 0.18.0. `metaphor` itself exits 1 for every failure; a script that needs
-  the exit codes calls `mobydock`.
-- `metaphor deploy push` builds and pushes images; `mobydock deploy` starts them. A release can run one after the other.
+  the exit codes calls `orcargo`.
+- `metaphor deploy push` builds and pushes images; `orcargo deploy` starts them. A release can run one after the other.
 - Without Metaphor, people download one file and run it.
 
 ## How it is built
@@ -155,7 +156,7 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
 
 [`backbone-framework`](https://github.com/faridlab/backbone-framework) is for backend services: an HTTP server, entities,
 PostgreSQL, sign-in, queues. It is public and on crates.io, so nothing prevents using it. But the commands run, print and
-stop; they have no server, entities or database, and Mobydock must keep working while the database it watches is down.
+stop; they have no server, entities or database, and Orcargo must keep working while the database it watches is down.
 Its smallest useful crate, `backbone-health`, answers "is this service itself healthy?", which is not the question here.
 
 Stage 3 needed none of it: `watch` is a loop without a server of its own, and systemd keeps its log and starts it again.
@@ -164,7 +165,7 @@ file. Accounts, or answering a network, would change that; then look again, crat
 
 | Crate | Possible use | Watch out |
 |---|---|---|
-| `backbone-health` | Mobydock's own health address | None known |
+| `backbone-health` | Orcargo's own health address | None known |
 | `backbone-observability` | Logs of `web` | Turn off the metrics and tracing it does not need |
 | `backbone-rate-limit` | Slows down guessing at sign-in | Use its in-memory store, not Redis |
 | `backbone-auth` | Accounts, once the page is reachable from a network | Check that it works without PostgreSQL |
@@ -176,7 +177,7 @@ file. Accounts, or answering a network, would change that; then look again, crat
 - **"The database may have changed" sticks.** After a failed migration, a second attempt that fails early must not start
   the old version by itself, and still remembers the last version that worked and the moment to go back to.
 - **The version lives in the env file only.** A variable of the same name in the shell would win over the file, so
-  Mobydock refuses to start then.
+  Orcargo refuses to start then.
 - **A step has no time limit.** Stopping a slow migration halfway does more harm than waiting.
 
 ## Safety rules
@@ -210,7 +211,7 @@ work: one page for the stacks of a machine, where a person sees a problem and do
 | see what is wrong | Services, machine, application; what is old or was not checked never looks good | `App.test.tsx`, `tests/panel.rs` |
 | find out why | The log of a service, followed and filtered | `a_log_is_in_order_and_without_secrets` |
 | get it working | Start, stop, restart; nothing starts while an update is unfinished | `nothing_starts_by_hand_while_an_update_is_unfinished` |
-| bring a new version | The same code as `mobydock update`, line by line, with its question | `an_update_asks_first_and_only_the_right_answer_counts` |
+| bring a new version | The same code as `orcargo update`, line by line, with its question | `an_update_asks_first_and_only_the_right_answer_counts` |
 | get out of a failed update | Go back, and choose what happens to the database | A walk on a throwaway stack |
 
 ### Rules the page keeps
@@ -223,7 +224,7 @@ work: one page for the stacks of a machine, where a person sees a problem and do
   refused. So is `localhost`: it can also mean `::1`, where another program may listen and would get the key.
 - **At most 32 requests at a time,** so that a program that only opens connections cannot take what a running update needs.
 - **No free command.** The page sends one of a few orders. A name must belong to the stack, a version must look like one, and the
-  steps come from `mobydock.yaml`, which the page cannot change.
+  steps come from `orcargo.yaml`, which the page cannot change.
 - **The page has no updater of its own.** `update` and `rollback` run the same code as in a terminal, under the same lock.
 - **A question belongs to one change.** An answer names both, so a late click cannot answer the next question.
 - **An old answer never looks good,** and no button works on top of one. After a change the stack is looked at again first.
@@ -232,10 +233,10 @@ work: one page for the stacks of a machine, where a person sees a problem and do
 
 ### How a change runs
 
-Every order of the page is a program of its own, `mobydock job`, which `web` starts in its own process group. So Ctrl-C, a closed
+Every order of the page is a program of its own, `orcargo job`, which `web` starts in its own process group. So Ctrl-C, a closed
 terminal or a crash ends the page and not a migration.
 
-- **One file for each change,** `.mobydock/<environment>/jobs/<number>.jsonl`, readable by its owner only: the start with its time,
+- **One file for each change,** `.orcargo/<environment>/jobs/<number>.jsonl`, readable by its owner only: the start with its time,
   every line shown, every question, and the end. `web` writes the start before the program exists, so nothing happens unseen.
 - **The program holds its file locked while it lives,** from the moment the file is made. A file without an end that nobody holds is a
   change that was interrupted. This needs no process numbers, which a system uses again.
@@ -253,14 +254,13 @@ Builds and backups will run the same way.
   no Node.
 - **`webapp/` is a copy of `backbone-webapp`,** decided by the owner on 2026-12-25. That base is private, so the copy came
   without its history, and without product names and the parts made for one product. Check the same when taking over a newer base.
-- **The page uses only the look of the base:** its colours, card and chips, from `webapp/src/mobydock/`. The base expects the
+- **The page uses only the look of the base:** its colours, card and chips, from `webapp/src/orcargo/`. The base expects the
   sign-in and list endpoints of a backbone service; nothing of that is in the built files.
 
 ## Risks
 
 | Risk | Answer |
 |---|---|
-| The tool delays the products that need it | Stage 4 can wait; written update steps keep working without Mobydock |
+| The tool delays the products that need it | Stage 4 can wait; written update steps keep working without Orcargo |
 | A bug in the updater harms a real server | Practise every failure on a local copy first; a backup always comes before a migration |
 | The panel grows faster than its safety | Every new way to change an app goes through the file of the change, the lock and the history |
-| The name | Docker calls its whale "Moby Dock", and its [trademark guidelines](https://www.docker.com/legal/trademark-guidelines/) protect the whale design. We found no rule about the name alone. Never use a whale as the logo, and decide again before promoting the tool |

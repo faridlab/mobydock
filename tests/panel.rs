@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mobydock::config::{self, Stack};
-use mobydock::job;
-use mobydock::machine::{Machine, Output, RunError};
-use mobydock::panel::{Ask, Launch, Panel, Refusal};
+use orcargo::config::{self, Stack};
+use orcargo::job;
+use orcargo::machine::{Machine, Output, RunError};
+use orcargo::panel::{Ask, Launch, Panel, Refusal};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -145,7 +145,7 @@ impl Machine for Shared {
 
 fn stack(name: &str) -> Stack {
     let folder: PathBuf =
-        std::env::temp_dir().join(format!("mobydock-panel-{}-{name}", std::process::id()));
+        std::env::temp_dir().join(format!("orcargo-panel-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(config::FILE_NAME);
     std::fs::write(
@@ -168,7 +168,7 @@ environments:
     config::load(&path, None).unwrap()
 }
 
-/// Carries out an order as `mobydock job` does, in a thread in the place of a program.
+/// Carries out an order as `orcargo job` does, in a thread in the place of a program.
 fn launch(name: &str, docker: &Arc<Docker>) -> Launch {
     let (name, docker) = (name.to_owned(), docker.clone());
     Box::new(move |_, number, order, file| {

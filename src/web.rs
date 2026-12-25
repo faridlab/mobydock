@@ -1,4 +1,4 @@
-//! `mobydock web`: the stacks of this machine as a page in a browser.
+//! `orcargo web`: the stacks of this machine as a page in a browser.
 //!
 //! Who can use this page can start and stop everything in it, so it answers on this machine only,
 //! only to a page that this machine itself served, and only with the key.
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn the_key_stays_the_same_and_belongs_to_one_person() {
         use std::os::unix::fs::PermissionsExt as _;
-        let folder = std::env::temp_dir().join(format!("mobydock-key-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("orcargo-key-{}", std::process::id()));
         let path = folder.join("web.key");
         drop(std::fs::remove_dir_all(&folder));
         let first = Key::of(&path).unwrap().link(1);

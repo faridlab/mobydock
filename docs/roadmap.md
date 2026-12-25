@@ -1,6 +1,6 @@
 # Roadmap
 
-- **Status:** The owner decided on 2026-12-25 that Mobydock becomes a hosting panel. The pieces and their order are a proposal,
+- **Status:** The owner decided on 2026-12-25 that Orcargo becomes a hosting panel. The pieces and their order are a proposal,
   and the open questions are at the end.
 - Each milestone is a release that is useful alone. Each numbered piece is one pull request, with its own proof.
 - The word after a piece is its **lane**. Pieces of one milestone in different lanes can be built at the same time.
@@ -21,7 +21,7 @@
 A small hosting panel for your own server. It puts apps online from an image, a Compose file, a ready-made app or your Git
 repository, with addresses and certificates, as one program that needs nothing but Docker.
 
-What makes it different: **every app gets an update you do not have to be afraid of.** Mobydock makes sure of a backup, writes
+What makes it different: **every app gets an update you do not have to be afraid of.** Orcargo makes sure of a backup, writes
 each step down before it does it, says after a failure exactly where you are, never decides about your database, and never
 shows a secret. An app is plain files that also work without the panel.
 
@@ -30,42 +30,43 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 ## 0.3.0: the page acts
 
 - [x] **1.1** Start, stop, restart, logs, check, update and rollback from the page, behind a key. `page` `server`
-- [x] **1.2** A change goes on when `mobydock web` stops. Each change is a program of its own, with a file
-  `.mobydock/<env>/jobs/<n>.jsonl` that holds its start, lines, questions and end. `core`
+- [x] **1.2** A change goes on when `orcargo web` stops. Each change is a program of its own, with a file
+  `.orcargo/<env>/jobs/<n>.jsonl` that holds its start, lines, questions and end. `core`
   *Proof:* stop `web` during a migration, start it again, and the page shows the change and its end.
 - [x] **1.3** Start, stop and restart are written down before they happen, and shown with the updates. `core`
   *Proof:* a machine that fails right after the writing leaves an entry that says "interrupted".
-- [x] **1.4** An environment for each stack: `mobydock web ./shop:production ./blog:dev`. `server`
+- [x] **1.4** An environment for each stack: `orcargo web ./shop:production ./blog:dev`. `server`
 
-## 0.4.0: try it in five minutes, and join in
+## 0.4.0: a new name, try it in five minutes, and join in
 
+- [x] **2.0** The new name and the Apache 2.0 licence. `core`
 - [ ] **2.1** CI runs `scripts/gate.sh` for every pull request, on Linux and macOS. `project`
   *Proof:* a hand-made change in `webapp/page/` fails.
 - [ ] **2.2** Releases built by CI as a draft, for Linux and Mac, with checksums and a proof of where they were built. `project`
 - [ ] **2.3** `brew install`, and an install script that checks the checksum. `project`
-- [ ] **2.4** `mobydock init` writes a first `mobydock.yaml` from what it sees in the Compose file. `core`
+- [ ] **2.4** `orcargo init` writes a first `orcargo.yaml` from what it sees in the Compose file. `core`
 - [ ] **2.5** A demo stack in `examples/`: an application, PostgreSQL, a migration, backup and restore. `project`
 - [ ] **2.6** CI runs the demo with real Docker, through every failure of an update. `project`
 - [ ] **2.7** `CONTRIBUTING.md`, `SECURITY.md`, a code of conduct, forms for issues and pull requests, first tasks. `project`
 - [ ] **2.8** Documentation pages; the README becomes short. `project`
-- [ ] **2.9** `mobydock config` checks the settings file alone, and editors get a schema for it. `core`
+- [ ] **2.9** `orcargo config` checks the settings file alone, and editors get a schema for it. `core`
 
 ## 0.5.0: a panel that runs by itself, with people
 
 - [ ] **3.1** A new web server inside (`axum`), with the same answers as before under `/api/v1`. It listens on this machine
-  only, and Mobydock holds no TLS code. `server`
+  only, and Orcargo holds no TLS code. `server`
   *Proof:* every test of the old server passes against the new one, the refused names and the request limit included.
 - [ ] **3.2** A data folder and one SQLite file for what the panel owns. An update never needs it. `store`
   *Proof:* an update and a rollback work with the database file removed.
-- [ ] **3.3** Stored secrets are sealed with a key file, or a passphrase in `MOBYDOCK_SECRET`. `store`
+- [ ] **3.3** Stored secrets are sealed with a key file, or a passphrase in `ORCARGO_SECRET`. `store`
   *Proof:* a test finds no secret as text in the database file.
-- [ ] **3.4** The list of stacks of this machine: `mobydock stacks add`. A folder that moved is shown, not dropped. `store`
-- [ ] **3.5** `mobydock serve`: the panel and the alerts for every stack in one program. One that hangs does not stop the
+- [ ] **3.4** The list of stacks of this machine: `orcargo stacks add`. A folder that moved is shown, not dropped. `store`
+- [ ] **3.5** `orcargo serve`: the panel and the alerts for every stack in one program. One that hangs does not stop the
   others. `server`
-- [ ] **3.6** `mobydock service install`: it starts with the machine, with systemd or launchd. `server`
+- [ ] **3.6** `orcargo service install`: it starts with the machine, with systemd or launchd. `server`
   *Proof:* restart the machine. The idle memory and processor use are measured and written in the README.
 - [ ] **3.7** The first start prints a link with a one-time code; it makes the owner's account. Sign-in with a password and an
-  authenticator app. `mobydock reset-password` helps who is locked out. `store`
+  authenticator app. `orcargo reset-password` helps who is locked out. `store`
   *Proof:* wrong passwords get slower answers; a session ends at sign-out, and when the password changes.
 - [ ] **3.8** Roles: owner, admin, operator, viewer. Keys for the terminal and for CI, each with a name, a role and an end. `store`
   *Proof:* one test tries every address with every role and every kind of key.
@@ -76,8 +77,8 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 
 ## 0.6.0: addresses
 
-- [ ] **4.1** Routes in `mobydock.yaml`; `check` reports a name that two stacks want. `core`
-- [ ] **4.2** On a laptop: `http://shop.localhost` for every stack, through one Caddy container that Mobydock sets up. A new
+- [ ] **4.1** Routes in `orcargo.yaml`; `check` reports a name that two stacks want. `core`
+- [ ] **4.2** On a laptop: `http://shop.localhost` for every stack, through one Caddy container that Orcargo sets up. A new
   configuration is checked before it is used, and the last good one is kept. `gateway`
   *Proof:* two stacks under names without ports; one stops and the other still answers; a broken route changes nothing.
 - [ ] **4.3** On a server: public names with certificates that renew themselves. The page says which DNS record is needed and
@@ -89,15 +90,15 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 
 ## 0.7.0: apps from an image, a Compose file, or the catalogue
 
-- [ ] **5.1** An app that Mobydock makes: a folder with a Compose file, an env file and `mobydock.yaml`, written from what the
+- [ ] **5.1** An app that Orcargo makes: a folder with a Compose file, an env file and `orcargo.yaml`, written from what the
   panel stores. It also runs by hand with `docker compose`. `core`
-  *Proof:* copy the folder to another machine and start it there without Mobydock.
+  *Proof:* copy the folder to another machine and start it there without Orcargo.
 - [ ] **5.2** A new app from an image, also from a private registry. `build`
-- [ ] **5.3** A new app from a pasted Compose file. Mobydock names what would reach outside its own containers, and asks. `build`
+- [ ] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
 - [ ] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
 - [ ] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
   *Proof:* a test finds the value in no answer, log, job file or activity line.
-- [ ] **5.6** `mobydock backup`: back up now, written down, under the same lock as an update. `core`
+- [ ] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
 - [ ] **5.7** The catalogue: PostgreSQL, MariaDB, Valkey, and a few apps. Each one comes with its backup and restore steps, and
   its passwords are made for it. `build`
   *Proof:* for each database: install, write a row, back up, update, go back with a restore, read the row.
@@ -109,7 +110,7 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 - [ ] **6.1** A build is a change like any other: its own program, a job file, a limit on memory and time. One build at a time
   on a small machine; a newer request takes the place of one that waits. `build`
   *Proof:* a build that takes all memory is stopped, and the apps that run go on.
-- [ ] **6.2** Build an app from a folder you send: `mobydock create blog .`, or a zip file in the browser. What `.gitignore`
+- [ ] **6.2** Build an app from a folder you send: `orcargo create blog .`, or a zip file in the browser. What `.gitignore`
   names and `.env` files are not sent. `build`
 - [ ] **6.3** Code from any Git server, with a deploy key or a token that may only read. Fetching runs in a small container,
   and the secret is never an argument of a program. `build`
@@ -118,8 +119,8 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
   version that does not become healthy never replaces the one that works. `core`
   *Proof:* the demo, with a build that fails, a migration that fails, and a version that never becomes healthy.
 - [ ] **6.5** Going back to one of the last five versions takes seconds; nothing is built again. `core`
-- [ ] **6.6** New commits go live by themselves: Mobydock asks the Git server every minute. This can be switched off. `build`
-- [ ] **6.7** A webhook that only says "look now". It is signed, and Mobydock then asks the Git server itself. `server`
+- [ ] **6.6** New commits go live by themselves: Orcargo asks the Git server every minute. This can be switched off. `build`
+- [ ] **6.7** A webhook that only says "look now". It is signed, and Orcargo then asks the Git server itself. `server`
   *Proof:* a request with a wrong signature, an old one sent again, and a very large one change nothing.
 - [ ] **6.8** Settings in the code: an optional file in the repository for build, start, port, health page and the "before"
   command. Secrets, limits and addresses are never read from it. `build`
@@ -133,7 +134,7 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 - [ ] **7.2** The list of moments you can go back to, in the terminal and on the page. `core`
 - [ ] **7.3** A restore drill into a spare place. `status` says how old the last proven restore is. `core`
   *Proof:* the demo restores into a second container, and a broken backup is reported.
-- [ ] **7.4** `mobydock restore`, outside a rollback. It backs up first, and the person types the name of the app. `core`
+- [ ] **7.4** `orcargo restore`, outside a rollback. It backs up first, and the person types the name of the app. `core`
   *Proof:* write a row, back up, write another, restore: the second row is gone, and the history says so.
 - [ ] **7.5** An encrypted copy of the backups in S3 storage, sent by a helper container. `build`
 - [ ] **7.6** A backup of the panel itself: its database, its key, the files of its apps. `store`
@@ -150,18 +151,18 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 
 ## 0.11.0: reach
 
-- [ ] **9.1** `mobydock open <server>` opens the tunnel and the panel. `server`
+- [ ] **9.1** `orcargo open <server>` opens the tunnel and the panel. `server`
 - [ ] **9.2** The panel under a public name: only by choice, through the gateway, on a name no app can take, with the second
   step of sign-in required for everybody. `gateway`
   *Proof:* a security review from outside before the release.
-- [ ] **9.3** `mobydock login <address>`: the terminal works with a panel elsewhere. A GitHub Action that publishes. `server`
-- [ ] **9.4** Several servers on one panel, each with its own Mobydock, over SSH. `server`
+- [ ] **9.3** `orcargo login <address>`: the terminal works with a panel elsewhere. A GitHub Action that publishes. `server`
+- [ ] **9.4** Several servers on one panel, each with its own Orcargo, over SSH. `server`
 - [ ] **9.5** `deploy` fetches the right program for the server and checks it. `core`
 - [ ] **9.6** The API is described and has a version. `project`
 
 ## 1.0.0: move, and promises
 
-- [ ] **10.1** `mobydock move`: an app with its data to another server. The old one stays, stopped. `core`
+- [ ] **10.1** `orcargo move`: an app with its data to another server. The old one stays, stopped. `core`
 - [ ] **10.2** Move the whole panel to another machine in one encrypted file. `store`
 - [ ] **10.3** The settings file, the API and the JSON are stable, and there is a way from every 0.x version. `project`
 - [ ] **10.4** An update, a failure and a rollback on a real server, written up with its numbers. `project`
@@ -178,11 +179,9 @@ each other; an AI assistant; and any command that removes data as a side effect 
 
 ## Open questions for the owner
 
-1. **The name,** before the project is promoted. See "Risks" in the [design](design.md).
-2. **Removing data:** may a person remove the volumes of an app from the panel, by typing its name, after a backup? The
+1. **Removing data:** may a person remove the volumes of an app from the panel, by typing its name, after a backup? The
    design says "never deletes a volume" today. Proposed: yes, as its own act, never as a side effect.
-3. **A terminal and a file browser in the page,** as the other panels have. Proposed: named tasks first (8.1); a terminal
+2. **A terminal and a file browser in the page,** as the other panels have. Proposed: named tasks first (8.1); a terminal
    later, for signed-in people only, never for keys.
-4. **Apps without a Dockerfile (6.9):** use an existing builder, or write our own for a few languages? Proposed: an existing
+3. **Apps without a Dockerfile (6.9):** use an existing builder, or write our own for a few languages? Proposed: an existing
    one, if it needs nothing on the server but Docker.
-5. **The licence:** MIT, or Apache-2.0 as the three neighbours use? Proposed: decide before the first outside contribution.

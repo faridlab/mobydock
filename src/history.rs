@@ -141,7 +141,7 @@ pub struct History {
 /// The folder where this tool keeps its own files of one environment.
 #[must_use]
 pub fn folder(stack: &Stack) -> PathBuf {
-    stack.folder.join(".mobydock").join(&stack.environment)
+    stack.folder.join(".orcargo").join(&stack.environment)
 }
 
 fn file(stack: &Stack) -> PathBuf {

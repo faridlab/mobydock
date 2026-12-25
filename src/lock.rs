@@ -40,7 +40,7 @@ pub fn change(stack: &Stack) -> Result<File, LockError> {
     hold(
         stack,
         &change_file(stack),
-        "another mobydock is changing this environment now",
+        "another orcargo is changing this environment now",
     )
 }
 
@@ -56,7 +56,7 @@ pub fn hold(stack: &Stack, path: &Path, busy: &'static str) -> Result<File, Lock
     let folder = history::folder(stack);
     std::fs::create_dir_all(&folder).map_err(at(&folder))?;
     // These files belong to one machine, not in a repository.
-    let ignore = stack.folder.join(".mobydock/.gitignore");
+    let ignore = stack.folder.join(".orcargo/.gitignore");
     if !ignore.exists() {
         std::fs::write(&ignore, "*\n").map_err(at(&ignore))?;
     }

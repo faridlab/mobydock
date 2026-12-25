@@ -1,4 +1,4 @@
-//! `mobydock install`, `update` and `rollback`: the only commands that change a stack.
+//! `orcargo install`, `update` and `rollback`: the only commands that change a stack.
 //!
 //! One rule decides everything after a failure: while the database cannot have changed, the old
 //! version starts again by itself; once it may have changed, only a person decides.
@@ -33,11 +33,11 @@ pub enum UpdateError {
     NoInstall,
     /// A first start would run on a stack that exists.
     #[error(
-        "this stack exists already ({0}); a first start could harm its data. Use `mobydock update`"
+        "this stack exists already ({0}); a first start could harm its data. Use `orcargo update`"
     )]
     Exists(String),
     /// An update needs something that runs.
-    #[error("nothing was ever started here under this project name. If the stack ran from another folder, give it the name it had there (COMPOSE_PROJECT_NAME in the env file); a first start would open it empty. Only for a new stack: `mobydock install`, or `mobydock deploy --first`")]
+    #[error("nothing was ever started here under this project name. If the stack ran from another folder, give it the name it had there (COMPOSE_PROJECT_NAME in the env file); a first start would open it empty. Only for a new stack: `orcargo install`, or `orcargo deploy --first`")]
     Nothing,
     /// The version cannot be used or found.
     #[error(transparent)]
@@ -170,9 +170,9 @@ impl<'a> Change<'a> {
             let result = self.machine.step(
                 line,
                 &[
-                    ("MOBYDOCK_VERSION", &version),
-                    ("MOBYDOCK_UPDATE", &update),
-                    ("MOBYDOCK_BEFORE", &before),
+                    ("ORCARGO_VERSION", &version),
+                    ("ORCARGO_UPDATE", &update),
+                    ("ORCARGO_BEFORE", &before),
                 ],
                 &mut |text| {
                     let text = probe::clean(settings, text);
@@ -332,7 +332,7 @@ pub fn update(
     if stack.settings.backup.is_none() && !steps.migrate.is_empty() {
         change
             .person
-            .show("No `backup` is set, so Mobydock cannot check that a backup is made before the migration.");
+            .show("No `backup` is set, so Orcargo cannot check that a backup is made before the migration.");
     }
     if change.before.is_some() {
         change.person.show(
@@ -496,7 +496,7 @@ fn restore(
             let message = format!("{reason}; then {from} did not start again: {second}");
             change.finish(Ending::Failed, &message)?;
             Ok(UpdateError::Failed(format!(
-                "{message}\n\nThe database was not changed. Fix the cause, then run `mobydock rollback` to start {from}."
+                "{message}\n\nThe database was not changed. Fix the cause, then run `orcargo rollback` to start {from}."
             )))
         }
     }
@@ -508,10 +508,10 @@ fn stuck(change: &Change, from: &Version, reason: &str) -> Result<UpdateError, H
     let moment = change.before.map(utc).unwrap_or_default();
     Ok(UpdateError::Failed(format!(
         "{reason}\n\n\
-         The database may have changed, so Mobydock does not go back by itself. Choose:\n  \
+         The database may have changed, so Orcargo does not go back by itself. Choose:\n  \
          1. Fix the cause and run the update again, to this version or a newer one.\n  \
-         2. mobydock rollback --database keep      {from} starts on the database as it is now.\n  \
-         3. mobydock rollback --database restore   The database goes back to {moment} first;\n     \
+         2. orcargo rollback --database keep      {from} starts on the database as it is now.\n  \
+         3. orcargo rollback --database restore   The database goes back to {moment} first;\n     \
          everything written since then is lost."
     )))
 }
@@ -545,7 +545,7 @@ pub fn rollback(
         }
         (Kind::Rollback, Some(Ending::Succeeded)) => {
             return Err(nothing(&format!(
-                "the last change already went back to {}; use `mobydock update <version>` for another one",
+                "the last change already went back to {}; use `orcargo update <version>` for another one",
                 last.to
             )));
         }
@@ -569,7 +569,7 @@ pub fn rollback(
     let database = match (last.before.is_some(), database) {
         (false, Some(Database::Restore)) => {
             return Err(nothing(
-                "the update never reached the database, so there is nothing to put back; run `mobydock rollback`",
+                "the update never reached the database, so there is nothing to put back; run `orcargo rollback`",
             ));
         }
         (false, _) => Database::Keep,
@@ -577,9 +577,9 @@ pub fn rollback(
         (true, None) => {
             return Err(UpdateError::Failed(format!(
                 "The update may have changed the database, and going back changes the code, not the data. Choose:\n  \
-                 mobydock rollback --database keep      {to} starts on the database as it is now.\n                                         \
+                 orcargo rollback --database keep      {to} starts on the database as it is now.\n                                         \
                  Only when {to} can work with it, or after you put the database back yourself.\n  \
-                 mobydock rollback --database restore   The database goes back to {moment} first;\n                                         \
+                 orcargo rollback --database restore   The database goes back to {moment} first;\n                                         \
                  everything written since then is lost."
             )));
         }
@@ -589,7 +589,7 @@ pub fn rollback(
         if restore.is_empty() {
             return Err(nothing(&format!(
                 "no `rollback.restore_database` steps are set; put the database back to {moment} by hand, \
-                 then run `mobydock rollback --database keep`"
+                 then run `orcargo rollback --database keep`"
             )));
         }
         format!("Everything written to the database since {moment} will be LOST. Go on?")
@@ -623,7 +623,7 @@ pub fn rollback(
     if let Err(reason) = result {
         change.finish(Ending::Failed, &reason)?;
         return Err(UpdateError::Failed(format!(
-            "{reason}\n\nGoing back did not finish. Fix the cause and run `mobydock rollback` again."
+            "{reason}\n\nGoing back did not finish. Fix the cause and run `orcargo rollback` again."
         )));
     }
     change.finish(Ending::Succeeded, "")?;

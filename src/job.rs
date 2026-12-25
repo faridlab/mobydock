@@ -43,12 +43,12 @@ pub enum Order {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChangeOrder {
-    /// `mobydock update`.
+    /// `orcargo update`.
     Update {
         /// To which one.
         version: Version,
     },
-    /// `mobydock rollback`.
+    /// `orcargo rollback`.
     Rollback {
         /// What happens to a database that may have changed.
         database: Option<Choice>,
@@ -253,7 +253,7 @@ impl Jobs {
             .split_inclusive('\n')
             .filter(|line| line.ends_with('\n'))
         {
-            // A newer Mobydock may write something this one does not know.
+            // A newer Orcargo may write something this one does not know.
             let Ok(event) = serde_json::from_str(line) else {
                 continue;
             };
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn keeps_the_last_ones_and_knows_what_was_interrupted() {
-        let folder = std::env::temp_dir().join(format!("mobydock-jobs-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("orcargo-jobs-{}", std::process::id()));
         drop(std::fs::remove_dir_all(&folder));
         let jobs = Jobs {
             folder: folder.clone(),

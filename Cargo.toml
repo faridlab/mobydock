@@ -1,11 +1,11 @@
 [package]
-name = "mobydock"
+name = "orcargo"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.99"
 description = "Checks, runs and safely updates Docker Compose stacks, on a server or a laptop"
-license = "MIT"
-repository = "https://github.com/faridlab/mobydock"
+license = "Apache-2.0"
+repository = "https://github.com/faridlab/orcargo"
 readme = "README.md"
 publish = false
 

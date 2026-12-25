@@ -5,6 +5,11 @@ break something, and says so here.
 
 ## [Unreleased]
 
+- **Breaking:** Mobydock is now called **Orcargo**, and nothing of the old name works any more. Rename `mobydock.yaml` to `orcargo.yaml`,
+  the folder `.mobydock` (the history) to `.orcargo`, and `MOBYDOCK_` to `ORCARGO_` in your steps. Do it while no update runs. The page
+  makes a new key.
+- The licence is now Apache 2.0.
+
 ## [0.3.0] - 2026-12-25
 
 - `web` now does things: start, stop and restart a service or the stack, read and follow logs, open a port, check, update and go

@@ -5,7 +5,7 @@ import s from "./page.module.css";
 import { StackView } from "./StackView";
 import { useLook } from "./useLook";
 
-/** Every stack this Mobydock serves, one at a time. */
+/** Every stack this Orcargo serves, one at a time. */
 export function App() {
   const stacks = useLook(api.stacks, null);
   const [chosen, setChosen] = useState(0);
@@ -16,7 +16,7 @@ export function App() {
   return (
     <main className={s.page}>
       <header className={s.head}>
-        <h1 className={s.title}>Mobydock</h1>
+        <h1 className={s.title}>Orcargo</h1>
         <nav className={s.tabs} aria-label="Stacks">
           {all.map((one, number) => (
             <button
@@ -56,9 +56,9 @@ function KeyPage({ onKey }: { onKey: () => void }) {
   return (
     <main className={s.page}>
       <form className={s.keyForm} onSubmit={submit}>
-        <h1 className={s.title}>Mobydock</h1>
+        <h1 className={s.title}>Orcargo</h1>
         <p>
-          Open the link that <code>mobydock web</code> shows in its terminal, or paste the link or
+          Open the link that <code>orcargo web</code> shows in its terminal, or paste the link or
           its key here. This browser remembers it.
         </p>
         <label className={s.field}>
@@ -75,7 +75,7 @@ function KeyPage({ onKey }: { onKey: () => void }) {
           Open
         </button>
         <p className={s.quiet}>
-          The key is in <code>~/.config/mobydock/web.key</code> on the machine where Mobydock runs.
+          The key is in <code>~/.config/orcargo/web.key</code> on the machine where Orcargo runs.
         </p>
       </form>
     </main>

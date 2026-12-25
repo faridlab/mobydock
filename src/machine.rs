@@ -282,7 +282,7 @@ impl Machine for Local {
         let path = path.canonicalize()?;
         let old = std::fs::metadata(&path)?;
         let mut name = path.file_name().unwrap_or_default().to_owned();
-        name.push(".mobydock-new");
+        name.push(".orcargo-new");
         let new = path.with_file_name(name);
         // A file left by a crash could have other rights; start clean.
         match std::fs::remove_file(&new) {
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn sees_whether_a_file_is_locked() {
-        let path = std::env::temp_dir().join(format!("mobydock-lock-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("orcargo-lock-{}", std::process::id()));
         let machine = Local::new(std::env::temp_dir());
         assert!(!machine.locked(&path));
         let file = std::fs::File::create(&path).unwrap();
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn replacing_keeps_the_rights_and_the_link() {
         use std::os::unix::fs::PermissionsExt as _;
-        let folder = std::env::temp_dir().join(format!("mobydock-replace-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("orcargo-replace-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (file, link) = (folder.join("real"), folder.join("link"));
         std::fs::write(&file, "old").unwrap();

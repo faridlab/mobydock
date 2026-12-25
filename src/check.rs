@@ -1,4 +1,4 @@
-//! `mobydock check`: is this machine ready for the stack? It changes nothing.
+//! `orcargo check`: is this machine ready for the stack? It changes nothing.
 
 use crate::compose::{self, Container, Port, Project};
 use crate::config::Stack;

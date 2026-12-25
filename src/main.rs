@@ -1,4 +1,4 @@
-//! The `mobydock` command.
+//! The `orcargo` command.
 
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::os::fd::AsFd as _;
@@ -9,16 +9,16 @@ use std::process::{ExitCode, Stdio};
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mobydock::config::Stack;
-use mobydock::deploy::{DeployError, Plan, Server};
-use mobydock::history::{self, History};
-use mobydock::machine::{Local, Machine as _};
-use mobydock::panel::{Launch, Panel};
-use mobydock::report::{Outcome, Report};
-use mobydock::update::{self, Database, Person, UpdateError};
-use mobydock::version::Version;
-use mobydock::watch::Watcher;
-use mobydock::{check, config, job, lock, status, web};
+use orcargo::config::Stack;
+use orcargo::deploy::{DeployError, Plan, Server};
+use orcargo::history::{self, History};
+use orcargo::machine::{Local, Machine as _};
+use orcargo::panel::{Launch, Panel};
+use orcargo::report::{Outcome, Report};
+use orcargo::update::{self, Database, Person, UpdateError};
+use orcargo::version::Version;
+use orcargo::watch::Watcher;
+use orcargo::{check, config, job, lock, status, web};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -72,7 +72,7 @@ enum Command {
         /// This is a new server: the first start
         #[arg(long)]
         first: bool,
-        /// Send this mobydock too; it must be built for the server
+        /// Send this orcargo too; it must be built for the server
         #[arg(long)]
         program: Option<PathBuf>,
         /// Only show what the server is doing, or did last
@@ -94,7 +94,7 @@ enum Command {
     },
     /// A page in a browser on this machine: see, start, stop, update and read the logs of stacks
     Web {
-        /// The folders with a `mobydock.yaml`, one for each stack, such as `shop` or `shop:production`; found by itself
+        /// The folders with an `orcargo.yaml`, one for each stack, such as `shop` or `shop:production`; found by itself
         /// when left out
         stacks: Vec<PathBuf>,
         /// The environment for the stacks that name none; needed when a settings file has more than one
@@ -203,7 +203,7 @@ fn change(
     if machine.has_variable("SSH_CONNECTION")
         && !machine.has_variable("TMUX")
         && !machine.has_variable("STY")
-        && !machine.has_variable("MOBYDOCK_DETACHED")
+        && !machine.has_variable("ORCARGO_DETACHED")
     {
         terminal.show("This runs over SSH: a lost connection stops it halfway. Better run it inside tmux or screen.");
     }
@@ -214,7 +214,7 @@ fn change(
         Err(
             error @ (UpdateError::Restored { .. } | UpdateError::Failed(_) | UpdateError::NotReady),
         ) => {
-            eprintln!("\nmobydock: {error}");
+            eprintln!("\norcargo: {error}");
             Ok(ExitCode::from(1))
         }
         Err(error) => Err(error.into()),
@@ -237,7 +237,7 @@ fn deploy(
     match result {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(error @ (DeployError::Failed(_) | DeployError::Lost)) => {
-            eprintln!("\nmobydock: {error}");
+            eprintln!("\norcargo: {error}");
             Ok(ExitCode::from(1))
         }
         Err(error) => Err(error.into()),
@@ -255,7 +255,7 @@ fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
     let _lock = lock::hold(
         &stack,
         &history::folder(&stack).join("watch.lock"),
-        "another mobydock watches this environment already",
+        "another orcargo watches this environment already",
     )?;
     let every = stack.settings.watch.as_ref().map(|watch| watch.every);
     if let (Some(every), false) = (every, once) {
@@ -318,7 +318,7 @@ fn serve(
             .collect::<Result<_, _>>()?
     };
     let home = std::env::home_dir().context("this user has no home folder for the key")?;
-    let folder = home.join(".config/mobydock");
+    let folder = home.join(".config/orcargo");
     let file = folder.join("web.key");
     let key = web::Key::of(&file)?;
     let listener =
@@ -504,7 +504,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
 fn main() -> ExitCode {
     run(Cli::parse()).unwrap_or_else(|error| {
-        eprintln!("mobydock: {error:#}");
+        eprintln!("orcargo: {error:#}");
         ExitCode::from(2)
     })
 }
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(split("shop:dev"), (Path::new("shop"), Some("dev")));
         assert_eq!(split("a:b/shop:dev"), (Path::new("a:b/shop"), Some("dev")));
         assert_eq!(split("shop"), (Path::new("shop"), None));
-        let folder = std::env::temp_dir().join(format!("mobydock:{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("orcargo:{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         assert_eq!(with_environment(&folder), (folder.as_path(), None));
         std::fs::remove_dir(&folder).unwrap();

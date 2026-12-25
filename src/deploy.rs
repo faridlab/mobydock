@@ -1,4 +1,4 @@
-//! `mobydock deploy`: from a laptop, send the files of a version to the server and let the Mobydock
+//! `orcargo deploy`: from a laptop, send the files of a version to the server and let the Orcargo
 //! there do the work. The work does not depend on the connection: it goes on when that breaks.
 
 use std::path::Path;
@@ -15,9 +15,9 @@ use crate::update::Person;
 use crate::version::Version;
 
 /// The last line of the log on the server, followed by the exit code.
-const END: &str = "mobydock-exit ";
+const END: &str = "orcargo-exit ";
 /// What the first look at the server prints when it could look.
-const SEEN: &str = "mobydock-seen ";
+const SEEN: &str = "orcargo-seen ";
 
 /// Why a deploy stopped.
 #[derive(Debug, Error)]
@@ -48,7 +48,7 @@ pub enum DeployError {
     Refused,
     /// The connection broke while the server was working.
     #[error(
-        "the connection was lost; the server goes on by itself. Look again with `mobydock deploy --follow`"
+        "the connection was lost; the server goes on by itself. Look again with `orcargo deploy --follow`"
     )]
     Lost,
     /// The server says it failed, and has shown why.
@@ -144,7 +144,7 @@ impl<'a> Server<'a> {
     }
 
     fn state(&self) -> String {
-        quoted(&format!(".mobydock/{}", self.stack.environment))
+        quoted(&format!(".orcargo/{}", self.stack.environment))
     }
 
     /// Brings a version to the server and waits until it runs there.
@@ -238,8 +238,8 @@ impl<'a> Server<'a> {
         person.show(&format!("\nSending the files of {tag}."));
         let folder = quoted(self.folder);
         let unpack = self.anywhere(&format!(
-            "[ ! -s {folder}/.mobydock/{0}/deploy.pid ] || ! kill -0 \"$(cat {folder}/.mobydock/{0}/deploy.pid)\" 2>/dev/null \
-             || {{ echo 'an earlier deploy still runs there; look with: mobydock deploy --follow' >&2; exit 1; }}\n\
+            "[ ! -s {folder}/.orcargo/{0}/deploy.pid ] || ! kill -0 \"$(cat {folder}/.orcargo/{0}/deploy.pid)\" 2>/dev/null \
+             || {{ echo 'an earlier deploy still runs there; look with: orcargo deploy --follow' >&2; exit 1; }}\n\
              mkdir -p {folder} && tar -x -C {folder} -f -",
             quoted(&self.stack.environment)
         ));
@@ -257,15 +257,15 @@ impl<'a> Server<'a> {
             self.must(&line, "sending the settings")?;
         }
         if let Some(program) = plan.program {
-            person.show("Sending mobydock.");
+            person.show("Sending orcargo.");
             let write = self.remote(
-                "mkdir -p .mobydock && cat > .mobydock/mobydock.new && chmod 755 .mobydock/mobydock.new \
-                 && mv .mobydock/mobydock.new .mobydock/mobydock",
+                "mkdir -p .orcargo && cat > .orcargo/orcargo.new && chmod 755 .orcargo/orcargo.new \
+                 && mv .orcargo/orcargo.new .orcargo/orcargo",
             );
             let program = std::path::absolute(program)
                 .map_err(|error| DeployError::Server(format!("cannot use the program: {error}")))?;
             let line = format!("{write} < {}", quoted(&program.to_string_lossy()));
-            self.must(&line, "sending mobydock")?;
+            self.must(&line, "sending orcargo")?;
         }
         Ok(())
     }
@@ -275,12 +275,12 @@ impl<'a> Server<'a> {
         let state = self.state();
         let environment = quoted(&self.stack.environment);
         let work = format!(
-            "MOBYDOCK_DETACHED=1 \"$0\" {action} {version} --env {environment} --yes; echo \"{END}$?\""
+            "ORCARGO_DETACHED=1 \"$0\" {action} {version} --env {environment} --yes; echo \"{END}$?\""
         );
         let script = format!(
-            "program=./.mobydock/mobydock\n\
-             [ -x \"$program\" ] || program=$(command -v mobydock) \
-             || {{ echo 'mobydock is not on the server; send it with --program <file>' >&2; exit 1; }}\n\
+            "program=./.orcargo/orcargo\n\
+             [ -x \"$program\" ] || program=$(command -v orcargo) \
+             || {{ echo 'orcargo is not on the server; send it with --program <file>' >&2; exit 1; }}\n\
              \"$program\" --version >/dev/null || exit 1\n\
              mkdir -p {state} && : > {state}/deploy.log && chmod 600 {state}/deploy.log || exit 1\n\
              setsid sh -c {} \"$program\" > {state}/deploy.log 2>&1 < /dev/null &\n\

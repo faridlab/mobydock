@@ -1,4 +1,4 @@
-//! `mobydock watch`: looks at the stack again and again, and tells when a problem starts and ends.
+//! `orcargo watch`: looks at the stack again and again, and tells when a problem starts and ends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
