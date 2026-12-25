@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -18,6 +19,11 @@ use crate::store::{Number, Store};
 use crate::text::ProgramText;
 
 const PROBE: Duration = Duration::from_secs(10);
+/// Names that are asked at once.
+const AT_ONCE: usize = 8;
+/// Seconds in which the names of one list are asked; who is not reached by then is not known. A visit that began in time
+/// still ends, so the list takes a few seconds more at most.
+const FOR_ALL: u64 = 15;
 
 /// How the gateway itself stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -225,7 +231,34 @@ struct Now<'a> {
     state: &'a file::State,
 }
 
-fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
+/// Asks each of these names through the gateway, a few at once, and writes on it how it stands.
+fn visit_all(host: &(dyn Machine + Sync), port: u16, views: Vec<&mut View>) {
+    let end = host.now().saturating_add(FOR_ALL);
+    let at_once = AT_ONCE.min(views.len());
+    let queue = Mutex::new(views.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..at_once {
+            scope.spawn(|| loop {
+                // A statement of its own, so that the others go on while this name is asked.
+                let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some(view) = next else { break };
+                let (state, why) = if host.now() < end {
+                    visit(host, &view.name, port)
+                } else {
+                    let why = format!(
+                        "it was not asked: the names before it took the {FOR_ALL} seconds that one list has"
+                    );
+                    (AddressState::Unknown, Some(why))
+                };
+                view.state = state;
+                view.detail = why.map(ProgramText::from);
+            });
+        }
+    });
+}
+
+/// An address as the plan and the gateway have it, and whether its name must still be asked.
+fn view(plan: &Plan, one: &Address, now: &Now<'_>) -> (View, bool) {
     let held = plan
         .held
         .iter()
@@ -236,6 +269,7 @@ fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
     };
     let mut taken_by = None;
     let mut detail = None;
+    let mut ask = false;
     let state = match &one.standing {
         Standing::Taken(by) => {
             taken_by = Some(named(by));
@@ -257,16 +291,15 @@ fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
         Standing::Stopped => AddressState::Stopped,
         Standing::Running => match now.applied {
             Some(true) if joined() => {
-                let (state, why) = visit(host, one.claim.name.as_str(), now.state.port);
-                detail = why;
-                state
+                ask = true;
+                AddressState::Unknown
             }
             None => AddressState::Unknown,
             Some(_) if now.state.refused.is_some() => AddressState::Refused,
             Some(_) => AddressState::Waiting,
         },
     };
-    View {
+    let view = View {
         id: one.claim.added,
         name: one.claim.name.to_string(),
         decoded: one.claim.name.decoded(),
@@ -282,7 +315,8 @@ fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
         state,
         taken_by,
         detail: detail.map(ProgramText::from),
-    }
+    };
+    (view, ask)
 }
 
 /// The stacks whose Compose file asks for another network than there is while the gateway is in it.
@@ -327,7 +361,7 @@ fn in_the_way(host: &dyn Machine, gathered: &Gathered, row: &docker::Row) -> Vec
 /// When the store or the plain file cannot be used.
 pub fn status<M: Machine + Send + 'static>(
     data: &Path,
-    host: &dyn Machine,
+    host: &(dyn Machine + Sync),
     projects: &mut Projects<M>,
 ) -> Result<Status, GatewayError> {
     let state = file::read(host, data).map_err(GatewayError::File)?;
@@ -378,11 +412,16 @@ pub fn status<M: Machine + Send + 'static>(
         applied,
         state: &state,
     };
-    let addresses = plan
+    let mut views: Vec<_> = plan
         .addresses
         .iter()
-        .map(|one| view(host, &plan, one, &now))
+        .map(|one| view(&plan, one, &now))
         .collect();
+    let to_ask = views
+        .iter_mut()
+        .filter_map(|(view, ask)| ask.then_some(view));
+    visit_all(host, state.port, to_ask.collect());
+    let addresses = views.into_iter().map(|(view, _)| view).collect();
     let notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
     let images: BTreeSet<&str> = row.iter().map(|row| row.image.as_str()).collect();
     Ok(Status {

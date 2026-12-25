@@ -12,7 +12,7 @@ use std::fs::Permissions;
 use std::num::NonZeroU16;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use orcargo::config::Stack;
@@ -48,6 +48,25 @@ struct State {
 struct Docker {
     state: Arc<Mutex<State>>,
     disk: Arc<Local>,
+    visits: Arc<Visits>,
+}
+
+/// The visits of names through the pretend gateway.
+#[derive(Default)]
+struct Visits {
+    seen: Mutex<Seen>,
+    more: Condvar,
+}
+
+#[derive(Default)]
+struct Seen {
+    asked: usize,
+    under_way: usize,
+    most: usize,
+    /// Each visit waits for this many to be under way, until one waited in vain.
+    together: usize,
+    /// How far the clock of the machine goes with each visit.
+    takes: u64,
 }
 
 fn said(stdout: impl Into<String>) -> Output {
@@ -68,6 +87,9 @@ fn failed(stderr: &str) -> Output {
 
 impl Machine for Docker {
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+        if program == "curl" {
+            return Ok(self.visit());
+        }
         let line = format!("{program} {}", args.join(" "));
         let mut state = self.state.lock().unwrap();
         // Asking Compose is not asking the daemon to do something.
@@ -119,7 +141,6 @@ impl Machine for Docker {
             }
             ["exec", _, "curl", ..] => said(state.running.clone()),
             ["volume" | "network", "ls", ..] => said(""),
-            _ if program == "curl" => said("HTTP/1.1 200 OK\r\n"),
             _ => failed("not expected"),
         })
     }
@@ -167,6 +188,29 @@ impl Machine for Docker {
     }
     fn now(&self) -> u64 {
         self.state.lock().unwrap().now
+    }
+}
+
+impl Docker {
+    fn visit(&self) -> Output {
+        let mut seen = self.visits.seen.lock().unwrap();
+        seen.asked += 1;
+        seen.under_way += 1;
+        seen.most = seen.most.max(seen.under_way);
+        self.visits.more.notify_all();
+        let (mut seen, waited) = self
+            .visits
+            .more
+            .wait_timeout_while(seen, Duration::from_secs(2), |seen| {
+                seen.most < seen.together
+            })
+            .unwrap();
+        if waited.timed_out() {
+            seen.together = 0;
+        }
+        seen.under_way -= 1;
+        self.state.lock().unwrap().now += seen.takes;
+        said("HTTP/1.1 200 OK\r\n")
     }
 }
 
@@ -229,6 +273,7 @@ impl Test {
                 ..State::default()
             })),
             disk: Arc::new(Local::new(top.clone())),
+            visits: Arc::default(),
         };
         file::write(
             &docker,
@@ -495,4 +540,57 @@ fn check_reads_who_has_a_name_from_the_plain_file() {
     assert_eq!(outcomes(&stack, Some(&test.data())), [Outcome::Fail]);
     stack.settings.routes[0].service = "api".to_owned();
     assert_eq!(outcomes(&stack, Some(&test.data())), [Outcome::Fail]);
+}
+
+/// A stack with as many names as one may have, which the gateway runs.
+fn with_many_names(test_name: &str) -> Test {
+    let mut test = Test::new(test_name);
+    let mut file = "version: 1\nname: shop\nenvironments:\n  dev:\n    compose_file: compose.yaml\n    routes:\n"
+        .to_owned();
+    for number in 0..20 {
+        writeln!(
+            file,
+            "      - {{name: n{number:02}.localhost, service: web, port: 8080}}"
+        )
+        .unwrap();
+    }
+    std::fs::write(test.top.join("shop/orcargo.yaml"), file).unwrap();
+    assert_eq!(test.apply().problems, [""; 0]);
+    test
+}
+
+#[test]
+fn a_few_names_are_asked_at_once() {
+    let mut test = with_many_names("at-once");
+    test.docker.visits.seen.lock().unwrap().together = 8;
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    assert_eq!(status.addresses.len(), 20);
+    assert!(
+        status
+            .addresses
+            .iter()
+            .all(|one| one.state == AddressState::Works),
+        "{}",
+        status.text()
+    );
+    let seen = test.docker.visits.seen.lock().unwrap();
+    assert_eq!((seen.asked, seen.most), (20, 8));
+}
+
+#[test]
+fn a_name_that_was_not_asked_in_the_time_for_the_whole_list_is_not_known() {
+    let mut test = with_many_names("time");
+    // The first visit that ends leaves no time.
+    test.docker.visits.seen.lock().unwrap().takes = 60;
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    let asked = test.docker.visits.seen.lock().unwrap().asked;
+    assert!((1..=8).contains(&asked), "{asked}");
+    let not_known: Vec<_> = status
+        .addresses
+        .iter()
+        .filter(|one| one.state == AddressState::Unknown)
+        .collect();
+    assert_eq!(not_known.len(), 20 - asked, "{}", status.text());
+    let json = serde_json::to_string(&not_known).unwrap();
+    assert_eq!(json.matches("was not asked").count(), 20 - asked, "{json}");
 }
