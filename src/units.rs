@@ -116,7 +116,7 @@ mod tests {
     fn reads_sizes_and_times() {
         assert_eq!("10GB".parse(), Ok(Bytes(10_000_000_000)));
         assert_eq!("500 mb".parse(), Ok(Bytes(500_000_000)));
-        assert_eq!("26h".parse(), Ok(Length(Duration::from_secs(93_600))));
+        assert_eq!("26h".parse(), Ok(Length(Duration::from_hours(26))));
     }
 
     #[test]
