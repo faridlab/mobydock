@@ -23,6 +23,12 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 clap = { version = "4", features = ["derive"] }
+# The panel's accounts: SHA-256 for what is only kept as a hash, HMAC-SHA-1 for authenticator codes
+# (RFC 6238, what the apps use), and base32 and base64 for tokens as text (RustCrypto, data-encoding).
+data-encoding = { version = "2", default-features = false, features = ["alloc"] }
+hmac = { version = "0.13", default-features = false, features = ["zeroize"] }
+sha1 = { version = "0.11", default-features = false, features = ["zeroize"] }
+sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 # Takes over the socket that the system hands `serve` (systemd's socket units). Turning a file number into a
 # socket needs unsafe code; this small crate holds it, so this one has none.
 listenfd = "1"

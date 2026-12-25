@@ -180,6 +180,20 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
   file in the folder, or comes from `ORCARGO_SECRET` with Argon2id. A sealed known value tells a wrong key before anything is written.
   This protects a copy of the database, not a machine: who can act as the owner of the folder can read the key file.
 
+### People
+
+The rules are in [`panel.md`](panel.md). Those that need no database are in `src/people/`; `src/store/` applies them, and takes the time
+from whoever calls it.
+
+- **One change, one transaction** that reads the session and the role of the one who asks again. The methods take the number of a
+  session, so a key for programs cannot call them.
+- **No password is computed inside a transaction:** the try is counted and written, the password is computed, then the answer is
+  written. A gate lets two be computed at once and four wait.
+- **Nothing a stranger sends grows the database or removes a count:** wrong tries are counted in a fixed number of buckets, and the
+  activity has a limit for each kind.
+- **Only one-way hashes are kept** of passwords (Argon2id, with its cost beside it) and of codes, tokens and keys (SHA-256). The
+  secret of an authenticator app is sealed, as below.
+
 ### Why the commands do not use `backbone-framework`
 
 [`backbone-framework`](https://github.com/faridlab/backbone-framework) is for backend services: an HTTP server, entities,

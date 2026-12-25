@@ -33,7 +33,8 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/config.rs` | `orcargo.yaml`, and its rules |
 | `schema/orcargo.schema.json` | The same for editors; a test keeps it the same as `src/config.rs` |
 | `src/init.rs`, `src/review.rs` | `init` and `config` |
-| `src/store/` | The data folder and its SQLite file: schema steps, the list of stacks, the key of sealed secrets |
+| `src/store/` | The data folder and its SQLite file: schema steps, the list of stacks, the key of sealed secrets; people, sign-in, links, keys and the activity |
+| `src/people/` | The rules about people without files or a clock: names, passwords, roles, waiting times, authenticator codes, tokens |
 | `src/secret.rs` | Sealing and opening a stored secret |
 | `src/stacks.rs`, `src/trust.rs` | The list of stacks as it is shown; whether a settings file may be believed |
 | `src/settings.rs` | The env file: comparing, and hiding values |
