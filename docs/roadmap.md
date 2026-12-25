@@ -12,7 +12,7 @@
 | `server` | `src/http/`, `src/panel.rs`, `src/main.rs` |
 | `store` | `src/store/`, `src/people.rs`, `src/secret.rs` |
 | `page` | `webapp/src/` and the built files in `webapp/page/` |
-| `gateway` | `src/gateway.rs` |
+| `gateway` | `src/gateway/` |
 | `build` | `src/build.rs`, `src/source.rs`, `src/catalog/` |
 | `project` | `.github/`, `docs/`, `examples/`, `scripts/` |
 
@@ -84,6 +84,8 @@ The rules for people, roles and keys, and the addresses of the API, are in [pane
 - [x] **3.11** The page shows the problems the alerts see, since when, and which messages wait. `page`
 
 ## 0.6.0: addresses
+
+What a person gets, how the gateway reaches a stack, and the rules it keeps are in [addresses.md](addresses.md).
 
 - [ ] **4.1** Routes in `orcargo.yaml`; `check` reports a name that two stacks want. `core`
 - [ ] **4.2** On a laptop: `http://shop.localhost` for every stack, through one Caddy container that Orcargo sets up. A new
