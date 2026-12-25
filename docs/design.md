@@ -1,23 +1,27 @@
-# Design: Mobydock checks, updates and watches Docker Compose servers
+# Design: Mobydock, a small hosting panel with a safe update
 
 - **Status:** Accepted on 2026-12-25. Stages 0 to 4 and `deploy` are built. What comes next: [roadmap.md](roadmap.md).
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
 
-Mobydock is one program that sits beside a Docker Compose stack, on a server or on a laptop, and answers three
-questions: is it ready, is it healthy, and can I update it safely?
+Mobydock is one program that turns a server or a laptop with Docker into a small hosting panel: it puts apps online from an
+image, a Compose file, a ready-made app or a Git repository, and gives every one of them an update that is checked, backed
+up, written down and honest about failure.
+
+Today it checks, runs and updates stacks that already exist. The [roadmap](roadmap.md) leads to the rest.
 
 ## Decided by the owner
 
 | Decision | Meaning |
 |---|---|
 | The repository is emptied and gets this new purpose | The 2021 toolbox (MariaDB, MongoDB, admin tools) goes; its history stays |
-| It will have a web page, like Gocker | Later, after the commands work |
+| It is a hosting panel, like Gocker | Decided on 2026-12-25. It will build images, connect to Git and offer ready-made apps. The safe update stays, for every app |
+| It may set up and configure Caddy | One container for the machine. Mobydock writes its configuration and never carries traffic itself |
 | It connects with Metaphor, and other people can use it for free | It must run without Metaphor and know nothing about our products |
 | It watches production servers | Health, disk, memory, backups, certificates |
 | It also helps on a laptop | Preparing a deployment, and daily development |
-| The web page is built on `backbone-webapp` | The same React base as our other admin apps; a full copy is public here, in `webapp/` |
+| The web page is built on `backbone-webapp` | The same React base as our other admin apps. The full copy in `webapp/` stays; the panel will use its sign-in, shell, menu, lists and forms |
 | The name stays for now | See "The name" under Risks |
 | The first alerts go to Telegram | Email comes second |
 
@@ -29,13 +33,15 @@ rolls out over SSH, but it does not do stop, back up, migrate, start.
 
 ## What it is not
 
-- **Not a hosting panel.** It does not build images, connect to Git, or replace Compose.
-- **Not a reverse proxy.** Each stack keeps its own.
-- **Not a backup tool.** It runs the product's own backup command and checks how old the last backup is.
-- **Not a manager of many servers.** One Mobydock looks after the stacks on its own machine.
+- **Not a proxy of its own.** It will set up one Caddy container for the machine and write its configuration. Visitors never
+  pass through Mobydock.
+- **Not a backup format.** It runs the backup and restore commands of an app; later it also decides when, and proves that they work.
+- **Not a second Docker.** An app is a Compose file, an env file and `mobydock.yaml` in a folder. They work without the panel.
+- **Not a cluster.** One Mobydock looks after one machine. A panel may later show several; each keeps its own rules.
+- **Not for strangers.** Apps of one panel can reach each other. Do not run apps of people who must not.
 
-Gocker (<https://github.com/boracomet/gocker>) does all of these. We take ideas from its documentation, not its code: its
-first commit is from 24 December 2026 and it has one author. We read it; we did not run it.
+It becomes a hosting panel, as Coolify, Dokploy and Gocker (<https://github.com/boracomet/gocker>) are. We take ideas from
+their documentation, never code. We read them; we did not run them.
 
 ## The commands
 
@@ -221,10 +227,25 @@ work: one page for the stacks of a machine, where a person sees a problem and do
 - **The page has no updater of its own.** `update` and `rollback` run the same code as in a terminal, under the same lock.
 - **A question belongs to one change.** An answer names both, so a late click cannot answer the next question.
 - **An old answer never looks good,** and no button works on top of one. After a change the stack is looked at again first.
-- **Two pages cause one look.** A look runs Docker and the commands of the stack, so an answer is shared for five seconds.
+- **Two pages cause one look.** A look runs Docker and the commands of the stack, so an answer is shared for five seconds,
+  unless a change began or ended meanwhile.
 
-Still open: a change runs inside `mobydock web` and stops with it, and start, stop and restart are not in a history. Both come
-first in the [roadmap](roadmap.md).
+### How a change runs
+
+Every order of the page is a program of its own, `mobydock job`, which `web` starts in its own process group. So Ctrl-C, a closed
+terminal or a crash ends the page and not a migration.
+
+- **One file for each change,** `.mobydock/<environment>/jobs/<number>.jsonl`, readable by its owner only: the start with its time,
+  every line shown, every question, and the end. `web` writes the start before the program exists, so nothing happens unseen.
+- **The program holds its file locked while it lives,** from the moment the file is made. A file without an end that nobody holds is a
+  change that was interrupted. This needs no process numbers, which a system uses again.
+- **An answer is a file too,** made only once, so two pages cannot answer the same question differently. A page that starts later can
+  still answer.
+- **The page only reads the files.** Two pages, or a page after a restart, show the same.
+- The last 50 changes are kept, with at most 50,000 lines each. The history of versions stays a file of its own, because an update in a
+  terminal has no such file.
+
+Builds and backups will run the same way.
 
 ### How the page is built
 
@@ -241,5 +262,5 @@ first in the [roadmap](roadmap.md).
 |---|---|
 | The tool delays the products that need it | Stage 4 can wait; written update steps keep working without Mobydock |
 | A bug in the updater harms a real server | Practise every failure on a local copy first; a backup always comes before a migration |
-| The tool slowly becomes a second Gocker | "What it is not" is the limit; crossing it needs a new decision |
+| The panel grows faster than its safety | Every new way to change an app goes through the file of the change, the lock and the history |
 | The name | Docker calls its whale "Moby Dock", and its [trademark guidelines](https://www.docker.com/legal/trademark-guidelines/) protect the whale design. We found no rule about the name alone. Never use a whale as the logo, and decide again before promoting the tool |

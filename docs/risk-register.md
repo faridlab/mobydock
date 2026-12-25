@@ -5,3 +5,4 @@ Changes that touch money, access, data or a contract others use, until the weekl
 | Date | What changed | What proves it |
 |---|---|---|
 | 2026-12-25 | `web` can change a stack, behind an access key | `cargo test` (`web`, `tests/panel.rs`), and a browser walk on a throwaway stack: update, a failure before and in the migration, both ways back |
+| 2026-12-25 | A change from the page is a program of its own, and its file says how it ended | `cargo test` (`job`, `tests/panel.rs`), and a walk that kills `web` before the answer and in the migration, and then the change itself |
