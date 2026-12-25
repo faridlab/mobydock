@@ -9,6 +9,8 @@ orcargo web shop blog --env dev --open                 # several stacks on one p
 orcargo web shop:production blog:dev --open            # each with its own environment
 ```
 
+Without folders, in a place with no `orcargo.yaml`, the page shows [the list of stacks](stacks.md).
+
 One page for daily work with your stacks, on phone and desktop:
 
 | On the page | What it does |

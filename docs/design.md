@@ -58,6 +58,7 @@ their documentation, never code. We read them; we did not run them.
 | `orcargo deploy <version>` | From a laptop: sends the files of a version, and installs or updates on the server | Yes | 2 |
 | `orcargo history` | Which version ran when, and how each update ended | No | 2 |
 | `orcargo watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
+| `orcargo stacks` | The list of stacks of this machine | The list only | |
 | `orcargo web` | The same in a browser, with start, stop, restart, logs, update and rollback | Yes | 4 |
 
 Every reading command also has `--json`, and exits with code 1 when something must be fixed. The web page and Metaphor
@@ -158,9 +159,26 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
 - **Rust, one program,** like the other Metaphor tools, following the workspace's Rust rules (NS01 to NS12).
 - **It calls the `docker` command** instead of the Docker API. This follows the user's Docker context, and what it runs can
   be copied and run by hand. Both commands answered in under half a second on a development stack.
-- **Files, not a database:** the update history is a plain file beside the stack.
+- **Files for what an app needs, one database for what the panel owns.** The update history and the jobs are plain files beside the
+  stack. The list of stacks, and later people and keys, are one SQLite file; see "The data folder" below.
+- **SQLite is built in,** so the program stays one file. For Linux, a release compiles it with clang against the headers of the musl
+  that comes with Rust.
 - **Servers:** Linux on x86-64 and ARM, as one file without other dependencies. The tests pass on ARM Linux in a
   container; a real server has not been tried.
+
+### The data folder
+
+- **An update never needs it.** Only `stacks`, and `web` when it shows the list, open it. A test runs an update and a rollback
+  without the folder and with a broken one.
+- **Its owner only** (0700, files 0600). One that others can read is refused, not mended quietly.
+- **Steps of the schema** are inside the program, each in one transaction. A database of a newer program is refused and left as it is.
+- **Several programs may have it open:** WAL, a wait for whoever writes, and every write in one `BEGIN IMMEDIATE` transaction that can
+  read and refuse.
+- **A stack is added in the terminal,** and its number is given once. Its settings file and every folder above must belong to the
+  user or root and be writable by nobody else, checked each time it is read, without exception for shared folders, as `sshd` does.
+- **Stored secrets are sealed** with XChaCha20-Poly1305, a new nonce each time, bound to their table, column and row. The key is a
+  file in the folder, or comes from `ORCARGO_SECRET` with Argon2id. A sealed known value tells a wrong key before anything is written.
+  This protects a copy of the database, not a machine: who can act as the owner of the folder can read the key file.
 
 ### Why the commands do not use `backbone-framework`
 

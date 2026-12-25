@@ -12,13 +12,16 @@ Thank you for looking here. A clear problem report helps as much as code.
 
 ## Set up
 
-You need [Rust](https://rustup.rs) 1.99 or newer, and for the web page Node 22 and [pnpm](https://pnpm.io). The tests need no Docker.
+You need [Rust](https://rustup.rs) 1.99 or newer and a C compiler (for the SQLite inside the program), and for the web page Node 22 and [pnpm](https://pnpm.io). The tests need no Docker.
 
 ```sh
 git clone https://github.com/faridlab/orcargo && cd orcargo
 cargo test                      # the program
 cargo run -- check --file path/to/orcargo.yaml
 ```
+
+Some tests add stacks in `target/`. Like every stack of the list, it and the folders above must not be writable by your group:
+with `umask 002`, run `chmod go-w` on your checkout and the folders above it.
 
 The page is in `webapp/src/orcargo/`. The built page in `webapp/page/` is in git, so `cargo install` works without Node:
 run `scripts/page.sh` after a change and commit both.

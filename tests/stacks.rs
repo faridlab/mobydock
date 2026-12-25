@@ -1,0 +1,232 @@
+//! `orcargo stacks`, on real folders with real rights, through the program itself.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a panic here is the failure report"
+)]
+
+use std::fs::Permissions;
+use std::io::{BufRead as _, BufReader, Read as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+const SETTINGS: &str = "
+version: 1
+name: NAME
+environments:
+  dev: {compose_file: compose.yaml}
+  production: {compose_file: compose.yaml}
+";
+
+fn allow(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+}
+
+/// The folders of one test. They are made where the build puts its files, because a settings file
+/// under a shared folder such as `/tmp` is refused; the folders above the build must be writable by
+/// their owner only, as those of a stack must be.
+struct Machine(PathBuf);
+
+impl Machine {
+    fn new(name: &str) -> Self {
+        let top = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("stacks-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&top).unwrap();
+        allow(Path::new(env!("CARGO_TARGET_TMPDIR")), 0o755);
+        allow(&top, 0o755);
+        Self(top.canonicalize().unwrap())
+    }
+
+    fn stack(&self, folder: &str, name: &str) -> PathBuf {
+        let folder = self.0.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        allow(&folder, 0o755);
+        let file = folder.join("orcargo.yaml");
+        std::fs::write(&file, SETTINGS.replace("NAME", name)).unwrap();
+        allow(&file, 0o644);
+        folder
+    }
+
+    fn orcargo(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orcargo"));
+        command
+            .args(args)
+            .current_dir(&self.0)
+            .env("ORCARGO_DATA", self.0.join("data"))
+            .env("HOME", self.0.join("home"));
+        command
+    }
+
+    /// The exit code, and what was said.
+    fn run(&self, args: &[&str]) -> (i32, String) {
+        let output = self.orcargo(args).output().unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(text).unwrap(),
+        )
+    }
+
+    fn list(&self) -> (i32, Vec<Value>) {
+        let (code, text) = self.run(&["stacks", "--json"]);
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["format"], 1);
+        let Value::Array(stacks) = value["stacks"].take() else {
+            panic!("{text}")
+        };
+        (code, stacks)
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn stacks_are_added_listed_and_removed() {
+    let machine = Machine::new("list");
+    let shop = machine.stack("shop", "shop");
+    machine.stack("blog", "blog");
+
+    let (code, text) = machine.run(&["stacks"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("No stacks"), "{text}");
+    assert!(!machine.0.join("data").exists(), "looking makes nothing");
+
+    let (code, text) = machine.run(&["stacks", "add", "shop"]);
+    assert_eq!(code, 2, "two environments and none named: {text}");
+    assert!(text.contains("dev, production"), "{text}");
+    let (code, text) = machine.run(&["stacks", "add", "shop:production"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("number 1: shop production"), "{text}");
+    for again in ["shop:production", "./blog/../shop:production"] {
+        let (code, text) = machine.run(&["stacks", "add", again]);
+        assert_eq!(code, 2, "{text}");
+        assert!(text.contains("number 1 in the list already"), "{text}");
+    }
+    assert_eq!(machine.run(&["stacks", "add", "shop:dev"]).0, 0);
+    assert_eq!(machine.run(&["stacks", "add", "blog:dev"]).0, 0);
+
+    let (code, stacks) = machine.list();
+    assert_eq!(code, 0);
+    assert_eq!(stacks.len(), 3);
+    assert_eq!(stacks[0]["number"], 1);
+    assert_eq!(stacks[0]["state"], "ok");
+    assert_eq!(stacks[0]["folder"], shop.to_str().unwrap());
+
+    let (code, text) = machine.run(&["stacks", "remove", "shop"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("numbers 1, 2"), "{text}");
+    let (code, text) = machine.run(&["stacks", "remove", "blog"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Nothing of the stack was touched"), "{text}");
+    assert!(machine.0.join("blog/orcargo.yaml").exists());
+    assert_eq!(machine.run(&["stacks", "remove", "blog"]).0, 2);
+
+    // The last number is not given again.
+    let (code, text) = machine.run(&["stacks", "add", "blog:dev"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("number 4:"), "{text}");
+}
+
+#[test]
+fn a_stack_that_cannot_be_used_is_shown_and_not_dropped() {
+    let machine = Machine::new("broken");
+    for name in ["moved", "bare", "typo", "open", "fine"] {
+        machine.stack(name, name);
+        let (code, text) = machine.run(&["stacks", "add", &format!("{name}:dev")]);
+        assert_eq!(code, 0, "{text}");
+    }
+    std::fs::rename(machine.0.join("moved"), machine.0.join("elsewhere")).unwrap();
+    std::fs::remove_file(machine.0.join("bare/orcargo.yaml")).unwrap();
+    std::fs::write(machine.0.join("typo/orcargo.yaml"), "version: [").unwrap();
+    allow(&machine.0.join("open"), 0o775);
+
+    let (code, stacks) = machine.list();
+    assert_eq!(code, 1);
+    let states: Vec<_> = stacks.iter().map(|stack| &stack["state"]).collect();
+    assert_eq!(
+        states,
+        [
+            "folder_gone",
+            "settings_gone",
+            "unreadable",
+            "refused",
+            "ok"
+        ]
+    );
+    assert_eq!(stacks[0]["name"], "moved");
+    let (code, text) = machine.run(&["stacks"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("the folder is not there"), "{text}");
+    assert!(text.contains("chmod go-w"), "{text}");
+    // It can still be taken off the list.
+    assert_eq!(machine.run(&["stacks", "remove", "moved"]).0, 0);
+}
+
+#[test]
+fn a_settings_file_that_others_can_write_is_not_added() {
+    let machine = Machine::new("trust");
+    let folder = machine.stack("shop", "shop");
+    for (path, good) in [
+        (folder.join("orcargo.yaml"), 0o644),
+        (folder.clone(), 0o755),
+        (machine.0.clone(), 0o755),
+    ] {
+        allow(&path, good | 0o020);
+        let (code, text) = machine.run(&["stacks", "add", "shop:dev"]);
+        assert_eq!(code, 2, "{text}");
+        assert!(text.contains("chmod go-w"), "{text}");
+        allow(&path, good);
+    }
+    allow(&folder, 0o1777);
+    let (code, text) = machine.run(&["stacks", "add", "shop:dev"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("others write in too"), "{text}");
+    assert_eq!(machine.list().1.len(), 0);
+}
+
+#[test]
+fn the_page_shows_the_list_where_there_is_no_settings_file() {
+    let machine = Machine::new("page");
+    std::fs::create_dir_all(machine.0.join("home/.config/orcargo")).unwrap();
+    let (code, text) = machine.run(&["web", "--port", "0"]);
+    assert_eq!(code, 2, "an empty list is as before: {text}");
+    assert!(text.contains("no orcargo.yaml"), "{text}");
+    assert!(!machine.0.join("data").exists());
+
+    for name in ["gone", "shop"] {
+        machine.stack(name, name);
+        assert_eq!(machine.run(&["stacks", "add", &format!("{name}:dev")]).0, 0);
+    }
+    std::fs::remove_dir_all(machine.0.join("gone")).unwrap();
+    let mut page = machine
+        .orcargo(&["web", "--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut shown = String::new();
+    let mut lines = BufReader::new(page.stdout.take().unwrap());
+    // The last line before it waits for requests says where it listens.
+    while !shown.contains("http://127.0.0.1:") {
+        assert_ne!(lines.read_line(&mut shown).unwrap(), 0, "{shown}");
+    }
+    page.kill().unwrap();
+    page.wait().unwrap();
+    let mut told = String::new();
+    page.stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut told)
+        .unwrap();
+    assert!(shown.contains("shop dev"), "{shown}");
+    assert!(!shown.contains("gone dev"), "{shown}");
+    assert!(told.contains("not shown: number 1 gone dev"), "{told}");
+}

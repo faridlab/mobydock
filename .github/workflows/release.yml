@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+          rustup toolchain install 1.99.1 --profile minimal --component llvm-tools && rustup default 1.99.1
           rustup target add {x86_64,aarch64}-unknown-linux-musl {x86_64,aarch64}-apple-darwin
       - name: The tag is the version
         run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
