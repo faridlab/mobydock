@@ -36,7 +36,7 @@ A refusal is a sentence as plain text, to show as it is, except where the page h
 - `GET stacks/<n>/history` gives `{"attempts": [...], "next": <number or null>}`: the newest 50 changes, oldest first. When
   `next` is a number, `?before=<next>` gives the 50 before them.
 - `GET stacks/<n>/job` gives the newest lines that fit in 256 KiB, from the number asked for with `after=` on. `left_out` says
-  how many lines before them are not in the answer; `next` is still what to ask with `after=` for what comes later.
+  how many lines before them are not in the answer. A line longer than a whole answer is cut and says so; `next` is still what to ask with `after=` for what comes later.
 
 ## Before signing in
 

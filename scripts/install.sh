@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs orcargo from a release on GitHub, after comparing its checksum. Asks for no password and changes no other file.
-#   ORCARGO_VERSION   the version, such as 0.4.0 (otherwise the latest)
+#   ORCARGO_VERSION   the version, such as 0.5.0 (otherwise the latest)
 #   ORCARGO_FOLDER    where the program goes (otherwise /usr/local/bin when you may write there, or ~/.local/bin)
 set -eu
 

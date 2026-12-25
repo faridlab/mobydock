@@ -282,6 +282,9 @@ fn a_panel_is_refused_before_the_database_is_touched() {
 fn a_panel_that_stops_is_not_found_from_the_moment_its_port_closes() {
     let data = Data::new("stops");
     let mut serving = Serving::start(&data);
+    // The first line comes before the server is up. An answer says that it is, its handler of the
+    // stop signal included, so the lock below does not hold up the start.
+    assert_eq!(serving.ask("GET", "hello", None, "").0, 200);
     let database = rusqlite::Connection::open(data.0.join(DATABASE)).unwrap();
     database.execute_batch("BEGIN IMMEDIATE").unwrap();
     // A request whose work waits for the database, so that the program ends late.

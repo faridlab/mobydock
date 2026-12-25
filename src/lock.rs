@@ -19,12 +19,12 @@ pub enum LockError {
     #[error("{0}")]
     Busy(&'static str),
     /// A file cannot be made or locked.
-    #[error("cannot use {path}: {source}")]
+    #[error("cannot use {path}: {reason}")]
     File {
         /// The file.
         path: PathBuf,
-        /// What went wrong.
-        source: std::io::Error,
+        /// What went wrong. It is in the message, so it is not named as the source too.
+        reason: std::io::Error,
     },
 }
 
@@ -53,7 +53,7 @@ pub fn change(stack: &Stack) -> Result<File, LockError> {
 pub fn hold(stack: &Stack, path: &Path, busy: &'static str) -> Result<File, LockError> {
     let at = |path: &Path| {
         let path = path.to_owned();
-        move |source| LockError::File { path, source }
+        move |reason| LockError::File { path, reason }
     };
     let folder = history::folder(stack);
     std::fs::create_dir_all(&folder).map_err(at(&folder))?;
@@ -80,7 +80,7 @@ pub fn hold(stack: &Stack, path: &Path, busy: &'static str) -> Result<File, Lock
     match result {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(LockError::Busy(busy)),
-        Err(TryLockError::Error(source)) => Err(at(path)(source)),
+        Err(TryLockError::Error(reason)) => Err(at(path)(reason)),
     }
 }
 
@@ -101,9 +101,9 @@ impl PanelLock {
     /// # Errors
     /// When the file cannot be written.
     pub fn retire(&self) -> Result<(), LockError> {
-        self.file.set_len(0).map_err(|source| LockError::File {
+        self.file.set_len(0).map_err(|reason| LockError::File {
             path: self.path.clone(),
-            source,
+            reason,
         })
     }
 }
@@ -127,9 +127,9 @@ fn open_panel(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 /// `Busy` when another panel holds it, or why the file cannot be used.
 pub fn panel(data: &Path, port: u16) -> Result<PanelLock, LockError> {
     let path = data.join(PANEL);
-    let at = |source| LockError::File {
+    let at = |reason| LockError::File {
         path: path.clone(),
-        source,
+        reason,
     };
     // Not emptied before it is ours: it holds the port of the panel that runs.
     let mut options = OpenOptions::new();
@@ -140,7 +140,7 @@ pub fn panel(data: &Path, port: u16) -> Result<PanelLock, LockError> {
     loop {
         match file.try_lock() {
             Ok(()) => break,
-            Err(TryLockError::Error(source)) => return Err(at(source)),
+            Err(TryLockError::Error(reason)) => return Err(at(reason)),
             Err(TryLockError::WouldBlock) if tries < 5 => tries += 1,
             Err(TryLockError::WouldBlock) => {
                 return Err(LockError::Busy(
@@ -161,9 +161,9 @@ pub fn panel(data: &Path, port: u16) -> Result<PanelLock, LockError> {
 /// When the file cannot be used, or a panel holds it and what it says is no port.
 pub fn panel_port(data: &Path) -> Result<Option<u16>, LockError> {
     let path = data.join(PANEL);
-    let at = |source| LockError::File {
+    let at = |reason| LockError::File {
         path: path.clone(),
-        source,
+        reason,
     };
     let mut last = None;
     for _ in 0..10 {
@@ -175,7 +175,7 @@ pub fn panel_port(data: &Path) -> Result<Option<u16>, LockError> {
         match file.try_lock_shared() {
             Ok(()) => return Ok(None),
             Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(source)) => return Err(at(source)),
+            Err(TryLockError::Error(reason)) => return Err(at(reason)),
         }
         let mut text = String::new();
         file.read_to_string(&mut text).map_err(at)?;
@@ -251,6 +251,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
+        // The whole chain of the error, as the program prints it.
+        let said = format!(
+            "{:#}",
+            anyhow::Error::from(panel_port(&folder.0).unwrap_err())
+        );
+        assert_eq!(said.matches("not a regular file").count(), 1, "{said}");
         assert!(panel(&folder.0, 7410).is_err());
         assert!(panel_port(&folder.0).is_err());
         std::fs::remove_dir(&file).unwrap();

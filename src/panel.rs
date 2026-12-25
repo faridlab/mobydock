@@ -1,5 +1,6 @@
 //! What the web page can ask and do. A change runs apart from it; see [`crate::job`].
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -715,21 +716,32 @@ impl<M: Machine + Sync> Ready<M> {
     }
 }
 
-/// The newest lines that fit in one answer, and how many before them are left out.
-fn newest(lines: &[ProgramText]) -> (usize, &[ProgramText]) {
+/// What ends a line that was cut.
+const CUT: &str = " [cut: the line is longer than one answer holds]";
+
+/// The newest lines that fit in one answer, and how many before them are left out. A line that
+/// is longer than a whole answer is cut to the room that is left, and marked.
+fn newest(lines: &[ProgramText]) -> (usize, Vec<Cow<'_, ProgramText>>) {
+    // The quotes and the comma count too, so that empty lines end somewhere.
+    const AROUND: usize = 3;
     let mut room = JOB_BYTES;
-    let kept = lines
-        .iter()
-        .rev()
-        .take_while(|line| {
-            // The quotes and the comma count too, so that empty lines end somewhere.
-            let left = room.checked_sub(line.as_str().len().saturating_add(3));
-            room = left.unwrap_or(0);
-            left.is_some()
-        })
-        .count();
-    let left_out = lines.len().saturating_sub(kept);
-    (left_out, lines.get(left_out..).unwrap_or_default())
+    let mut kept = Vec::new();
+    for line in lines.iter().rev() {
+        let size = line.len().saturating_add(AROUND);
+        if let Some(left) = room.checked_sub(size) {
+            room = left;
+            kept.push(Cow::Borrowed(line));
+            continue;
+        }
+        let space = room.checked_sub(CUT.len().saturating_add(AROUND));
+        if let Some(space) = space.filter(|_| size > JOB_BYTES) {
+            let start = &line[..line.floor_char_boundary(space)];
+            kept.push(Cow::Owned(format!("{start}{CUT}").into()));
+        }
+        break;
+    }
+    kept.reverse();
+    (lines.len().saturating_sub(kept.len()), kept)
 }
 
 /// An order from its text. Only an object is one: a list would be read field by field.
@@ -747,4 +759,28 @@ fn value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
         .filter_map(|pair| pair.split_once('='))
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_longer_than_one_answer_is_cut_and_marked() {
+        // Two bytes each, so the cut can fall inside one.
+        let long = ProgramText::from("é".repeat(JOB_BYTES));
+        let after = ProgramText::from("done");
+        for lines in [vec![long.clone()], vec![long.clone(), after.clone()]] {
+            let (left_out, kept) = newest(&lines);
+            assert_eq!((left_out, kept.len()), (0, lines.len()));
+            assert!(kept[0].starts_with("éé") && kept[0].ends_with(CUT));
+            assert!(kept.iter().map(|line| line.len() + 3).sum::<usize>() <= JOB_BYTES);
+        }
+        // A line that would fit an answer of its own is left for one, not cut.
+        let half = ProgramText::from("x".repeat(JOB_BYTES / 2));
+        let lines = [after.clone(), half.clone(), half];
+        let (left_out, kept) = newest(&lines);
+        assert_eq!((left_out, kept.len()), (2, 1));
+        assert!(!kept[0].ends_with(CUT));
+    }
 }
