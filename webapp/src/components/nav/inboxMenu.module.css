@@ -1,0 +1,26 @@
+/* The inbox on a phone: a sheet over the whole screen, rounded at its top, its list taking the height. */
+
+.sheet {
+  border-radius: var(--bb-r-sheet) var(--bb-r-sheet) 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.sheetBody {
+  padding: 0;
+}
+
+/* The small dot that marks a row still unread, beside its time. */
+.unreadDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mantine-color-brand-filled);
+  flex-shrink: 0;
+}
+
+/* The scroll area's content is as wide as its widest unbroken line by default, which pushed a long title's row past
+   the panel and cut off its time and unread dot. It takes the panel's width and the title shortens instead. */
+/* Doubled so it outranks the scroll area's own rule without !important. */
+.listContent.listContent {
+  min-width: 0;
+}

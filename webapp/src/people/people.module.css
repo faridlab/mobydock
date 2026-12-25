@@ -1,0 +1,184 @@
+/* The team screens: member rows, invitation rows, the role picker. Tokens only, so both looks work. */
+
+.meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: var(--bb-dim);
+}
+
+.meterMain {
+  color: var(--bb-text);
+  font-weight: 500;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--bb-rule);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.who {
+  min-width: 0;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--bb-text);
+  overflow-wrap: anywhere;
+}
+
+.email {
+  font-size: 13px;
+  color: var(--bb-dim);
+  overflow-wrap: anywhere;
+}
+
+.role {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding-inline: 9px;
+  border-radius: 999px;
+  background: var(--bb-chip);
+  color: var(--bb-text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.roleOwner {
+  background: var(--bb-ink);
+  color: var(--bb-on-ink);
+}
+
+.factor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--bb-dim);
+}
+
+.meta {
+  font-size: 13px;
+  color: var(--bb-dim);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 36px;
+}
+
+/* A phone reads a row as a card: the person, the role, the facts, and the actions under them. */
+@media (max-width: 639px) {
+  .row {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    padding: 14px 16px;
+  }
+  .roleCell {
+    grid-column: 2;
+  }
+  .metaCell {
+    grid-column: 2 / -1;
+  }
+  .actions {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+  }
+}
+
+.invitationRow {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+@media (max-width: 639px) {
+  .invitationRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .invitationRow .roleCell,
+  .invitationRow .metaCell {
+    grid-column: 1 / -1;
+  }
+}
+
+.roleOption {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--bb-border);
+  border-radius: 10px;
+  background: var(--bb-surface);
+  cursor: pointer;
+  text-align: left;
+}
+
+.roleOption[data-checked="true"] {
+  border-color: var(--bb-ink);
+}
+
+.roleOptionName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bb-text);
+}
+
+.roleOptionHint {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--bb-dim);
+}
+
+.rolesHelp {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.rolesHelp strong {
+  font-weight: 600;
+  color: var(--bb-text);
+}
+
+.rolesHelp span {
+  display: block;
+  font-size: 13px;
+  color: var(--bb-dim);
+}
+
+/* An invitation's buttons are text on a row of their own on a phone, not the corner menu a member has. */
+@media (max-width: 639px) {
+  .invitationRow .invitationActions {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    justify-content: flex-start;
+    margin-top: 6px;
+  }
+}

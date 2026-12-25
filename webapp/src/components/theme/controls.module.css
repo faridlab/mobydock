@@ -1,0 +1,233 @@
+/*
+ * The controls' faces, calm and tactile: what can be pressed looks pressable (a pill with a light top edge and a
+ * soft drop), fields are soft wells that turn white with a ring on focus, labels are quiet and in sentence case,
+ * and what floats over the page (menus, the options of a select) is a rounded sheet on one soft shadow. Applied to
+ * Mantine's own components from the theme, so every screen gets it without a change of its own.
+ */
+
+/* ── Buttons ─────────────────────────────────────────────────────────── */
+
+/* Its corners and weight are the product's (`--bb-button-*` in tokens.css): a pill by default. */
+.button {
+  border-radius: var(--bb-button-radius);
+  font-weight: var(--bb-button-weight);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 80ms ease;
+}
+
+.button:active:not(:disabled, [data-disabled]) {
+  transform: translateY(0.5px);
+}
+
+/* The case of an action's words (`--bb-button-case`), on the filled and outlined actions only (a button that names no
+   variant is filled): the quieter buttons that work a list (its filters, its sort, its pager) keep their words as
+   written. Sentence case by default. */
+.button:is([data-variant="filled"], [data-variant="outline"], :not([data-variant])) {
+  text-transform: var(--bb-button-case);
+}
+
+/* A record's moves and their dialog's buttons are actions too, outline or filled: the product's case, all of them. */
+.button[data-move-case] {
+  text-transform: var(--bb-button-case);
+}
+
+/* The main action: whatever its colour, a light top edge over it and a soft drop under it. */
+.button[data-variant="filled"]:not(:disabled, [data-disabled]) {
+  background-image: linear-gradient(180deg, var(--bb-sheen), transparent 55%);
+  box-shadow: var(--bb-shadow-primary);
+}
+
+/* The second action: a raised white pill, no border line. */
+.button:is([data-variant="default"], [data-variant="outline"]):not(:disabled, [data-disabled]) {
+  border-color: transparent;
+  background-color: var(--bb-surface);
+  background-image: linear-gradient(180deg, var(--bb-raise-top), var(--bb-raise-bottom));
+  box-shadow: var(--bb-shadow-raise);
+  color: var(--bb-ink);
+}
+
+.button:is([data-variant="default"], [data-variant="outline"]):not(
+  :disabled,
+  [data-disabled]
+):hover {
+  background-image: linear-gradient(
+    180deg,
+    var(--bb-raise-hover-top),
+    var(--bb-raise-hover-bottom)
+  );
+}
+
+/* A quiet action on a soft grey fill. */
+.button[data-variant="light"] {
+  background-color: var(--bb-field);
+}
+
+.button[data-variant="light"]:hover {
+  background-color: var(--bb-field-hover);
+}
+
+/* ── Fields ──────────────────────────────────────────────────────────── */
+
+/* A soft well by default; a product that draws its fields white with an edge sets `--bb-field` and `--bb-field-edge`. */
+.input:where([data-variant="default"]) {
+  border-color: var(--bb-field-edge);
+  border-radius: var(--bb-r-ctl);
+  background-color: var(--bb-field);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.input:where([data-variant="default"]):hover:not(:focus, :focus-within, :disabled) {
+  background-color: var(--bb-field-hover);
+}
+
+.input:where([data-variant="default"]):is(:focus, :focus-within) {
+  border-color: var(--bb-accent);
+  background-color: var(--bb-surface);
+  box-shadow: 0 0 0 3px var(--bb-accent-wash);
+}
+
+.input:where([data-variant="default"])[data-error] {
+  border-color: var(--bb-bad);
+  background-color: var(--bb-bad-wash-2);
+}
+
+/* A field's label above it, quiet; its help under it, quieter; the required mark in the error colour. */
+.label {
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-ink-2);
+}
+
+.description {
+  font-size: 12px;
+  color: var(--bb-dim);
+}
+
+.required {
+  color: var(--bb-bad);
+}
+
+.error {
+  font-size: 12px;
+}
+
+/* ── What floats over the page ───────────────────────────────────────── */
+
+.dropdown {
+  padding: 4px;
+  border: 0;
+  border-radius: var(--bb-r-md);
+  box-shadow: var(--bb-shadow-pop);
+}
+
+.item {
+  min-height: 34px;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+
+.item:where(:hover, [data-hovered], [data-combobox-selected]) {
+  background-color: var(--bb-row-hover);
+}
+
+.menuLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bb-dim);
+}
+
+/* ── Segmented switches ──────────────────────────────────────────────── */
+
+.segmented {
+  padding: 3px;
+  border-radius: 999px;
+  background-color: var(--bb-field);
+}
+
+.segmentedIndicator {
+  border-radius: 999px;
+  background-color: var(--bb-surface);
+  box-shadow: var(--bb-shadow-raise);
+}
+
+.segmentedLabel {
+  font-weight: 500;
+}
+
+/* ── Badges ──────────────────────────────────────────────────────────── */
+
+.badge {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+/* ── Toasts ──────────────────────────────────────────────────────────── */
+
+/* A toast floats like the other sheets: the same soft shadow, no frame. */
+.notification {
+  box-shadow: var(--bb-shadow-pop);
+  padding: 12px 14px 12px 20px;
+}
+
+.notificationTitle {
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+/* ── Anchor ──────────────────────────────────────────────────────────────────
+   A link in the indigo of links, focus and selection, darker on hover, where it is also underlined (TextLink's
+   face). A colour one link is given (`c="dimmed"` on a quiet way back) still wins: it is an inline style. */
+.anchor {
+  color: var(--bb-accent);
+}
+
+@media (hover: hover) {
+  .anchor:hover {
+    color: var(--bb-accent-hover);
+  }
+}
+
+/* ── Number fields ───────────────────────────────────────────────────── */
+
+/* On a touch screen the stepper arrows go, and the room they held with them. The doubled class outranks the
+   sheet Mantine sets the width on, whichever loads last. */
+@media (hover: none) and (pointer: coarse) {
+  .numberControls {
+    display: none;
+  }
+
+  .numberRoot.numberRoot {
+    --ni-right-section-width-xs: 0px;
+    --ni-right-section-width-sm: 0px;
+    --ni-right-section-width-md: 0px;
+    --ni-right-section-width-lg: 0px;
+    --ni-right-section-width-xl: 0px;
+  }
+}
+
+/* ── Switches, checkboxes and radios ─────────────────────────────────────
+   Only the control and its own text answer a click, never the empty space beside them.
+   A switch draws its real <input> invisibly, absolutely positioned over its whole root (`width: 100%` of it), and the
+   root is a block as wide as its column, so a click anywhere along the row, to the card's edge, toggled it. The root
+   shrinks to what it holds (wrapping when the text is long); where the control sits does not change. */
+.switchRoot {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/* A checkbox's or a radio's <label> is only its text, but it stretches to the width of its column, which a longer
+   description under it sets: left at the start, it is as wide as its text. */
+.checkboxLabel {
+  align-self: flex-start;
+}
+
+.radioLabel {
+  align-self: flex-start;
+}

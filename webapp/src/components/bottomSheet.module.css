@@ -1,0 +1,44 @@
+/* A sheet that rises from the foot of a phone screen: as tall as its content up to 85% of the screen, rounded
+   at the top with a grab handle, and a footer that stays in reach. The doubled class beats the drawer's own
+   full-height rule whatever order the sheets load in. */
+.sheet.sheet {
+  height: auto;
+  max-height: 85vh;
+  max-height: 85dvh;
+  border-radius: var(--bb-r-sheet) var(--bb-r-sheet) 0 0;
+  overflow-y: auto;
+}
+
+.sheetHeader {
+  position: sticky;
+  top: 0;
+  padding-top: 24px;
+}
+
+.sheetHeader::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: 999px;
+  background: var(--bb-border-hover);
+}
+
+.sheetBody {
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+.sheetFoot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 12px 0 16px;
+  background: var(--mantine-color-body);
+  border-top: 1px solid var(--bb-rule);
+  margin-top: 16px;
+}

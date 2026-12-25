@@ -1,6 +1,6 @@
 # Design: Mobydock checks, updates and watches Docker Compose servers
 
-- **Status:** Accepted on 2026-12-25. Stages 0 to 3 and `deploy` are built.
+- **Status:** Accepted on 2026-12-25. Stages 0 to 4 and `deploy` are built.
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
@@ -17,7 +17,7 @@ questions: is it ready, is it healthy, and can I update it safely?
 | It connects with Metaphor, and other people can use it for free | It must run without Metaphor and know nothing about our products |
 | It watches production servers | Health, disk, memory, backups, certificates |
 | It also helps on a laptop | Preparing a deployment, and daily development |
-| The web page is built on `backbone-webapp` | The same React base as our other admin apps |
+| The web page is built on `backbone-webapp` | The same React base as our other admin apps; a full copy is public here, in `webapp/` |
 | The name stays for now | See "The name" under Risks |
 | The first alerts go to Telegram | Email comes second |
 
@@ -153,7 +153,8 @@ stop; they have no server, entities or database, and Mobydock must keep working 
 Its smallest useful crate, `backbone-health`, answers "is this service itself healthy?", which is not the question here.
 
 Stage 3 needed none of it: `watch` is a loop without a server of its own, and systemd keeps its log and starts it again.
-Stage 4 serves pages, so it is looked at again there, crate by crate:
+Stage 4 needed none either: `web` answers `GET` for five fixed addresses on this machine, which the standard library does
+in one small file. A sign-in would change that; then look again, crate by crate:
 
 | Crate | Possible use | Watch out |
 |---|---|---|
@@ -195,13 +196,17 @@ Stage 1 comes first because an update relies on its checks.
 
 ## The web page
 
-It is built on `backbone-webapp`, our React base, and shows the same JSON as `--json`. The built pages go inside the
-program, so a server still needs only one file.
+`mobydock web` serves one page and the same JSON as `status --json`. The built files are committed in `webapp/page/` and go
+inside the program, so a server needs one file and building it needs no Node.
 
-Settle this before stage 4 starts: **`backbone-webapp` is private and this repository is public.** A page built on it puts
-that code in the open. Either publish the base under a free licence, or keep the web page's source in a private repository
-and ship only its built files. `backbone-webapp` also expects the sign-in and list endpoints of a backbone service, so
-its use here starts with the layout and components, not the data layer.
+- **`webapp/` is a copy of `backbone-webapp`,** decided by the owner on 2026-12-25. That base is private, so the copy came
+  without its history, and without product names and the parts made for one product. Check the same when taking over a newer base.
+- **The page uses only the look of the base:** its colours, card and chips, from `webapp/src/mobydock/`. The base expects the
+  sign-in and list endpoints of a backbone service; nothing of that is in the built files, which are a tenth of the size.
+- **An old answer never looks good.** When Mobydock stops answering, the page says so and takes the colours away.
+- **Listening on `127.0.0.1` is not enough.** Another website can point its own name at that address, so a request for any
+  other name is refused, and so is one that another website starts.
+- **Two pages cause one look.** A look runs Docker and the commands of the stack, so an answer is shared for five seconds.
 
 ## Risks
 

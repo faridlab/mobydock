@@ -1,0 +1,133 @@
+/* The frame fills the screen's content area edge to edge: it gives back the shell's padding on every side, so
+   each pane scrolls on its own and the screen itself never does. */
+.frame {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  height: calc(100% + var(--bb-main-pad-top, 0px) + var(--bb-main-pad-bottom, 0px));
+  margin: calc(-1 * var(--bb-main-pad-top, 0px)) calc(-1 * var(--bb-main-pad-x, 0px))
+    calc(-1 * var(--bb-main-pad-bottom, 0px));
+  background: var(--bb-surface);
+  overflow: hidden;
+}
+
+.list,
+.detail,
+.context,
+.overlay,
+.layer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.list {
+  flex: none;
+  border-right: 1px solid var(--bb-rule);
+}
+
+.frame[data-layout="stacked"] .list {
+  flex: 1;
+  border-right: 0;
+}
+
+/* On a phone the list stays mounted under the open item, so it keeps its scroll for the way back. */
+.list[data-hidden] {
+  display: none;
+}
+
+.detail {
+  flex: 1;
+}
+
+.context {
+  flex: none;
+  border-left: 1px solid var(--bb-rule);
+}
+
+/* Over the item's right edge when there is no room beside it: the float shadow, one hairline. */
+.overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  background: var(--bb-surface);
+  border-left: 1px solid var(--bb-rule);
+  box-shadow: var(--bb-shadow-float);
+}
+
+/* A phone's open item: a layer fitted to the visible page, so its foot rides above the on-screen keyboard. It
+   covers the shell's phone bar; the item's own header carries the way back. */
+.layer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--bb-vv-top, 0px);
+  height: var(--bb-vv-height, 100dvh);
+  z-index: 150;
+  background: var(--bb-surface);
+}
+
+.paneHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--bb-rule);
+}
+
+/* A header's name and its status line. */
+.title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.titleText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--bb-muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status[data-tone="live"] {
+  color: var(--bb-ink-2);
+}
+.status[data-tone="live"] i {
+  background: var(--bb-good);
+}
+.status[data-tone="attention"] {
+  color: var(--bb-warn);
+}
+.status[data-tone="danger"] {
+  color: var(--bb-bad);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

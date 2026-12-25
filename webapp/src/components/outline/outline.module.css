@@ -1,0 +1,196 @@
+/*
+ * A two-level outline: each top entry is a hairline card. A plain item is one row; a group is a header row with
+ * its children under it, indented and divided by hairlines. A lifted row floats on a soft shadow. The grip, the
+ * row and the menu are each at least 40px tall, so a thumb lands on them.
+ */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.root ol[data-layout="column"] {
+  min-width: 0;
+}
+
+.card {
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+}
+
+.card[data-dragging] {
+  box-shadow:
+    0 0 0 1px var(--bb-border),
+    var(--bb-shadow-drag);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 6px 6px 6px 4px;
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+}
+
+.row[data-level="child"] {
+  min-height: 52px;
+  border-radius: 0;
+}
+
+.row[data-read-only] {
+  padding-left: 14px;
+}
+
+.children {
+  border-top: 1px solid var(--bb-rule);
+  padding-left: 20px;
+}
+
+.children > ol > li + li > .row,
+.children > ol > li[data-dragging] > .row {
+  border-top: 1px solid var(--bb-rule);
+}
+
+.children > ol > li[data-dragging] {
+  box-shadow:
+    0 0 0 1px var(--bb-border),
+    var(--bb-shadow-drag);
+  border-radius: var(--bb-r-md);
+}
+
+.grip {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--bb-r-ctl);
+  background: transparent;
+  color: var(--bb-faint);
+  touch-action: none;
+}
+
+.grip:hover:not(:disabled) {
+  background: var(--bb-field);
+  color: var(--bb-ink-2);
+}
+
+.grip:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: -2px;
+  color: var(--bb-ink);
+}
+
+.grip:disabled {
+  opacity: 0.45;
+}
+
+/* The row's body: the name, the summary under it and a slot for a chip. It opens the caller's editor. */
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--bb-r-ctl);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.main {
+  cursor: pointer;
+}
+
+button.main:hover:not(:disabled) {
+  background: var(--bb-field);
+}
+
+button.main:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: -2px;
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+
+.name[data-group] {
+  font-weight: 600;
+}
+
+.name[data-blank] {
+  color: var(--bb-dim);
+  font-weight: 400;
+}
+
+.summary {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--bb-dim);
+}
+
+.chip {
+  font-size: 12px;
+}
+
+.error {
+  font-size: 12.5px;
+  color: var(--bb-bad);
+}
+
+.menu {
+  flex: none;
+}
+
+.addRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 10px;
+}
+
+.children + .addRow,
+.card > .addRow {
+  border-top: 1px solid var(--bb-rule);
+}
+
+.rootAdd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.limit {
+  font-size: 12.5px;
+  color: var(--bb-dim);
+}
+
+.none {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bb-dim);
+}

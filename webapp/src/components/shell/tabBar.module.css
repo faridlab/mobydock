@@ -1,0 +1,111 @@
+/* The phone's bottom tab bar: five even targets under the screen, above the home indicator. Quiet until chosen:
+   the tab in use reads in ink on a soft pill, the rest in grey. A count is an amber pill: work waiting on you. */
+
+.bar {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-auto-flow: column;
+  align-items: stretch;
+  padding: 4px 4px env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--bb-edge);
+  background: var(--bb-surface);
+}
+
+.tab {
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border-radius: var(--bb-r-ctl);
+  color: var(--bb-dim);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: -2px;
+}
+
+.icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 28px;
+  border-radius: 14px;
+  transition: background-color 0.12s;
+}
+
+.label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 500;
+}
+
+.tab[data-active] {
+  color: var(--bb-ink);
+}
+.tab[data-active] .icon {
+  background: var(--bb-field);
+}
+.tab[data-active] .label {
+  font-weight: 600;
+}
+
+.tab:active .icon {
+  background: var(--bb-field-hover, var(--bb-field));
+}
+
+/* A tab whose screen is locked for the person: still there, its label muted, a small lock over its icon. */
+.tab[data-locked] .label {
+  color: var(--bb-muted);
+}
+
+.lock {
+  position: absolute;
+  top: -2px;
+  left: 30px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--bb-surface);
+  color: var(--bb-muted);
+  box-shadow: 0 0 0 1px var(--bb-edge);
+}
+
+.count {
+  position: absolute;
+  top: -4px;
+  left: 28px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--bb-warn-edge);
+  background: var(--bb-warn-wash);
+  color: var(--bb-warn);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon {
+    transition: none;
+  }
+}

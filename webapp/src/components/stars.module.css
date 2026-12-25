@@ -1,0 +1,14 @@
+.stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  vertical-align: middle;
+}
+
+.on {
+  color: var(--bb-star);
+}
+
+.off {
+  color: var(--bb-dot);
+}

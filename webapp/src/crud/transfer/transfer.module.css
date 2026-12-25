@@ -1,0 +1,51 @@
+/* The Export and Import dialogs: option cards, the two formats side by side, and the import's groups. */
+.option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--bb-rule);
+  border-radius: 8px;
+}
+
+.option[data-checked] {
+  border-color: var(--bb-primary-fill);
+  background: var(--bb-accent-wash, var(--bb-surface-sunken));
+}
+
+.option[data-disabled] {
+  opacity: 0.55;
+}
+
+.formats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.group > :global(.mantine-Anchor-root) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result :global(.mantine-Anchor-root) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}

@@ -1,0 +1,228 @@
+{
+  "_about": "Test vectors for reading dates and times in a time zone. Every date formatter that writes times for the same people runs this file unchanged, so two formatters stay equal by test, not by copying code. Data only: numbers and kinds, no words. A kit writes the month and day names, \"today\" and \"yesterday\" in its own words and tests those apart. zone is an IANA name; offsetMinutes is the same zone's fixed offset from UTC, for a kit that reads a zone as an offset (every zone here has no daylight saving). Change a vector here and in every kit's copy in one step; each copy is byte-equal.",
+  "wallClock": {
+    "_about": "An instant read in a zone: the calendar day (date, YYYY-MM-DD), the weekday (0 is Sunday) and the time of day on the 24-hour clock with a colon (time).",
+    "cases": [
+      {
+        "name": "past midnight in Jakarta, still the day before in UTC",
+        "at": "2026-11-13T17:30:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "date": "2026-11-14",
+        "weekday": 6,
+        "time": "00:30"
+      },
+      {
+        "name": "the same instant read in UTC",
+        "at": "2026-11-13T17:30:00Z",
+        "zone": "UTC",
+        "offsetMinutes": 0,
+        "date": "2026-11-13",
+        "weekday": 5,
+        "time": "17:30"
+      },
+      {
+        "name": "a minute before midnight in Makassar",
+        "at": "2026-11-13T15:59:00Z",
+        "zone": "Asia/Makassar",
+        "offsetMinutes": 480,
+        "date": "2026-11-13",
+        "weekday": 5,
+        "time": "23:59"
+      },
+      {
+        "name": "midnight in Jayapura",
+        "at": "2026-11-13T15:00:00Z",
+        "zone": "Asia/Jayapura",
+        "offsetMinutes": 540,
+        "date": "2026-11-14",
+        "weekday": 6,
+        "time": "00:00"
+      },
+      {
+        "name": "the first minute of a year in Jakarta",
+        "at": "2025-12-31T17:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "date": "2026-01-01",
+        "weekday": 4,
+        "time": "00:00"
+      },
+      {
+        "name": "a morning in August",
+        "at": "2026-08-17T03:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "date": "2026-08-17",
+        "weekday": 1,
+        "time": "10:00"
+      },
+      {
+        "name": "the last day of February",
+        "at": "2026-02-28T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "date": "2026-02-28",
+        "weekday": 6,
+        "time": "12:00"
+      },
+      {
+        "name": "an evening hour is written on the 24-hour clock",
+        "at": "2026-11-13T16:05:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "date": "2026-11-13",
+        "weekday": 5,
+        "time": "23:05"
+      },
+      {
+        "name": "an instant written with its own offset",
+        "at": "2026-11-14T00:30:00+07:00",
+        "zone": "UTC",
+        "offsetMinutes": 0,
+        "date": "2026-11-13",
+        "weekday": 5,
+        "time": "17:30"
+      },
+      {
+        "name": "a single-digit hour and minute are padded",
+        "at": "2026-11-13T01:05:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "date": "2026-11-13",
+        "weekday": 5,
+        "time": "08:05"
+      }
+    ]
+  },
+  "calendarDate": {
+    "_about": "A stored calendar date (no offset in the text) is a wall-clock reading: no zone moves its day.",
+    "cases": [
+      {
+        "name": "a date in Jakarta",
+        "text": "2026-11-13",
+        "zone": "Asia/Jakarta",
+        "date": "2026-11-13"
+      },
+      {
+        "name": "a date read where the day starts later",
+        "text": "2026-11-13",
+        "zone": "America/Los_Angeles",
+        "date": "2026-11-13"
+      },
+      {
+        "name": "the first day of a year in Jayapura",
+        "text": "2026-01-01",
+        "zone": "Asia/Jayapura",
+        "date": "2026-01-01"
+      },
+      {
+        "name": "the last day of a year in UTC",
+        "text": "2025-12-31",
+        "zone": "UTC",
+        "date": "2025-12-31"
+      },
+      {
+        "name": "a date with a time of day keeps its day",
+        "text": "2026-08-17T23:30:00",
+        "zone": "Asia/Jakarta",
+        "date": "2026-08-17"
+      }
+    ]
+  },
+  "dayLabel": {
+    "_about": "How a day divider or a day word names the day of `at`, seen at `now`, in the zone: today, yesterday, date (day and month, this year) or dateWithYear. date is the day of `at` in the zone.",
+    "cases": [
+      {
+        "name": "earlier the same day",
+        "at": "2026-11-14T01:00:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "today",
+        "date": "2026-11-14"
+      },
+      {
+        "name": "late the day before",
+        "at": "2026-11-13T16:30:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "yesterday",
+        "date": "2026-11-13"
+      },
+      {
+        "name": "just past midnight is today in Jakarta",
+        "at": "2026-11-13T17:30:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "today",
+        "date": "2026-11-14"
+      },
+      {
+        "name": "the same instant is yesterday in UTC",
+        "at": "2026-11-13T17:30:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "UTC",
+        "offsetMinutes": 0,
+        "kind": "yesterday",
+        "date": "2026-11-13"
+      },
+      {
+        "name": "two days back is the date",
+        "at": "2026-11-12T05:00:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "date",
+        "date": "2026-11-12"
+      },
+      {
+        "name": "a week back is the date",
+        "at": "2026-11-07T05:00:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Makassar",
+        "offsetMinutes": 480,
+        "kind": "date",
+        "date": "2026-11-07"
+      },
+      {
+        "name": "an earlier year carries the year",
+        "at": "2025-11-20T05:00:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "dateWithYear",
+        "date": "2025-11-20"
+      },
+      {
+        "name": "yesterday across a new year",
+        "at": "2025-12-31T16:00:00Z",
+        "now": "2026-01-01T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "yesterday",
+        "date": "2025-12-31"
+      },
+      {
+        "name": "two days back across a new year carries the year",
+        "at": "2025-12-30T05:00:00Z",
+        "now": "2026-01-01T05:00:00Z",
+        "zone": "Asia/Jayapura",
+        "offsetMinutes": 540,
+        "kind": "dateWithYear",
+        "date": "2025-12-30"
+      },
+      {
+        "name": "a day ahead is the date, never today",
+        "at": "2026-11-15T05:00:00Z",
+        "now": "2026-11-14T05:00:00Z",
+        "zone": "Asia/Jakarta",
+        "offsetMinutes": 420,
+        "kind": "date",
+        "date": "2026-11-15"
+      }
+    ]
+  }
+}

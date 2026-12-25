@@ -16,7 +16,7 @@ use mobydock::report::{Outcome, Report};
 use mobydock::update::{self, Database, Person, UpdateError};
 use mobydock::version::Version;
 use mobydock::watch::{self, Watcher};
-use mobydock::{check, config, status};
+use mobydock::{check, config, status, web};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -89,6 +89,14 @@ enum Command {
         /// Send a test message and stop
         #[arg(long, conflicts_with = "once")]
         test: bool,
+    },
+    /// The same as `status`, as a page in a browser on this machine. Changes nothing
+    Web {
+        #[command(flatten)]
+        place: Place,
+        /// The port on 127.0.0.1
+        #[arg(long, default_value_t = web::PORT)]
+        port: u16,
     },
 }
 
@@ -280,6 +288,23 @@ fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
     }
 }
 
+fn serve(place: &Place, port: u16) -> anyhow::Result<ExitCode> {
+    let (stack, machine) = open(place)?;
+    let listener =
+        web::listen(port).with_context(|| format!("cannot use port {port} on 127.0.0.1"))?;
+    let address = listener.local_addr().context("cannot read the port")?;
+    print(&format!(
+        "{} {} is at http://{address} on this machine only. Ctrl-C stops it.\n",
+        stack.name, stack.environment
+    ))?;
+    web::serve(&listener, || {
+        serde_json::to_string(&status::run(&stack, &machine))
+            .inspect_err(|error| eprintln!("mobydock: cannot write the result: {error}"))
+            .ok()
+    });
+    Ok(ExitCode::SUCCESS)
+}
+
 fn print(text: &str) -> anyhow::Result<()> {
     std::io::stdout()
         .write_all(text.as_bytes())
@@ -343,6 +368,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             deploy(&options, server.as_deref(), follow, plan.as_ref())
         }
         Command::Watch { place, once, test } => watch(&place, once, test),
+        Command::Web { place, port } => serve(&place, port),
     }
 }
 

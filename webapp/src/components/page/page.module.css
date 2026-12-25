@@ -1,0 +1,522 @@
+/*
+ * The shared page parts: the heading every page opens with, the width it keeps, the card, the empty state's
+ * frame and the sticky action bar. Calm and tactile: radius 16 cards, a hairline, no shadow.
+ */
+
+/* ── Heading ─────────────────────────────────────────────────────────── */
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-bottom: 22px;
+}
+
+.headingText {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.back,
+.crumbs {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--bb-dim);
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bb-text);
+  text-decoration: none;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.backLink:hover {
+  color: var(--bb-ink);
+}
+
+/* A page under another, with a square back button beside its title block (`backButton`): the button sits level
+   with the title, the trail and the line under it stay in the text column. */
+.heading[data-back-button] {
+  flex-wrap: nowrap;
+  align-items: center;
+  column-gap: 16px;
+}
+/* Beside a back button the trail is a small caption with a chevron between places, 4px above the title. */
+.heading[data-back-button] .crumbs {
+  margin-bottom: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-muted);
+}
+.heading[data-back-button] .headingText {
+  flex: 1 1 auto;
+}
+.backButtonSlot {
+  flex: none;
+  align-self: center;
+}
+.backButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-sm);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  cursor: pointer;
+}
+.backButton:hover {
+  background: var(--bb-surface-alt);
+}
+.crumb {
+  display: inline-flex;
+  align-items: center;
+}
+.crumbSep {
+  display: inline-flex;
+  margin: 0 6px;
+  color: var(--bb-muted);
+}
+@media (max-width: 639px) {
+  .heading[data-back-button] {
+    flex-wrap: wrap;
+  }
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--bb-page-title);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  text-wrap: pretty;
+  color: var(--bb-ink);
+}
+
+.sub {
+  margin: 4px 0 0;
+  color: var(--bb-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* On a phone the actions take the row under the title and wrap inside it, however tall the product's buttons. */
+@media (max-width: 639px) {
+  .actions {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+/* ── Page width ──────────────────────────────────────────────────────── */
+
+.page {
+  width: 100%;
+  min-width: 0;
+}
+
+.page[data-width="form"] {
+  max-width: var(--bb-page-form);
+}
+
+.page[data-width="wide"] {
+  max-width: var(--bb-page-wide);
+}
+
+.pageBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ── Card ────────────────────────────────────────────────────────────── */
+
+/* The card face (`--bb-card-edge`, `--bb-card-shadow`) is a product's; unset, a hairline and no shadow. */
+.card {
+  background: var(--bb-surface);
+  border: 1px solid var(--bb-card-edge, var(--bb-border));
+  border-radius: var(--bb-r-card);
+  box-shadow: var(--bb-card-shadow, none);
+  overflow: hidden;
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 0;
+}
+
+/* The title and its sentence keep a readable width: actions that do not fit beside them move to the next line. */
+.cardHeading {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.cardTitle {
+  overflow-wrap: break-word;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+.cardDescription {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--bb-dim);
+}
+
+/* A card that folds: its whole header is the button. */
+.cardToggle {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  min-height: 40px;
+  margin: -8px 0;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.cardToggle > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.cardToggle:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+  border-radius: var(--bb-r-ctl);
+}
+
+.cardChevron {
+  flex: none;
+  color: var(--bb-dim);
+  transition: transform 160ms ease;
+}
+
+.cardToggle[aria-expanded="true"] .cardChevron {
+  transform: rotate(180deg);
+}
+
+.card[data-folded] .cardHead {
+  padding-bottom: 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardChevron {
+    transition: none;
+  }
+}
+
+.cardActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.cardBody {
+  padding: 18px 20px 20px;
+}
+
+.card[data-flush] .cardBody {
+  padding: 0;
+}
+
+.cardHead + .cardBody[data-flush-head] {
+  padding-top: 14px;
+}
+
+.cardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  background: var(--bb-surface-sunken);
+  border-top: 1px solid var(--bb-rule);
+}
+
+/* ── Empty state ─────────────────────────────────────────────────────── */
+
+/* The frame sizes to the place it sits in, never to a wide table: a column of at most 420px, centred. */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(100%, 420px);
+  margin-inline: auto;
+  padding: 56px 20px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.empty[data-size="compact"] {
+  width: min(100%, 320px);
+  padding: 20px 12px;
+  gap: 4px;
+}
+
+.emptyMark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 6px;
+  border-radius: var(--bb-r-ctl);
+  border: 1px solid var(--bb-edge);
+  background: var(--bb-surface-alt);
+  color: var(--bb-text);
+}
+
+.empty[data-size="compact"] .emptyMark {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 2px;
+}
+
+/* A product's own drawing for a whole-area state (`setStateArt`): centred, as tall as the drawing, with the gap
+   the skeleton's tile keeps under it. On a page of its own it stands a little further from the title. */
+.stateArt {
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+  line-height: 0;
+}
+
+.stateArt[data-place="compact"] {
+  margin-bottom: 2px;
+}
+
+.stateArt[data-place="page"] {
+  margin-bottom: 12px;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+.emptyBody {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--bb-dim);
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ── Sticky action bar ───────────────────────────────────────────────── */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* A button never reaches past the bar: a long label is cut short inside its own pill. */
+.bar .primary,
+.bar .secondary {
+  max-width: 100%;
+}
+
+/* Wide screens: the bar is part of the page, at the foot of what it saves, to the right. */
+.bar[data-mode="inline"] {
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/*
+ * Phones: pinned to the foot of the scroll area, above the home indicator. A shell with a bottom tab bar sets
+ * --bb-bottom-inset to the bar's height so this one rests on it.
+ */
+.bar[data-mode="sticky"] {
+  position: sticky;
+  /* A sticky box stops at the scroll area's padding; the shell says how deep that is, so the bar sits on the
+     edge (and on a bottom tab bar, when there is one). */
+  bottom: calc(var(--bb-bottom-inset, 0px) - var(--bb-main-pad-bottom, 0px));
+  z-index: 20;
+  /* Labels that do not fit beside each other take a line each instead of being cut. */
+  flex-wrap: wrap;
+  margin-inline: -16px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: var(--bb-surface);
+  border-top: 1px solid var(--bb-border);
+  box-sizing: border-box;
+}
+
+/*
+ * Pinned on a wide screen: a rounded strip floating at the foot of the content column, kept in view while the
+ * page scrolls under it. It has the page's width because it sits in the page's body.
+ */
+.bar[data-mode="float"] {
+  position: sticky;
+  bottom: calc(var(--bb-bottom-inset, 0px) + 16px - var(--bb-main-pad-bottom, 0px));
+  z-index: 20;
+  padding: 8px 8px 8px 18px;
+  background: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  box-shadow: var(--bb-shadow-pop);
+}
+
+.barSummary {
+  display: none;
+  min-width: 0;
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--bb-text);
+}
+
+.bar[data-mode="inline"] .barSummary,
+.bar[data-mode="float"] .barSummary {
+  display: block;
+  flex: 1 1 auto;
+}
+
+/* On a wide screen the buttons keep their words whole: a long summary wraps instead of squeezing them. */
+.bar[data-mode="inline"] .primary,
+.bar[data-mode="inline"] .secondary,
+.bar[data-mode="float"] .primary,
+.bar[data-mode="float"] .secondary,
+.bar .more {
+  flex-shrink: 0;
+}
+
+/*
+ * A bar with little room of its own (a page beside a side panel): the summary takes its own line above the
+ * buttons, which sit to the right and wrap onto a second row instead of overflowing.
+ */
+.bar[data-narrow] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 8px;
+}
+
+.bar[data-narrow] .barSummary {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* A held-back main button keeps its near-black, faded, so the bar still shows which way is the main one. */
+.bar .primary:where(:disabled, [data-disabled]):not([data-loading]) {
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-contrast);
+  border-color: transparent;
+  opacity: 0.4;
+}
+
+/* Pinned on a phone: the summary keeps its own line above the buttons. */
+.bar[data-mode="sticky"][data-pinned] {
+  row-gap: 8px;
+}
+
+.bar[data-mode="sticky"][data-pinned] .barSummary {
+  display: block;
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* A pinned bar arrives without a jump: a short rise, skipped for people who ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .bar[data-pinned] {
+    animation: barIn 160ms ease-out;
+  }
+}
+
+@keyframes barIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.bar[data-mode="sticky"] .primary {
+  flex: 999 1 auto;
+  height: 48px;
+  font-size: 15px;
+}
+
+/* Beside the main button it keeps its own width; alone on a line it fills it. */
+.bar[data-mode="sticky"] .secondary {
+  flex: 1 1 auto;
+}
+
+.bar[data-mode="sticky"] .secondary,
+.bar[data-mode="sticky"] .more {
+  height: 48px;
+  min-width: 48px;
+}
+
+/* ── Phones ──────────────────────────────────────────────────────────── */
+
+@media (max-width: 639px) {
+  .title {
+    font-size: var(--bb-page-title-phone);
+  }
+
+  .actions > :is(button, a) {
+    min-height: 40px;
+  }
+
+  .cardHead {
+    padding: 16px 16px 0;
+  }
+
+  .cardBody {
+    padding: 14px 16px 16px;
+  }
+
+  .cardFoot {
+    padding: 12px 16px;
+  }
+}

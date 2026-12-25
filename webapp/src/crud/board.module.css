@@ -1,0 +1,113 @@
+/* Columns side by side, scrolling sideways inside the card when there are many. */
+.board {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  overflow-x: auto;
+  align-items: flex-start;
+}
+.column {
+  flex: 0 0 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--bb-surface-alt);
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+.label {
+  min-width: 0;
+}
+.count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bb-surface);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+}
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px;
+  max-height: 640px;
+  overflow-y: auto;
+}
+.card {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--bb-border);
+  border-radius: 10px;
+  background: var(--bb-surface);
+  text-align: left;
+}
+button.card:hover {
+  border-color: var(--bb-border-hover, var(--bb-ink));
+}
+.more,
+.asList {
+  padding: 8px 6px;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.more:hover,
+.asList:hover {
+  color: var(--bb-ink);
+}
+.empty {
+  padding: 32px 16px;
+  font-size: 13px;
+  color: var(--bb-muted);
+  text-align: center;
+}
+
+/* A card's own lines: the title, then a few label · value facts. */
+.cardTitle {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+.cardSub {
+  font-size: 12px;
+  color: var(--bb-dim);
+}
+.cardFacts {
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--bb-text);
+}
+.cardFact {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cardFactLabel {
+  color: var(--bb-muted);
+  white-space: nowrap;
+}
+.cardFactValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}

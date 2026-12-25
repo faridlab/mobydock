@@ -1,0 +1,182 @@
+/* The signed-out pages: the app's stone ground, one card in the middle of it, calm and narrow. */
+
+.ground {
+  min-height: var(--bb-app-height, 100dvh);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: max(48px, 10vh) 16px 48px;
+  background: var(--bb-ground);
+}
+
+.column {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.logo {
+  max-height: 40px;
+  max-width: 220px;
+  object-fit: contain;
+}
+
+.name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+.card {
+  padding: 28px 24px 24px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+  box-shadow: var(--bb-shadow-hair);
+}
+
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--bb-ink);
+}
+
+.mark {
+  margin-bottom: 12px;
+}
+
+/* An outcome that went through: a check in a round, soft green well. */
+.done {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--bb-good-wash);
+  color: var(--bb-good);
+}
+
+/* A secondary action that waits (a resend counting down): an outline with a faint label, not a grey slab. */
+.waiting:disabled {
+  background: transparent;
+  border: 1.5px solid var(--bb-border);
+  color: var(--bb-faint);
+}
+
+/* A quiet note under an outcome ("not in your inbox? check spam"): a sunken box with its mark at the left. */
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--bb-surface-sunken);
+  color: var(--bb-text);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* The note as a warning: a sign-in that did not go through. */
+.note[data-tone="warn"] {
+  background: var(--bb-warn-wash);
+  color: var(--bb-warn);
+}
+
+/* A link between the signed-out pages ("Forgot password?"): the accent, or the product's own colour for it. */
+.link {
+  color: var(--bb-auth-link, var(--bb-accent));
+}
+
+.subtitle {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--bb-text);
+}
+
+.body {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.footer {
+  text-align: center;
+  font-size: 14px;
+  color: var(--bb-text);
+}
+
+/* The split frame (`setAuthAside`): the product's panel on the left, the form alone on the plain surface. */
+.split {
+  min-height: var(--bb-app-height, 100dvh);
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  background: var(--bb-surface);
+}
+
+.aside {
+  position: relative;
+  min-height: var(--bb-app-height, 100dvh);
+  overflow: hidden;
+}
+
+.formSide {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 48px 24px;
+}
+
+/* Beside a panel the form stands on its own: no card around it, and the logo is the panel's to show. */
+.card[data-split] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.brand[data-split-brand] {
+  display: none;
+}
+
+/* Too narrow for two halves: the panel steps aside and the logo comes back over the form. */
+@media (max-width: 900px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .aside {
+    display: none;
+  }
+  .formSide {
+    align-items: flex-start;
+    padding-top: max(48px, 10vh);
+  }
+  .brand[data-split-brand] {
+    display: flex;
+  }
+}
+
+@media (max-width: 420px) {
+  .ground {
+    padding-top: 32px;
+  }
+  .card {
+    padding: 22px 18px 18px;
+  }
+}

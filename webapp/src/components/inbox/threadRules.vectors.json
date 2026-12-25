@@ -1,0 +1,176 @@
+{
+  "_about": "Test vectors for the pure rules of a chat thread. Every chat kit that keeps these rules runs this file unchanged, so two kits stay equal by test, not by copying code. Data only: no words, no zone, no clock. A kit adds its own tests for the words it says and the zone it reads days in. Change a vector here and in every kit's copy in one step; each copy is byte-equal.",
+  "groupPositions": {
+    "_about": "senders: one value per bubble, equal for one sender (true is the reader's own; a text is one person's id). minutes: optional, one per bubble, the minute it was written at (null when its time is not known); with it, a run also ends where the same sender pauses for more than five minutes. expected: the place of each bubble in its run.",
+    "cases": [
+      { "name": "empty thread", "senders": [], "expected": [] },
+      { "name": "one bubble", "senders": [true], "expected": ["single"] },
+      {
+        "name": "runs of the same sender",
+        "senders": [true, true, true, false, true],
+        "expected": ["first", "mid", "last", "single", "single"]
+      },
+      {
+        "name": "two bubbles from one sender",
+        "senders": [false, false],
+        "expected": ["first", "last"]
+      },
+      {
+        "name": "alternating senders never group",
+        "senders": [true, false, true, false],
+        "expected": ["single", "single", "single", "single"]
+      },
+      {
+        "name": "a long run has one first, one last and middles between",
+        "senders": [false, false, false, false, false],
+        "expected": ["first", "mid", "mid", "mid", "last"]
+      },
+      {
+        "name": "two runs side by side keep their own ends",
+        "senders": [true, true, false, false, false, true],
+        "expected": ["first", "last", "first", "mid", "last", "single"]
+      },
+      {
+        "name": "the same sender within five minutes of the bubble before stays in the run",
+        "senders": [true, true, true],
+        "minutes": [0, 4, 8],
+        "expected": ["first", "mid", "last"]
+      },
+      {
+        "name": "a pause of exactly five minutes still joins, one of more than five starts a new run",
+        "senders": [false, false, false],
+        "minutes": [0, 5, 11],
+        "expected": ["first", "last", "single"]
+      },
+      {
+        "name": "a long pause splits one sender into two runs",
+        "senders": [true, true, true, true],
+        "minutes": [0, 1, 30, 31],
+        "expected": ["first", "last", "first", "last"]
+      },
+      {
+        "name": "a different person on the store's side starts a new run at once, however close",
+        "senders": ["ayu", "ayu", "dimas", "dimas", "ayu"],
+        "minutes": [0, 1, 2, 3, 4],
+        "expected": ["first", "last", "first", "last", "single"]
+      },
+      {
+        "name": "a bubble with no known time does not end a run",
+        "senders": [true, true, true],
+        "minutes": [0, null, 40],
+        "expected": ["first", "mid", "last"]
+      },
+      {
+        "name": "the pause is measured from the bubble before, not from the first of the run",
+        "senders": [true, true, true, true],
+        "minutes": [0, 4, 8, 12],
+        "expected": ["first", "mid", "mid", "last"]
+      }
+    ]
+  },
+  "deliveryLines": {
+    "_about": "lines: id, mine, and state for a message still on its way (sending, failed) or stored (sent). readUpTo: the id of the latest read mark, or null. expected: the delivery line each bubble shows, null for none: every own message shows one.",
+    "cases": [
+      { "name": "empty thread", "lines": [], "readUpTo": null, "expected": [] },
+      {
+        "name": "every stored own message says sent, the other party's lines nothing",
+        "lines": [
+          { "id": "a", "mine": true },
+          { "id": "b", "mine": false },
+          { "id": "c", "mine": true },
+          { "id": "d", "mine": true }
+        ],
+        "readUpTo": null,
+        "expected": ["sent", null, "sent", "sent"]
+      },
+      {
+        "name": "a read mark on a message reads it and every own message before it",
+        "lines": [
+          { "id": "a", "mine": true },
+          { "id": "b", "mine": true },
+          { "id": "c", "mine": true }
+        ],
+        "readUpTo": "b",
+        "expected": ["read", "read", "sent"]
+      },
+      {
+        "name": "a read mark on a later line of the other party reads the message before it",
+        "lines": [{ "id": "a", "mine": true }, { "id": "b", "mine": false }],
+        "readUpTo": "b",
+        "expected": ["read", null]
+      },
+      {
+        "name": "a read mark before the newest own message leaves that one sent",
+        "lines": [{ "id": "a", "mine": true }, { "id": "b", "mine": true }],
+        "readUpTo": "a",
+        "expected": ["read", "sent"]
+      },
+      {
+        "name": "a read mark that names no line reads nothing",
+        "lines": [{ "id": "a", "mine": true }],
+        "readUpTo": "older",
+        "expected": ["sent"]
+      },
+      {
+        "name": "a sending or failed message shows its own state, the stored ones around it keep theirs",
+        "lines": [
+          { "id": "a", "mine": true },
+          { "id": "b", "mine": true, "state": "failed" },
+          { "id": "c", "mine": true, "state": "sending" },
+          { "id": "d", "mine": true }
+        ],
+        "readUpTo": "a",
+        "expected": ["read", "failed", "sending", "sent"]
+      },
+      {
+        "name": "a read mark past a message that never arrived does not turn it into read",
+        "lines": [{ "id": "a", "mine": true, "state": "failed" }, { "id": "b", "mine": false }],
+        "readUpTo": "b",
+        "expected": ["failed", null]
+      },
+      {
+        "name": "a stored message with the explicit state sent counts as stored",
+        "lines": [{ "id": "a", "mine": true, "state": "sent" }, { "id": "b", "mine": false }],
+        "readUpTo": null,
+        "expected": ["sent", null]
+      },
+      {
+        "name": "only the other party's lines: nothing to show",
+        "lines": [{ "id": "a", "mine": false }, { "id": "b", "mine": false }],
+        "readUpTo": "b",
+        "expected": [null, null]
+      }
+    ]
+  },
+  "dayBreaks": {
+    "_about": "daysAgo: for each item, how many calendar days before the reader's today it fell on, null when its time is not known. breaks: whether a day divider stands before the item. A kit turns daysAgo into its own times and day names, runs its divider rule, and compares only whether each item got one.",
+    "cases": [
+      { "name": "empty thread", "daysAgo": [], "breaks": [] },
+      {
+        "name": "a divider where the day changes, none for items with no time",
+        "daysAgo": [1, 1, null, 0, null, 0],
+        "breaks": [true, false, false, true, false, false]
+      },
+      {
+        "name": "an item with no time does not end the day before it",
+        "daysAgo": [2, null, 2, 1],
+        "breaks": [true, false, false, true]
+      },
+      {
+        "name": "the first item always starts a day, unless its time is unknown",
+        "daysAgo": [null, 3, 3],
+        "breaks": [false, true, false]
+      },
+      {
+        "name": "a day that comes back after another gets its divider again",
+        "daysAgo": [2, 1, 2],
+        "breaks": [true, true, true]
+      },
+      {
+        "name": "only items with no time: no divider",
+        "daysAgo": [null, null],
+        "breaks": [false, false]
+      }
+    ]
+  }
+}

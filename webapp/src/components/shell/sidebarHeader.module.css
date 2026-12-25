@@ -1,0 +1,296 @@
+/* The `sidebar-header` layout: a labelled sidebar on the left, a header bar over the screen. Flat and white: the
+   sidebar and the bar are parted from the screen by a hairline, not by a ground around a card. */
+
+.frame {
+  display: flex;
+  height: var(--bb-app-height, 100dvh);
+  background: var(--bb-surface);
+}
+
+.side {
+  flex: none;
+  display: flex;
+  min-height: 0;
+}
+
+.column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ── The labelled sidebar ─────────────────────────────────────────────── */
+
+.nav {
+  width: 240px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 24px 16px;
+  background: var(--bb-surface);
+  border-right: 1px solid var(--bb-border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 35px;
+  /* 28px down to the first row: a 20px spacer and the 4px gap on each side of it. */
+  margin-bottom: 28px;
+  color: var(--bb-ink);
+  text-decoration: none;
+}
+
+.wordmark {
+  display: block;
+  height: 35px;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.brandMark {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--bb-r-sm);
+  object-fit: contain;
+}
+
+.brandLabel {
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* Room for a row's focus ring at the edges of the scroll area. */
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.navFoot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--bb-r-sm);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 23px;
+  color: var(--bb-ink-2);
+  text-decoration: none;
+}
+
+.row:hover {
+  background: var(--bb-row-hover);
+}
+
+.row[data-active] {
+  background: var(--bb-sel-wash);
+  color: var(--bb-sel);
+}
+
+.rowIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--bb-text);
+}
+
+.row[data-active] .rowIcon {
+  color: var(--bb-sel);
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A screen's count pill. A product recolours every one through --bb-menu-count-bg / -color (a red badge, for
+   instance); the open app's keeps the selection's colour below unless the product sets those too. */
+.count {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 100px;
+  background: var(--bb-menu-count-bg, var(--bb-chip));
+  color: var(--bb-menu-count-color, var(--bb-ink-2));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+}
+
+/* On the open app the count takes the selection's colour, like the row it sits on. */
+.count[data-on] {
+  background: var(--bb-menu-count-bg, var(--bb-sel));
+  color: var(--bb-menu-count-color, var(--bb-on-accent));
+}
+
+/* The open app's screens, under its row. */
+.subs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 6px;
+}
+
+.subGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.subHead {
+  padding: 8px 4px 2px 44px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-dim);
+}
+
+.sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 8px 30px;
+  border-radius: var(--bb-r-sm);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--bb-muted);
+  text-decoration: none;
+}
+
+.sub:hover {
+  color: var(--bb-ink-2);
+  background: var(--bb-row-hover);
+}
+
+.sub[data-active] {
+  color: var(--bb-sel);
+  font-weight: 600;
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 14px;
+  border-radius: 50%;
+  background: var(--bb-dot);
+}
+
+.sub[data-active] .dot {
+  background: var(--bb-sel);
+}
+
+.subLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── The header bar ───────────────────────────────────────────────────── */
+
+.header {
+  flex: none;
+  height: 68px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 32px;
+  background: var(--bb-surface);
+  border-bottom: 1px solid var(--bb-border);
+}
+
+.headerStart {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search {
+  flex: 1;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.headerEnd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.navButton {
+  display: none;
+}
+
+/* ── The screen ───────────────────────────────────────────────────────── */
+
+.main {
+  --bb-main-pad-top: 28px;
+  --bb-main-pad-bottom: 32px;
+  --bb-main-pad-x: 32px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--bb-main-pad-top) var(--bb-main-pad-x) var(--bb-main-pad-bottom);
+  background: var(--bb-surface);
+}
+
+/* ── Phone: the sidebar folds into a drawer opened from the bar ───────── */
+
+@media (max-width: 48em) {
+  .side {
+    display: none;
+  }
+
+  .navButton {
+    display: inline-flex;
+  }
+
+  .header {
+    height: 56px;
+    padding: 0 12px;
+  }
+
+  .main {
+    --bb-main-pad-top: 16px;
+    --bb-main-pad-bottom: 24px;
+    --bb-main-pad-x: 16px;
+  }
+}

@@ -1,0 +1,861 @@
+/* The shell: an icon rail on the ground, then one card holding the app's sidebar and the screen. Generous
+   spacing throughout: rows read as targets, not as a dense list. */
+
+.frame {
+  display: flex;
+  height: var(--bb-app-height, 100dvh);
+  background: var(--bb-ground);
+}
+
+/* ── Icon rail ─────────────────────────────────────────────────────────── */
+
+.rail {
+  width: 64px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0;
+  gap: 4px;
+}
+
+/* A raised white tile: the product's tile at the top, and the app in use. */
+.badge,
+.railBtn[data-active] {
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  box-shadow:
+    0 0 0 1px var(--bb-edge),
+    var(--bb-shadow-tile);
+}
+
+.badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.badgeImg {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  object-fit: contain;
+}
+
+.sep {
+  width: 22px;
+  height: 1px;
+  margin: 8px auto;
+  background: var(--bb-veil-2);
+}
+
+/* One function's apps on the rail; a line separates it from the run above. */
+.railRun {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.railBtn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--bb-r-md);
+  display: grid;
+  place-items: center;
+  color: var(--bb-text);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.railBtn:hover {
+  background: var(--bb-veil);
+  color: var(--bb-ink);
+}
+
+/* A group whose every screen is locked for the person: a small lock over the corner of its button. */
+.railBtn[data-locked] {
+  position: relative;
+  color: var(--bb-muted);
+}
+
+.railLock {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--bb-surface);
+  color: var(--bb-muted);
+  box-shadow: 0 0 0 1px var(--bb-edge);
+}
+
+/* The apps scroll when the window is too short for all of them, so the foot below stays on screen. */
+.railApps {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.railApps::-webkit-scrollbar {
+  display: none;
+}
+
+.railFoot {
+  flex: none;
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The rail in the phone's drawer: each app's name beside its icon, so the rail is the one list of apps. */
+/* It is as wide as its longest name needs, never under 112px and never more than 44% of the drawer, so the
+   sidebar beside it keeps the rest; a name that does not fit wraps to a second line. */
+.rail[data-labelled] {
+  width: max-content;
+  min-width: 112px;
+  max-width: 44%;
+  align-items: stretch;
+  padding: 12px 8px;
+}
+
+.rail[data-labelled] .badge {
+  align-self: flex-start;
+}
+
+.rail[data-labelled] .sep {
+  align-self: stretch;
+  width: auto;
+}
+
+.rail[data-labelled] .railApps,
+.rail[data-labelled] .railRun,
+.rail[data-labelled] .railFoot {
+  align-items: stretch;
+}
+
+.railHead {
+  padding: 8px 10px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--bb-dim);
+}
+
+.railBtnNamed {
+  width: auto;
+  height: auto;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  text-decoration: none;
+}
+
+.railBtnNamed svg {
+  flex: none;
+}
+
+/* Two lines at most, then an ellipsis; a longer word breaks rather than runs out of its row. */
+.railName {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.25;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* ── The card: sidebar and screen ─────────────────────────────────────── */
+
+.card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  margin: 10px 10px 10px 0;
+  border: 1px solid var(--bb-edge);
+  border-radius: var(--bb-r-panel);
+  overflow: hidden;
+  background: var(--bb-surface);
+}
+
+.sidebar {
+  position: relative;
+  width: 288px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bb-sidebar);
+  border-right: 1px solid var(--bb-edge);
+}
+
+.sideHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* Level with the product's tile on the rail, and on the same 6px gutter as the rows below. */
+  padding: 6px 6px 4px;
+}
+
+/* The name over what kind of workspace it is: two short lines beside the mark. */
+.titleText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sideTitle {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--bb-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sideSub {
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--bb-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title row: the workspace's name, then the selector icon beside the search. The whole name opens its menu. */
+.switcher {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px 4px 6px;
+  border-radius: var(--bb-r-sm);
+}
+
+/* The title without a menu: the same mark and name, not a button. */
+.switcherPlain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px 4px 6px;
+}
+
+.switcher:hover {
+  background: var(--bb-row-hover);
+}
+
+.switcherIcon {
+  flex: none;
+  margin-left: auto;
+  color: var(--bb-dim);
+}
+
+.sideSearch {
+  flex: none;
+  padding: 2px 6px 6px;
+}
+
+.sideBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* One tight gutter: a row's highlight runs almost to the sidebar's edges, its text inset inside the row. */
+  padding: 2px 6px 16px;
+}
+
+/* The open app's name, above its screens. */
+.appLabel {
+  padding: 12px 10px 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-muted);
+}
+
+.secLabel {
+  padding: 14px 10px 4px;
+  font-size: 12.5px;
+  color: var(--bb-dim);
+}
+
+/* One function's screens. */
+.group + .group {
+  margin-top: 6px;
+}
+
+/* A group's heading folds it away. */
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 10px 4px;
+  font-size: 12.5px;
+  color: var(--bb-dim);
+  border-radius: var(--bb-r-sm);
+}
+
+.groupHead:hover {
+  color: var(--bb-text);
+}
+
+.groupChevron {
+  flex: none;
+  transition: transform 120ms ease;
+}
+
+.groupChevron[data-closed] {
+  transform: rotate(-90deg);
+}
+
+/* ── The full menu (`rail-full`): every group under its own heading, all open ───────── */
+
+.fullGroup + .fullGroup {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bb-edge);
+}
+
+.fullHeading {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.fullHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--bb-r-sm);
+  color: var(--bb-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.fullHead:hover {
+  background: var(--bb-row-hover);
+}
+
+.fullHeadIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--bb-text);
+}
+
+.fullHeadName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fullHead .groupChevron {
+  color: var(--bb-dim);
+}
+
+.fullSectionLabel {
+  padding: 10px 10px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bb-muted);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--bb-r-sm);
+  color: var(--bb-ink-2);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.row:hover {
+  background: var(--bb-row-hover);
+}
+
+.row[data-active] {
+  background: var(--bb-row-on);
+  color: var(--bb-ink);
+  font-weight: 500;
+}
+
+.rowIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--bb-text);
+}
+
+.row[data-active] .rowIcon {
+  color: var(--bb-ink);
+}
+
+.rowLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A screen the caller may not open: still listed, in muted text, with a lock at its end. The muted token (not the
+   dim one) keeps the name above the contrast a label needs. */
+.row[data-locked] {
+  color: var(--bb-muted);
+}
+
+.row[data-locked] .rowIcon {
+  color: var(--bb-dim);
+}
+
+.rowLock {
+  margin-left: auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--bb-dim);
+}
+
+/* A row's live number, right-aligned, in figures that do not jitter. */
+.rowCount {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--bb-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-dim);
+}
+
+/* A screen's row with its actions: one control, the menu, sits over the row's right end, shown on hover or keyboard
+   focus in place of the count; on a touch screen (no hover) it always shows. */
+.rowWrap {
+  position: relative;
+}
+
+.rowActions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: none;
+  gap: 2px;
+  transform: translateY(-50%);
+}
+
+.rowWrap:hover .rowActions,
+.rowWrap:focus-within .rowActions,
+.rowActions:has([aria-expanded="true"]) {
+  display: inline-flex;
+}
+
+.rowWrap:hover .rowCount,
+.rowWrap:focus-within .rowCount {
+  visibility: hidden;
+}
+
+@media (hover: none) {
+  .rowActions {
+    display: inline-flex;
+  }
+
+  .rowWrap .rowCount {
+    margin-right: 30px;
+  }
+}
+
+/* The sidebar's right edge: drag to resize. A wide invisible target over a hairline that shows on hover. */
+.resizer {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+}
+
+.resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after {
+  background: var(--bb-veil-3);
+}
+
+.resizer:focus-visible {
+  outline: none;
+}
+
+/* On a column's left edge (the record panel), the same handle mirrored. */
+.resizer[data-edge="left"] {
+  right: auto;
+  left: -5px;
+}
+
+/* While a drag is on, the whole page shows the resize cursor and selects no text. */
+:global(body[data-bb-resizing]) {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/*
+ * The screen's scroll area. Its top and bottom padding are variables so a bar pinned inside it (a sticky save
+ * bar, a chip row) can sit at the very edge instead of a padding's height in from it.
+ */
+.main {
+  --bb-main-pad-top: 24px;
+  --bb-main-pad-bottom: 36px;
+  --bb-main-pad-x: 28px;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--bb-main-pad-top) var(--bb-main-pad-x) var(--bb-main-pad-bottom);
+  background: var(--bb-surface);
+}
+
+/* ── The record panel: its own card beside the screen ───────────────── */
+
+.card {
+  position: relative;
+}
+
+.panel {
+  position: relative;
+  flex: none;
+  display: flex;
+  min-width: 0;
+  margin: 10px 10px 10px -2px;
+  border: 1px solid var(--bb-edge);
+  border-radius: var(--bb-r-panel);
+  background: var(--bb-surface);
+}
+
+.panelBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+/*
+ * The open records as tabs over the panel, the way an editor draws its files: the strip is sunken, the tabs
+ * stand on its bottom edge, and the open one takes the panel's own colour and covers the strip's bottom line,
+ * so it reads as one piece with the record below it. A line of ink along its top marks it at a glance.
+ */
+.panelTabs {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 6px 6px 0;
+  border-bottom: 1px solid var(--bb-edge);
+  background: var(--bb-surface-sunken);
+}
+
+.panelTabs > :not(.panelTabList) {
+  align-self: center;
+}
+
+.panelTabList {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  /* Reach over the strip's bottom line, so the open tab can cover it. */
+  margin-bottom: -1px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.panelTab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--bb-r-sm) var(--bb-r-sm) 0 0;
+  color: var(--bb-muted);
+}
+
+.panelTab:hover {
+  background: var(--bb-row-hover);
+  color: var(--bb-text);
+}
+
+.panelTab[data-active] {
+  background: var(--bb-surface);
+  border-color: var(--bb-edge);
+  color: var(--bb-ink);
+  box-shadow: inset 0 2px 0 var(--bb-ink);
+}
+
+.panelTabMain {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: inherit;
+}
+
+.panelTabLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * A folded panel's way back, at the screen's bottom right, clear of a page's own controls at the top. Above a
+ * bar floating over the foot of the screen (a pinned save bar) it rises over it: RecordPanel sets `bottom`.
+ * It sits above the bar's layer too, so it is never under it while it moves.
+ */
+.panelToggle {
+  position: absolute;
+  right: 16px;
+  /* Above the phone's tab bar when it shows (`--bb-tab-bar`, set while it is on screen). */
+  bottom: calc(16px + var(--bb-tab-bar, 0px));
+  z-index: 21;
+  transition: bottom 160ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panelToggle {
+    transition: none;
+  }
+}
+
+/* ── Phone ─────────────────────────────────────────────────────────────── */
+
+.phoneBar {
+  display: none;
+}
+
+.drawerBody {
+  display: flex;
+  height: 100%;
+  background: var(--bb-ground);
+}
+
+.drawerBody .sidebar {
+  flex: 1;
+  /* May shrink below its content, so the workspace's name ends in an ellipsis instead of being cut. */
+  min-width: 0;
+  width: auto;
+  border-right: 0;
+  border-radius: var(--bb-r-panel) 0 0 var(--bb-r-panel);
+}
+
+/* The drawer is narrow: the workspace's name and what it is wrap onto as many lines as they need, never cut. */
+.drawerBody .sideTitle,
+.drawerBody .sideSub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+/* The phone's drawer in the full menu: the sidebar alone, filling it, with the person's menu at its foot. */
+.drawerBody[data-full] {
+  flex-direction: column;
+}
+
+.drawerBody[data-full] .sidebar {
+  flex: 1;
+  border-radius: 0;
+}
+
+.drawerFoot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--bb-edge);
+  background: var(--bb-sidebar);
+}
+
+@media (max-width: 48em) {
+  .frame > .rail {
+    display: none;
+  }
+
+  .card {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    flex-direction: column;
+  }
+
+  .card > .sidebar {
+    display: none;
+  }
+
+  .phoneBar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--bb-edge);
+    background: var(--bb-surface);
+  }
+
+  /* The workspace's mark and name, and where the person is, between the drawer button and the search. */
+  .phoneTitle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .main {
+    --bb-main-pad-top: 12px;
+    --bb-main-pad-bottom: 28px;
+    --bb-main-pad-x: 16px;
+    padding: var(--bb-main-pad-top) var(--bb-main-pad-x) var(--bb-main-pad-bottom);
+  }
+}
+
+/* ── The person at the end of a header bar (the `sidebar-header` layout) ── */
+
+.personBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 280px;
+  padding: 2px 6px 2px 2px;
+  border-radius: var(--bb-r-sm);
+}
+
+.personBtn:hover {
+  background: var(--bb-row-hover);
+}
+
+/* The person's initials on the ink of the interface, in either look. */
+.personBtn .personAvatar {
+  background: var(--bb-ink);
+  color: var(--bb-on-ink);
+}
+
+.personText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.personName {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--bb-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.personSub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On a phone the person in a header bar is their avatar alone. */
+@media (max-width: 48em) {
+  .personText {
+    display: none;
+  }
+}
+
+/* The head of the person's menu: their initials, name and email, and the product's chip (`setUserMenuLook`). */
+.menuHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.menuHead[data-badged] {
+  align-items: flex-start;
+  padding: 10px;
+}
+.menuHead[data-badged] .menuHeadAvatar {
+  margin-top: 4px;
+}
+.menuHead .personAvatar {
+  background: var(--bb-ink);
+  color: var(--bb-on-ink);
+}
+.menuBadge {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bb-chip);
+  color: var(--bb-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

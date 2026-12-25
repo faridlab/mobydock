@@ -1,0 +1,54 @@
+/* A changed field: a quiet edits mark by its label, and what it was under its value. */
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--bb-accent-edge, var(--bb-border));
+  background: var(--bb-accent-wash);
+  color: var(--bb-accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.mark:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 3px;
+}
+.lines[data-open] {
+  border-left: 2px solid var(--bb-rule);
+  padding-left: 10px;
+}
+
+.was {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  line-height: 1.4;
+}
+.was s {
+  color: var(--bb-faint);
+  text-decoration-color: var(--bb-faint);
+}
+.was b {
+  color: var(--bb-ink-2);
+  font-weight: 500;
+}
+
+/* A name, a date or an old value stays whole; the line breaks between them. */
+.keep {
+  white-space: nowrap;
+}
+.short {
+  color: var(--bb-faint);
+}

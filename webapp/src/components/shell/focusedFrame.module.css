@@ -1,0 +1,47 @@
+/* The frame of a role held to one screen: a slim bar with the workspace's mark and the person, the screen under it. */
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: var(--bb-app-height, 100dvh);
+  background: var(--bb-surface);
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--bb-edge);
+  background: var(--bb-surface);
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.main[data-away] {
+  padding: 12px 16px 24px;
+}

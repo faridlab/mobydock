@@ -1,0 +1,110 @@
+/* One photo taken with the phone's camera and held until the form is sent. */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+
+.description {
+  font-size: 12px;
+  color: var(--bb-dim);
+}
+
+/* The camera, as one large target: a thumb finds it without aiming. */
+.take {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 72px;
+  padding: 12px 16px;
+  border: 1.5px dashed var(--bb-border-strong);
+  border-radius: 14px;
+  background: var(--bb-field);
+  color: var(--bb-ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+.take:hover {
+  background: var(--bb-field-hover);
+}
+.take:focus-visible {
+  outline: none;
+  border-color: var(--bb-accent);
+  box-shadow: 0 0 0 3px var(--bb-accent-wash);
+}
+.take[data-error] {
+  border-color: var(--bb-bad);
+}
+.take:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.taken {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--bb-border);
+  border-radius: 14px;
+  background: var(--bb-field);
+}
+
+.thumb {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--bb-chip);
+}
+
+.actions {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.link {
+  align-self: flex-start;
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  color: var(--bb-muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.error {
+  font-size: 12px;
+  color: var(--bb-bad);
+}
+
+.hidden {
+  display: none;
+}

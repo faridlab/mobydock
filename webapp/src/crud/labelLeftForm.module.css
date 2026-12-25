@@ -1,0 +1,143 @@
+/* The `label-left` form: sections as cards, fields as rows with the label on the left. */
+
+.card {
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+  overflow: hidden;
+}
+
+.cardHead {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--bb-border);
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--bb-ink);
+}
+
+.cardDescription {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--bb-muted);
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 24px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+/* The name above, the input across the card (`FieldOverride.stacked`). */
+.stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.labelColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.labelLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--bb-ink);
+}
+
+.tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bb-surface-sunken);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 15px;
+  color: var(--bb-muted);
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-muted);
+}
+
+.inputColumn {
+  min-width: 0;
+  /* The input's own label, hidden from view below, is placed against this column. Without it the label was placed
+     against the page, and the hidden labels of a long form stretched the page past the end of the form: a blank
+     stretch to scroll through under it. */
+  position: relative;
+}
+
+/* A short value's input at its own width (`FieldOverride.width`); a phone draws every input full width. */
+.narrow {
+  width: 100%;
+  max-width: var(--bb-narrow-width);
+}
+@media (max-width: 639px) {
+  .narrow {
+    max-width: none;
+  }
+}
+
+/* A switch answers a click on itself only. Mantine wraps its track in a <label>, and lays its hidden checkbox over the
+   switch's root; both spanned the whole input column, so a click anywhere on the row flipped it. */
+.inputColumn :global(.mantine-Switch-root) {
+  display: inline-block;
+}
+.inputColumn :global(.mantine-Switch-body) {
+  display: inline-flex;
+}
+
+/* The input's own label stays for a screen reader; the row's label column shows it. */
+.inputColumn :global(.mantine-InputWrapper-label),
+.inputColumn :global(.mantine-Switch-labelWrapper),
+.inputColumn :global(.mantine-Checkbox-labelWrapper) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* On a narrow screen the label sits above its input. */
+@media (max-width: 48em) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .cardBody {
+    gap: 20px;
+    padding: 16px;
+  }
+
+  .cardHead {
+    padding: 16px;
+  }
+}

@@ -1,0 +1,232 @@
+/* The road from where a record stands to where it ends, with the locked moves
+   at the states that open them; a ruled-out move as a dashed note under it. */
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.road {
+  background: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card, 14px);
+  padding: 16px 18px 18px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 14px;
+}
+.head b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+.head span {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* An ended road folds to its head line: the count, then the toggle that opens the steps. */
+.head span:has(+ .toggle) {
+  margin-left: auto;
+}
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-accent);
+  cursor: pointer;
+}
+.toggle:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.toggle svg[data-open] {
+  transform: rotate(180deg);
+}
+/* Folded, the head is the whole road: no gap is left for steps that are not drawn. */
+.head:last-child {
+  margin-bottom: 0;
+}
+
+.steps {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+/* The rail between the first dot and the last, and the part already travelled. */
+.steps::before,
+.fill {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 10px;
+  height: 2px;
+}
+.steps::before {
+  width: calc(100% - 100% / var(--n));
+  background: var(--bb-rule);
+}
+.fill {
+  width: calc(var(--done) * (100% - 100% / var(--n)));
+  background: var(--bb-ink);
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-right: 12px;
+  min-width: 0;
+}
+
+.dot {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--bb-faintest);
+  background: var(--bb-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bb-on-ink);
+}
+.step[data-state="done"] .dot {
+  background: var(--bb-ink);
+  border-color: var(--bb-ink);
+}
+.step[data-state="now"] .dot {
+  border-color: var(--bb-accent);
+  box-shadow: 0 0 0 4px var(--bb-accent-wash);
+}
+.step[data-state="now"] .dot::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bb-accent);
+}
+.step[data-state="ended"] .dot {
+  border-color: var(--bb-bad);
+  background: var(--bb-bad-wash);
+}
+
+.name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+.step[data-state="later"] .name {
+  color: var(--bb-muted);
+}
+
+.note {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  line-height: 1.4;
+}
+.note b {
+  color: var(--bb-ink-2);
+  font-weight: 500;
+}
+
+.lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: var(--bb-r-sm, 8px);
+  background: var(--bb-chip);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-ink-2);
+  white-space: nowrap;
+}
+/* Read by a screen reader ("Post opens here"); the step it sits under says it on screen. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.lock svg {
+  flex: none;
+  color: var(--bb-faint);
+}
+
+.ruled {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px dashed var(--bb-border-strong);
+  border-radius: 12px;
+  background: var(--bb-surface-alt);
+}
+.ruled svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--bb-faint);
+}
+.ruled div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ruled b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+.ruled span {
+  font-size: 13.5px;
+  color: var(--bb-text);
+}
+
+/* A narrow pane stacks the road: one row per state, the dot beside its name,
+   so a six-state road reads as a short list rather than a tall column. */
+@container (max-width: 640px) {
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .steps::before,
+  .fill {
+    display: none;
+  }
+  .step {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 4px;
+    padding-right: 0;
+  }
+  .step > :not(.dot) {
+    grid-column: 2;
+  }
+}

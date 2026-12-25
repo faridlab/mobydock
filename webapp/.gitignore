@@ -1,0 +1,11 @@
+node_modules
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.vite/
+.claude/
+# graphify knowledge graph (local, not committed)
+graphify-out/

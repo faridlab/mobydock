@@ -1,0 +1,77 @@
+/* A long Markdown text: the soft well the other inputs use, its tabs and toolbar along the top, room to write. */
+
+.field {
+  border: 1px solid transparent;
+  border-radius: var(--mantine-radius-md, 10px);
+  background: var(--bb-field);
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.field:hover {
+  background: var(--bb-field-hover);
+}
+.field:focus-within {
+  background: var(--bb-surface);
+  border-color: var(--bb-accent);
+  box-shadow: 0 0 0 3px var(--bb-accent-wash);
+}
+.field[data-error] {
+  border-color: var(--bb-bad);
+  background: var(--bb-bad-wash);
+}
+.field[data-disabled] {
+  opacity: 0.6;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 2px 6px 0;
+  border-bottom: 1px solid var(--bb-rule);
+}
+
+.tabs {
+  border: 0;
+}
+.tabs::before {
+  display: none;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 0;
+}
+
+.divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--bb-rule);
+}
+
+.text {
+  padding: 10px 14px 14px;
+  font-family: var(--bb-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--bb-ink);
+}
+
+.preview {
+  min-height: 160px;
+  padding: 12px 14px 16px;
+}
+
+.foot {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--bb-faint);
+}

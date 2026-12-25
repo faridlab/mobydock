@@ -1,0 +1,66 @@
+/* The completeness card beside a long form: a heading, how many sections are complete, a bar, then each section. */
+.rail {
+  padding: 16px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+}
+.title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--bb-ink);
+}
+.sub {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-muted);
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  margin: 0 -8px;
+  border-radius: var(--bb-r-sm);
+}
+.row:hover {
+  background: var(--bb-surface-alt);
+}
+.row[data-state="partial"] {
+  background: var(--bb-surface-sunken);
+}
+.name {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--bb-ink);
+}
+.row[data-state="optional"] .name,
+.row[data-state="required"] .name {
+  color: var(--bb-muted);
+}
+.state {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-faint);
+}
+.row[data-state="done"] .state {
+  color: var(--bb-good);
+}
+.row[data-state="partial"] .state {
+  color: var(--bb-muted);
+}
+.done {
+  color: var(--bb-good);
+  flex: none;
+}
+.open {
+  color: var(--bb-border-strong);
+  flex: none;
+}
+.row[data-state="partial"] .open {
+  color: var(--bb-ink);
+}
