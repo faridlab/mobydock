@@ -53,6 +53,8 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 
 ## 0.5.0: a panel that runs by itself, with people
 
+The rules for people, roles and keys, and the addresses of the API, are in [panel.md](panel.md).
+
 - [ ] **3.1** A new web server inside (`axum`), with the same answers as before under `/api/v1`. It listens on this machine
   only, and Orcargo holds no TLS code. `server`
   *Proof:* every test of the old server passes against the new one, the refused names and the request limit included.
