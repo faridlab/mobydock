@@ -88,8 +88,11 @@ Both are the same server and the same rules. They differ in one part: what answe
   names, and a flood of `POST setup` or `POST link` with made-up codes and names can delay who uses a real link; a browser that
   signed in before and who is signed in are not held out by either. Four people or more who misuse their access together can
   fill all 32 places. A stranger's connection can be dropped before its request was read, when 256 newer ones came in between,
-  so a page tries again. Measured on a Mac with up to 320 connections that flood: who is signed in got every answer. A far
-  larger flood can still keep a connection out, in the program or in the queue of the system (128 on a Mac).
+  so a page tries again. Measured on a Mac: with 640 connections that only wait, or 240 that ask for everything at once, who is
+  signed in got every answer. With about 300 or more that each send a whole request with a made-up session, nearly nobody gets
+  in while it lasts: they wait for the same few lookups, and the oldest is closed before its turn. The commands in the terminal
+  do not use the network, so `orcargo reset-password` works all the same. Two people together can also hold up the status of
+  one stack; starting and stopping it is not held up.
   A limit for each address belongs in the proxy in front, when there is one.
 - **Names do not leak.** A name that does not exist costs the same time and follows the same rules.
 - **Sign-in cannot stop the panel.** Two passwords are computed at the same time and four may wait; more get `503`. A stranger (no
