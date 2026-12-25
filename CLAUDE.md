@@ -15,7 +15,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - The page is `webapp/src/mobydock/`; the rest of `webapp/` is a copy of our React base. Rust reads the built files in
   `webapp/page/`, which are committed: run `scripts/page.sh` after a change and commit both.
 - `web` listens on `127.0.0.1` only, and every answer except the page itself needs the key. A new order from the page goes into
-  `Order` in `src/panel.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
+  `Order` in `src/job.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`, Node and `pnpm`; `CARGO` may name a wrapper).
 - A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, then run `scripts/release.sh`. It builds and
   prints the command that publishes; the owner decides about that one.
@@ -35,7 +35,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 | `src/version.rs` | The version in the env file |
 | `src/watch.rs`, `src/telegram.rs` | `watch`: what is a problem, what was told; sending it |
 | `src/web.rs` | `web`: the page, the key, and reading requests |
-| `src/panel.rs` | What the page asks and orders, and the change that runs |
+| `src/panel.rs` | What the page asks and orders |
+| `src/job.rs` | A change from the page: its own program, and the file it writes |
 | `src/act.rs`, `src/lock.rs` | Start, stop, restart; one change at a time |
 | `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs` | The commands against a pretend machine |
 

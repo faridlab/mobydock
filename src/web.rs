@@ -10,7 +10,6 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread::Scope;
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
@@ -248,10 +247,9 @@ fn send(stream: &mut impl Write, status: &str, kind: &str, body: &str) -> io::Re
     stream.flush()
 }
 
-fn answer<'s, M: Machine + Sync>(
+fn answer<M: Machine + Sync>(
     stream: &mut TcpStream,
-    scope: &'s Scope<'s, '_>,
-    panel: &'s Panel<M>,
+    panel: &Panel<M>,
     key: &Key,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(PATIENCE))?;
@@ -268,7 +266,7 @@ fn answer<'s, M: Machine + Sync>(
                 format!("Use this address: http://127.0.0.1:{port} (or the port of your tunnel)");
             send(stream, "403 Forbidden", PLAIN, &text)
         }
-        Wanted::Panel(ask) => match panel.answer(scope, ask) {
+        Wanted::Panel(ask) => match panel.answer(ask) {
             Ok(text) => send(stream, "200 OK", "application/json", &text),
             Err(refusal) => send(stream, refusal.status, PLAIN, &refusal.message),
         },
@@ -317,7 +315,7 @@ pub fn serve<M: Machine + Sync>(listener: &TcpListener, panel: &Panel<M>, key: &
             let work = move || {
                 let _place = place;
                 // A browser that went away does not need its answer.
-                drop(answer(&mut stream, scope, panel, key));
+                drop(answer(&mut stream, panel, key));
             };
             // Without a thread to spare, this browser gets no answer and the page says so.
             drop(std::thread::Builder::new().spawn_scoped(scope, work));

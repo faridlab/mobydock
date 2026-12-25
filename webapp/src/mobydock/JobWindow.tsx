@@ -8,15 +8,18 @@ import { Button, Lines, Window } from "./parts";
 export const JOB_EVERY = 700;
 
 /**
- * What a change does, while it does it. Closing the window does not stop the change: it runs in Mobydock, and the
- * page shows how to come back to it.
+ * What a change does, while it does it. Closing the window does not stop the change, and stopping Mobydock
+ * does not either: it is a program of its own.
  */
 export function JobWindow({
   stack,
+  only,
   onClose,
   onEnd,
 }: {
   stack: number;
+  /** A change from before; the last one when left out. */
+  only?: number;
   onClose: () => void;
   onEnd: () => void;
 }) {
@@ -34,7 +37,7 @@ export function JobWindow({
     let id = -1;
     const ask = async () => {
       try {
-        const now = await api.job(stack, after);
+        const now = await api.job(stack, after, only);
         if (gone) return;
         if (now.id !== id && id !== -1) {
           // Another page began another change: read that one from its start.
@@ -64,7 +67,7 @@ export function JobWindow({
       gone = true;
       clearTimeout(timer);
     };
-  }, [stack]);
+  }, [stack, only]);
 
   const question = job?.question && job.question.number !== answered ? job.question : null;
   const reply = async (yes: boolean) => {

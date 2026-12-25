@@ -3,7 +3,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ToneChip } from "@/components/desk/ToneChip";
 import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
-import { type Attempt, api, type Order, problemOf, type Stack } from "./api";
+import { type Attempt, api, type JobHead, type Order, problemOf, type Stack } from "./api";
 import { JobWindow } from "./JobWindow";
 import { LogWindow } from "./LogWindow";
 import s from "./page.module.css";
@@ -19,7 +19,7 @@ const moment = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 type Open =
-  | { what: "job" }
+  | { what: "job"; only?: number }
   | { what: "log"; name: string }
   | { what: "check" }
   | { what: "update" }
@@ -40,6 +40,7 @@ export function StackView({
   const usage = useLook(() => api.usage(number), EVERY);
   const history = useLook(() => api.history(number), EVERY);
   const job = useLook(() => api.job(number, Number.MAX_SAFE_INTEGER), 5_000);
+  const activity = useLook(() => api.jobs(number), EVERY);
   const [open, setOpen] = useState<Open | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -77,6 +78,7 @@ export function StackView({
     status.again();
     usage.again();
     history.again();
+    activity.again();
     job.again();
     onChange();
   };
@@ -212,8 +214,25 @@ export function StackView({
             <Findings report={report} />
           </Card>
         ) : null}
+        <Card title="Activity" flush>
+          {activity.problem ? (
+            <p className={s.empty}>{activity.problem}</p>
+          ) : activity.seen?.value.length === 0 ? (
+            <p className={s.empty}>Nothing was done from this page yet.</p>
+          ) : (
+            <ul className={s.rows}>
+              {activity.seen?.value.map((one) => (
+                <JobRow
+                  key={one.id}
+                  one={one}
+                  onOutput={() => setOpen({ what: "job", only: one.id })}
+                />
+              ))}
+            </ul>
+          )}
+        </Card>
         <Card
-          title="History"
+          title="Versions"
           flush
           actions={
             last?.kind === "update" && last.ending === "succeeded" && stack.can_update ? (
@@ -243,9 +262,13 @@ export function StackView({
 
       {open?.what === "job" ? (
         <JobWindow
+          key={open.only}
           stack={number}
+          only={open.only}
           onClose={() => setOpen(null)}
           onEnd={() => {
+            // Reading an old one changes nothing.
+            if (open.only !== undefined) return;
             setEnded(new Date());
             lookAgain();
           }}
@@ -383,6 +406,32 @@ const ENDINGS = {
   failed: { word: "Failed", tone: "crit" },
   open: { word: "Not finished", tone: "crit" },
 } as const;
+
+function JobRow({ one, onOutput }: { one: JobHead; onOutput: () => void }) {
+  const [word, tone] = one.running
+    ? (["Running", "warn"] as const)
+    : one.problem === null
+      ? (["Worked", "good"] as const)
+      : one.finished === null
+        ? (["Interrupted", "crit"] as const)
+        : (["Failed", "crit"] as const);
+  return (
+    <li className={s.row}>
+      <span className={s.mark}>
+        <ToneChip tone={tone}>{word}</ToneChip>
+      </span>
+      <span className={s.what}>
+        <span className={s.name}>{one.title}</span>
+        <span className={s.quiet}>{moment(one.started)}</span>
+      </span>
+      <span className={s.actions}>
+        <Button aria-label={`Output of ${one.title}, ${moment(one.started)}`} onClick={onOutput}>
+          Output
+        </Button>
+      </span>
+    </li>
+  );
+}
 
 function AttemptRow({ one }: { one: Attempt }) {
   const { word, tone } = ENDINGS[one.ending ?? "open"];

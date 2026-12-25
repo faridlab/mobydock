@@ -7,7 +7,9 @@ break something, and says so here.
 
 - `web` now does things: start, stop and restart a service or the stack, read and follow logs, open a port, check, update and go
   back, with the questions of the terminal in the page. It also shows CPU, memory and the history.
-- `web` takes several stacks: `mobydock web shop blog`. `--open` opens the browser.
+- A change that was started on the page goes on when the page or `mobydock web` stops. Everything done there is written down first and
+  kept with what it showed.
+- `web` takes several stacks, each with its own environment: `mobydock web shop:production blog:dev`. `--open` opens the browser.
 - **Breaking:** `web` wants an access key. It makes one at the first start and shows the link that holds it.
 - **Breaking:** `/status.json` is gone. Use `mobydock status --json`.
 - More secrets are hidden in messages and logs: the password inside an address such as `postgres://shop:password@db`, values with

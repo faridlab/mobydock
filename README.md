@@ -256,6 +256,7 @@ of the bot or chat, needs `systemctl restart mobydock`. With another scheduler, 
 ```sh
 mobydock web --open                                     # the stack in this folder
 mobydock web shop blog --env dev --open                 # several stacks on one page
+mobydock web shop:production blog:dev --open            # each with its own environment
 ```
 
 One page for daily work with your stacks, on phone and desktop:
@@ -267,7 +268,8 @@ One page for daily work with your stacks, on phone and desktop:
 | `:8080` | Opens the port a service has on this machine |
 | Check | The same as `mobydock check` |
 | Update, Go back | The same as `mobydock update` and `rollback`: every line they print, and their questions, in the page |
-| History | Which version ran when, and how each update ended |
+| Activity | Everything done from the page, how it ended, and what it showed |
+| Versions | Which version ran when, and how each update ended, also from a terminal |
 
 It asks before it stops, updates or goes back. While an update is unfinished it starts nothing by hand: the database may be
 halfway. One change at a time runs on a stack, whether it comes from the page or a terminal.
@@ -284,9 +286,8 @@ Mobydock shows on the server:
 ssh -L 127.0.0.1:7410:127.0.0.1:7410 shop-production
 ```
 
-- **Keep it running during an update.** An update started from the page runs inside `mobydock web`, so stopping that stops the
-  update halfway. The history says so then, and the page offers the way on.
-- **A closed page stops nothing.** Open it again and it shows the change that runs.
+- **A change does not need the page.** It goes on when you close the browser, stop `mobydock web` or lose the SSH connection. Open the
+  page again and it shows the change, its questions too. A restart of the machine does stop it; the page then says "interrupted".
 - **A question without an answer for ten minutes counts as no.**
 - **Do not put it behind your reverse proxy.** It answers to no other name than `127.0.0.1`, not even `localhost`, so that
   another website or program cannot get between you and the page.

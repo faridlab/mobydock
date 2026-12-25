@@ -42,6 +42,8 @@ const STACK = {
 const IDLE = {
   id: 0,
   title: "",
+  started: 0,
+  finished: null,
   running: false,
   question: null,
   lines: [],
@@ -66,10 +68,12 @@ beforeEach(() => {
     "stacks/0/usage": [{ name: "shop-app-1", cpu: "0.07%", memory: "21MiB / 7.6GiB" }],
     "stacks/0/history": { attempts: [] },
     "stacks/0/job": IDLE,
+    "stacks/0/jobs": [],
     "stacks/1/status": { ...REPORT, name: "blog", services: undefined, outcome: "unknown" },
     "stacks/1/usage": [],
     "stacks/1/history": { attempts: [] },
     "stacks/1/job": IDLE,
+    "stacks/1/jobs": [],
   };
   vi.stubGlobal(
     "fetch",
@@ -248,6 +252,19 @@ describe("a change", () => {
     expect(button("Start all").disabled).toBe(true);
     click("Show it");
     expect(await screen.findByRole("dialog", { name: "Stop everything" })).toBeTruthy();
+  });
+});
+
+describe("the activity", () => {
+  it("tells what was done, and keeps what it showed", async () => {
+    const cut = { ...IDLE, id: 4, title: "Update to 1.5.0", started: 100, problem: "it stopped" };
+    server["stacks/0/jobs"] = [cut];
+    await shown();
+    await screen.findByText("Interrupted");
+    server["stacks/0/job"] = { ...cut, lines: ["migrating"], next: 1 };
+    fireEvent.click(await screen.findByRole("button", { name: /^Output of Update to 1.5.0/ }));
+    await screen.findByText("migrating");
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("&id=4"))).toBe(true);
   });
 });
 
