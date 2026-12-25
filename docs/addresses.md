@@ -190,7 +190,10 @@ plain file that the gateway leaves in the data folder, not from the database, so
   is shown to everybody who is signed in, as that of the list of stacks is.
 - The page only keeps a change; `serve` applies it within seconds, as `gateway apply` does. The right to it is asked again in
   the transaction that keeps it.
-- A list asks eight names at once, for 15 seconds in all; a name that was not reached by then is `unknown`, never good.
+- The page's list asks eight names at once, for 15 seconds in all; a name that was not reached by then is `unknown`, never
+  good. `serve` remembers the order: the next look asks first those that answered, which costs little, then those it did not
+  reach, then those that gave no answer. So names that do not answer cannot keep the others from being asked. `orcargo gateway
+  status` asks every name, for up to two minutes.
 - `orcargo web` shows the addresses of the list and changes none; a page of folders has none.
 - The page of a stack has its addresses at the top, as links.
 

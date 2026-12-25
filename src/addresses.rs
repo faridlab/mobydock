@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::asker::Asker;
 use crate::config::Stack;
 use crate::gateway::name::Name;
-use crate::gateway::{self, file, GatewayError, New, Projects, Status, Still};
+use crate::gateway::{self, file, GatewayError, New, Projects, Status, Still, Turns};
 use crate::machine::Machine;
 use crate::panel::{object, refuse, text_of, Refusal, Turn};
 use crate::people::Moment;
@@ -87,6 +87,8 @@ struct Kept {
 struct Looked<M> {
     projects: Projects<M>,
     seen: Option<(Instant, Status)>,
+    /// Which names the next look asks first.
+    turns: Turns,
 }
 
 /// The addresses of the stacks of one data folder.
@@ -108,6 +110,7 @@ impl<M: Machine + Send + Sync + 'static> Addresses<M> {
             looked: Mutex::new(Looked {
                 projects: Projects::new(machine),
                 seen: None,
+                turns: Turns::default(),
             }),
             busy: Mutex::default(),
         }
@@ -133,10 +136,15 @@ impl<M: Machine + Send + Sync + 'static> Addresses<M> {
                 return text_of(status);
             }
         }
-        let status = gateway::status(&self.data, &self.host, &mut looked.projects)
+        let Looked {
+            projects,
+            seen,
+            turns,
+        } = &mut *looked;
+        let status = gateway::status_in_turns(&self.data, &self.host, projects, turns)
             .map_err(|error| refusal(&error))?;
         let text = text_of(&status);
-        looked.seen = Some((Instant::now(), status));
+        *seen = Some((Instant::now(), status));
         text
     }
 

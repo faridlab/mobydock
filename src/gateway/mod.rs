@@ -41,7 +41,7 @@ pub use follow::follow;
 use name::Name;
 use plan::{Claim, Container, Held, Plan, StackRef, Standing, PER_MACHINE, PER_STACK};
 pub use projects::Projects;
-pub use status::{status, AddressState, GatewayState, Status, View};
+pub use status::{status, status_in_turns, AddressState, GatewayState, Status, Turns, View};
 
 /// The port of a gateway that none was given for.
 const PORT: u16 = 80;

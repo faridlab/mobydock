@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use orcargo::config::Stack;
 use orcargo::gateway::name::Name;
-use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projects, Round};
+use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projects, Round, Turns};
 use orcargo::machine::{Local, Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::report::Outcome;
@@ -75,6 +75,8 @@ struct Seen {
     together: usize,
     /// How far the clock of the machine goes with each visit.
     takes: u64,
+    /// Every name but this one gives no answer, and only those take that long.
+    only_answers: Option<&'static str>,
 }
 
 fn said(stdout: impl Into<String>) -> Output {
@@ -100,7 +102,7 @@ impl Machine for Docker {
     )]
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
         if program == "curl" {
-            return Ok(self.visit());
+            return Ok(self.visit(args));
         }
         let line = format!("{program} {}", args.join(" "));
         let mut state = self.state.lock().unwrap();
@@ -258,7 +260,7 @@ impl Machine for Docker {
 }
 
 impl Docker {
-    fn visit(&self) -> Output {
+    fn visit(&self, args: &[&str]) -> Output {
         let mut seen = self.visits.seen.lock().unwrap();
         seen.asked += 1;
         seen.under_way += 1;
@@ -275,8 +277,18 @@ impl Docker {
             seen.together = 0;
         }
         seen.under_way -= 1;
+        let answers = seen
+            .only_answers
+            .is_none_or(|name| args.contains(&format!("Host: {name}").as_str()));
+        if answers && seen.only_answers.is_some() {
+            return said("HTTP/1.1 200 OK\r\n");
+        }
         self.state.lock().unwrap().now += seen.takes;
-        said("HTTP/1.1 200 OK\r\n")
+        if answers {
+            said("HTTP/1.1 200 OK\r\n")
+        } else {
+            failed("curl: (28) Operation timed out")
+        }
     }
 }
 
@@ -648,7 +660,13 @@ fn a_name_that_was_not_asked_in_the_time_for_the_whole_list_is_not_known() {
     let mut test = with_many_names("time");
     // The first visit that ends leaves no time.
     test.docker.visits.seen.lock().unwrap().takes = 60;
-    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    let status = gateway::status_in_turns(
+        &test.data(),
+        &test.docker,
+        &mut test.projects,
+        &mut Turns::default(),
+    )
+    .unwrap();
     let asked = test.docker.visits.seen.lock().unwrap().asked;
     assert!((1..=8).contains(&asked), "{asked}");
     let not_known: Vec<_> = status
@@ -762,4 +780,29 @@ fn removing_without_a_database_says_what_was_not_done() {
         "{:?}",
         person.0
     );
+}
+
+#[test]
+fn a_name_behind_many_that_do_not_answer_is_reached_and_then_stays_known() {
+    let mut test = with_many_names("turns");
+    {
+        let mut seen = test.docker.visits.seen.lock().unwrap();
+        // Each that does not answer takes all the time there is, so that few are asked at each look.
+        (seen.takes, seen.only_answers) = (60, Some("n19.localhost"));
+    }
+    let (data, mut turns) = (test.data(), Turns::default());
+    let mut look = || {
+        let status =
+            gateway::status_in_turns(&data, &test.docker, &mut test.projects, &mut turns).unwrap();
+        let healthy = status
+            .addresses
+            .iter()
+            .find(|one| one.name == "n19.localhost");
+        healthy.unwrap().state
+    };
+    let reached = (0..20).any(|_| look() == AddressState::Works);
+    assert!(reached);
+    for _ in 0..3 {
+        assert_eq!(look(), AddressState::Works);
+    }
 }
