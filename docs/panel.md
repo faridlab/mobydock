@@ -1,6 +1,6 @@
 # The panel: people, roles and keys
 
-- **Status:** accepted as the plan for 0.5.0. Built in pieces; the [roadmap](roadmap.md) says which are done.
+- **Status:** built in 0.5.0. What is not proven yet is in the [roadmap](roadmap.md).
 - The tests named here are the proof. When code and this page differ, one of them is wrong: do not just change the page.
 
 ## Two ways to open the same page

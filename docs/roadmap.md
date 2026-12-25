@@ -68,7 +68,8 @@ The rules for people, roles and keys, and the addresses of the API, are in [pane
   *Proof:* a test where one stack hangs and one panics while the others are shown and watched.
 - [ ] **3.6** `orcargo service install`: it starts with the machine, with systemd or launchd. `server`
   With systemd, the system holds the port. Walked with systemd in a container, accounts and a restart of the container
-  included; a restart of a real machine and launchd are not yet proven.
+  included; on a Mac it was loaded by launchd, started
+  again after a kill, and stopped and started a real container. A restart of a real machine is not yet proven.
   *Proof:* restart the machine. The idle memory and processor use are measured and written in the README.
 - [x] **3.7** The first start prints a link with a one-time code; it makes the owner's account. Sign-in with a password and an
   authenticator app. `orcargo reset-password` helps who is locked out. `store`

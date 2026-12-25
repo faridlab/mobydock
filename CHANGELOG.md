@@ -5,43 +5,43 @@ break something, and says so here.
 
 ## [Unreleased]
 
-- `orcargo service install`, `status` and `remove`: `orcargo serve` starts with the machine, with systemd (as a system service
-  for root, as a user service otherwise) or as a `LaunchAgent` on a Mac. With systemd the system holds the port, also while the
-  panel restarts, and `serve` takes over that socket.
-- `orcargo serve` is one program for every stack of `orcargo stacks`: it serves the page on `127.0.0.1` and runs the alerts of
-  every stack that sets `watch`. A stack added or removed counts within seconds. One that hangs or breaks does not stop the
-  others.
-- People can sign in to `serve`, with a password and, if they like or an owner requires it, an authenticator app. Roles are owner,
-  admin, operator and viewer; a viewer gets no text of programs. Programs use keys with a name, a role and an end.
+## [0.5.0] - 2026-12-25
+
+A panel that runs by itself, for people who sign in. `orcargo web`, with its key, is still there.
+
+**Before you upgrade:** open the new link of `orcargo web` after each start, and see the three lines with "Breaking".
+
+- `orcargo serve` is one program for every stack of a machine: it serves the panel on `127.0.0.1` and runs the alerts of every stack
+  that sets `watch`. A stack added or removed counts within seconds. One that hangs or breaks does not stop the others.
+- `orcargo stacks` keeps the list of those stacks: `stacks add`, `stacks remove`, and `--json`. A stack that moved or cannot be
+  read is shown with why. A settings file that others can change is refused. `orcargo web` without folders, where there is no
+  settings file, shows this list.
+- `orcargo service install`, `status` and `remove`: `serve` starts with the machine, with systemd (as a system service for root, as
+  a user service otherwise), or as a `LaunchAgent` when you sign in to a Mac. With systemd the system holds the port, also while the
+  panel restarts.
+- People sign in with a password and, if they like or an owner requires it, an authenticator app. Roles are owner, admin, operator
+  and viewer; a viewer reads no logs and no text of other programs. Programs use keys with a name, a role and an end.
   `orcargo setup-link` shows the link that makes the first account, and `orcargo reset-password <name>` helps who is locked out.
-  See [people and keys](docs/guide/people.md).
-- The page of `serve` is now a panel: sign in, the stacks and which one is not well, what was done and by whom, what the alerts
-  see now, people and their roles, your account with its authenticator app, sessions and keys, and whether an authenticator app
-  is required. Each role sees only what it may do, and a viewer reads no logs. It works on a phone, and an address inside it
-  stays after a reload. `orcargo web` shows the same page with its key as before.
-- One `serve` for one data folder: a second one is refused. A person, with all their sessions and keys, has at most 8 requests
-  in work at a time, 4 of them by keys, and a flood from strangers does not keep out who is signed in or has a link.
-- `web` and `serve` let many connections wait without holding a place, so idle ones no longer keep out who has the key.
-- The page's history comes 50 changes at a time, and a change shows the newest 256 KiB of its lines, with a line longer than that cut
-  and marked.
-- `web` makes a new key at every start. Open the new link after a restart; `~/.config/orcargo/web.key` holds the current one.
-- A stack of the list that cannot be used is now shown on the page with why, not left out.
-- Every change writes down who asked for it: the name of your system user in a terminal, "web key" from the page. `history --json`
-  and the jobs of the page show it as `by`.
-- The page asks for a stack by its number, which stays. Programs that used `/api/v1/stacks/<place>` of `web` without folders
-  must use the `number` of `/api/v1/stacks`.
-- New address `/api/v1/problems`: what the alerts see now, since when, and how many messages wait.
-- `orcargo stacks` keeps a list of the stacks of a machine: `stacks add`, `stacks remove`, and `--json`. A stack that moved or
-  cannot be read is shown with why. A settings file that others can change is refused. `orcargo web` without folders, where
-  there is no settings file, shows this list.
-- A data folder with one SQLite file holds the list: `ORCARGO_DATA`, `/var/lib/orcargo` for root on Linux, else
+  See [people and keys](https://github.com/faridlab/orcargo/blob/v0.5.0/docs/guide/people.md).
+- The page is now a panel: the stacks and which one is not well, what was done and by whom, what the alerts see now, people and
+  their roles, your account, and the settings. Each role sees only what it may do. It works on a phone and with the keyboard alone.
+- Every change writes down who asked for it: the name of your system user in a terminal, the person or the key in the panel.
+  `history --json` shows it as `by`.
+- The page shows the history 50 changes at a time, and of a change the newest 256 KiB of what it showed.
+- A flood of requests from strangers does not keep out who is signed in, up to a limit that
+  [the design of the panel](https://github.com/faridlab/orcargo/blob/v0.5.0/docs/panel.md) names. Many idle connections no longer keep
+  out who has the key of `web`.
+- A data folder with one SQLite file holds the list and the accounts: `ORCARGO_DATA`, `/var/lib/orcargo` for root on Linux, else
   `~/.local/share/orcargo`. Looking at and updating a stack never needs it.
-- No program that Orcargo starts gets the variable `ORCARGO_SECRET`; it is kept for the passphrase of stored secrets.
+- New address `/api/v1/problems`: what the alerts see now, since when, and how many messages wait.
+- **Breaking:** `web` makes a new key at every start, so an old link stops working. `~/.config/orcargo/web.key` holds the current one.
+- **Breaking:** for programs that use the addresses of `web`: they moved from `/api/` to `/api/v1/`, a stack is asked for by the
+  `number` of `/api/v1/stacks`, `history` answers in parts, and a change needs `Content-Type: application/json`.
+- **Breaking:** no program that Orcargo starts gets the variable `ORCARGO_SECRET`; it is kept for the passphrase of stored secrets.
 - Building from source now needs a C compiler.
-- `web` has a new server inside. The page works as before. Its addresses moved from `/api/` to `/api/v1/`; reload a page that
-  was open during the upgrade.
-- A change sent to `web` by a program needs `Content-Type: application/json`, and a browser's `Origin` must be the page's own.
-- Connections that are only opened no longer keep out who has the key.
+
+**Not proven yet:** a restart of a real machine (it was tried in a container with systemd, and by loading the service again on a
+Mac), and browsers other than Chromium.
 
 ## [0.4.0] - 2026-12-25
 
