@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mobydock::config::Stack;
+use mobydock::deploy::{DeployError, Plan, Server};
 use mobydock::history::{self, History};
 use mobydock::machine::{Local, Machine as _};
 use mobydock::report::{Outcome, Report};
@@ -48,6 +49,33 @@ enum Command {
         /// What to do with a database the update may have changed
         #[arg(long, value_enum)]
         database: Option<DatabaseChoice>,
+        #[command(flatten)]
+        options: Act,
+    },
+    /// The first start on a new server: check, run the first steps, wait until healthy
+    Install {
+        /// The version, as in the tag of the image
+        version: Version,
+        #[command(flatten)]
+        options: Act,
+    },
+    /// From a laptop: send the files of a version to the server, and update or install there
+    Deploy {
+        /// The version; its git tag must exist here
+        #[arg(required_unless_present = "follow")]
+        version: Option<Version>,
+        /// The server, as `ssh` takes it; wins over the settings file
+        #[arg(long)]
+        server: Option<String>,
+        /// This is a new server: the first start
+        #[arg(long)]
+        first: bool,
+        /// Send this mobydock too; it must be built for the server
+        #[arg(long)]
+        program: Option<PathBuf>,
+        /// Only show what the server is doing, or did last
+        #[arg(long, conflicts_with_all = ["version", "first", "program"])]
+        follow: bool,
         #[command(flatten)]
         options: Act,
     },
@@ -179,6 +207,7 @@ fn change(
     if machine.has_variable("SSH_CONNECTION")
         && !machine.has_variable("TMUX")
         && !machine.has_variable("STY")
+        && !machine.has_variable("MOBYDOCK_DETACHED")
     {
         terminal.show("This runs over SSH: a lost connection stops it halfway. Better run it inside tmux or screen.");
     }
@@ -189,6 +218,29 @@ fn change(
         Err(
             error @ (UpdateError::Restored { .. } | UpdateError::Failed(_) | UpdateError::NotReady),
         ) => {
+            eprintln!("\nmobydock: {error}");
+            Ok(ExitCode::from(1))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn deploy(
+    options: &Act,
+    address: Option<&str>,
+    follow: bool,
+    plan: Option<&Plan<'_>>,
+) -> anyhow::Result<ExitCode> {
+    let (stack, machine) = open(&options.place)?;
+    let server = Server::new(&stack, &machine, address)?;
+    let mut terminal = Terminal { yes: options.yes };
+    let result = match plan {
+        Some(plan) if !follow => server.deploy(plan, &mut terminal),
+        _ => server.follow(&mut terminal),
+    };
+    match result {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(error @ (DeployError::Failed(_) | DeployError::Lost)) => {
             eprintln!("\nmobydock: {error}");
             Ok(ExitCode::from(1))
         }
@@ -272,6 +324,24 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             });
             update::rollback(stack, machine, terminal, database)
         }),
+        Command::Install { version, options } => change(&options, |stack, machine, terminal| {
+            update::install(stack, machine, terminal, &version)
+        }),
+        Command::Deploy {
+            version,
+            server,
+            first,
+            program,
+            follow,
+            options,
+        } => {
+            let plan = version.as_ref().map(|version| Plan {
+                version,
+                first,
+                program: program.as_deref(),
+            });
+            deploy(&options, server.as_deref(), follow, plan.as_ref())
+        }
         Command::Watch { place, once, test } => watch(&place, once, test),
     }
 }

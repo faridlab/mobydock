@@ -10,6 +10,8 @@ ready, how the stack is doing, and brings it safely to another version.
 | `mobydock history` | Which version ran when, and how each update ended | No |
 | `mobydock update <version>` | Check, back up, migrate, start, and wait until the new version is healthy | Yes |
 | `mobydock rollback` | Go back to the version before the last update | Yes |
+| `mobydock install <version>` | The first start on a new server | Yes |
+| `mobydock deploy <version>` | From a laptop: send the files of a version, and update or install on the server | Yes |
 | `mobydock watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
 
 It is young: `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a
@@ -143,6 +145,47 @@ Over SSH, run updates inside `tmux` or `screen`. A lost connection stops an upda
 and you can run the update again or go back.
 
 Mobydock keeps its history in `.mobydock/`, beside `mobydock.yaml`.
+
+## From a laptop to the server
+
+`mobydock deploy` sends the files over SSH and lets the Mobydock on the server do the work. Say where that is, and what a
+first start does:
+
+```yaml
+    install:                         # the first start on a new server
+      - docker compose up -d --wait db
+      - docker compose run --rm app shop migrate
+      - docker compose up -d
+    server:
+      address: shop-production       # user@host, or a name from ~/.ssh/config; or give --server
+      folder: /srv/shop
+      tag_prefix: v                  # version 1.5.0 has the git tag v1.5.0
+```
+
+```sh
+mobydock deploy 1.4.0 --env production --first --program ./mobydock-linux    # a new server
+mobydock deploy 1.5.0 --env production                                       # every version after it
+mobydock deploy --follow --env production                                    # what is it doing, or did it do?
+```
+
+It looks at the server, says what it will do, and asks. Then:
+
+1. It sends the files of the git tag, from the folder that holds `mobydock.yaml`. Edits you did not commit do not go along.
+   A file you removed from git stays on the server.
+2. When the server has no env file, it sends yours, readable for its owner only. One that is there is never replaced.
+3. It runs `install` or `update` there, **apart from your connection:** when that breaks, the server goes on, and `--follow`
+   shows the rest.
+
+- **Prepare the server first:** Docker, SSH with a key, the firewall, DNS, and `docker login` for a private registry. The user needs
+  to write in `folder` and to use Docker. Images come from your registry; Mobydock does not build or send them.
+- **`--program` sends Mobydock itself,** to `.mobydock/` on the server. It must be built for the server; without it, the server needs
+  `mobydock` on its `PATH`. For Linux on x86-64: `cargo build --release --target x86_64-unknown-linux-musl`.
+- **`install` never runs on a stack that exists:** a container, a volume or an earlier update stops it. Only a first start that
+  failed can be tried again.
+- **The new files are there before the update starts.** When it fails early, the old version starts again with the new
+  Compose file.
+- **A failed update shows its choices.** Run those commands on the server, in `folder`; a Mobydock that came with `--program` is
+  `./.mobydock/mobydock` there.
 
 ## Alerts
 

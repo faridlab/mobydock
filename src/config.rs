@@ -52,6 +52,9 @@ pub enum ConfigError {
         /// What is missing.
         reason: &'static str,
     },
+    /// The folder on the server is not a full path.
+    #[error("the server folder of `{0}` must be a full path, such as /srv/shop")]
+    ServerFolder(String),
     /// The settings to watch an environment are not complete.
     #[error("`{environment}` cannot be watched: {reason}")]
     Watch {
@@ -114,6 +117,24 @@ pub struct Environment {
     pub rollback: RollbackConfig,
     /// How to watch, and whom to tell.
     pub watch: Option<WatchConfig>,
+    /// The steps of the first start on a new server.
+    #[serde(default)]
+    pub install: Vec<String>,
+    /// Where `deploy` finds the server.
+    pub server: Option<ServerConfig>,
+}
+
+/// Where `deploy` finds the server.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerConfig {
+    /// What `ssh` takes: `user@host`, or a name from `~/.ssh/config`.
+    pub address: Option<String>,
+    /// The folder on the server that gets the files of the folder this settings file is in.
+    pub folder: String,
+    /// What stands before the version in a git tag, such as `v`.
+    #[serde(default)]
+    pub tag_prefix: String,
 }
 
 /// How to watch, and whom to tell.
@@ -322,7 +343,7 @@ fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, C
             return Err(ConfigError::HealthUrl(environment));
         }
     }
-    if settings.update.is_some() {
+    if settings.update.is_some() || !settings.install.is_empty() {
         let reason = if settings.version_setting.is_none() {
             Some("`version_setting` is missing")
         } else if settings.env_file.is_none() {
@@ -335,6 +356,11 @@ fn pick(config: Config, folder: PathBuf, asked: Option<&str>) -> Result<Stack, C
                 environment,
                 reason,
             });
+        }
+    }
+    if let Some(server) = &settings.server {
+        if !server.folder.starts_with('/') || server.folder.trim_end_matches('/').is_empty() {
+            return Err(ConfigError::ServerFolder(environment));
         }
     }
     if let Some(watch) = &settings.watch {

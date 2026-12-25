@@ -93,7 +93,7 @@ fn memory(memory: Bytes, least: Option<Bytes>) -> Finding {
 }
 
 /// The settings against the example. Only names are shown.
-fn compare(stack: &Stack, machine: &dyn Machine, settings: &Settings) -> Vec<Finding> {
+pub(crate) fn compare(stack: &Stack, machine: &dyn Machine, settings: &Settings) -> Vec<Finding> {
     const LABEL: &str = "settings";
     let Some(path) = &stack.settings.check.settings_example else {
         return Vec::new();

@@ -1,6 +1,6 @@
 # Design: Mobydock checks, updates and watches Docker Compose servers
 
-- **Status:** Accepted on 2026-12-25. Stages 0 to 3 are built.
+- **Status:** Accepted on 2026-12-25. Stages 0 to 3 and `deploy` are built.
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
@@ -45,6 +45,8 @@ first commit is from 24 December 2026 and it has one author. We read it; we did 
 | `mobydock status` | Version, state and health of every service, disk, last backup | No | 1 |
 | `mobydock update <version>` | Runs the update steps in order and stops at the first failure | Yes | 2 |
 | `mobydock rollback` | Goes back to the previous version | Yes | 2 |
+| `mobydock install <version>` | The first start on a new server | Yes | 2 |
+| `mobydock deploy <version>` | From a laptop: sends the files of a version, and installs or updates on the server | Yes | 2 |
 | `mobydock history` | Which version ran when, and how each update ended | No | 2 |
 | `mobydock watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
 | `mobydock web` | The same information in a browser | No, at first | 4 |
@@ -91,6 +93,17 @@ it alone.
 This does not remove the downtime. Where old and new code must not use the same database at once, the application still
 stops during an update. What improves is that no step is forgotten and a failure has a clear next step.
 
+## From a laptop
+
+`deploy` only brings files and starts the Mobydock on the server; every rule about updates stays in one place, there.
+
+- **The work does not hang on the connection.** It runs in its own session and writes a log; the laptop only reads that log.
+- **Files come from a git tag,** so what runs has a name, and secrets that git ignores cannot go along by accident.
+- **The env file goes over once,** as input of `ssh`, never as an argument, and only when the server has none.
+- **A first start is asked for by name** (`--first`), and refuses a machine with a container or volume of the stack: a
+  guess that is wrong could run on a live database.
+- **One stack, one server.** Several servers, building images, DNS and firewalls stay out.
+
 ## Watching production
 
 Mobydock alerts when a service stops, restarts repeatedly or becomes unhealthy; when the disk is nearly full; when the
@@ -120,7 +133,7 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
 - `metaphor mobydock <command>` passes the command to the `mobydock` program, from the workspace root or any
   folder in it. It is in `metaphor-cli` after 0.18.0. `metaphor` itself exits 1 for every failure; a script that needs
   the exit codes calls `mobydock`.
-- Later, `metaphor deploy push` can call `mobydock update <version>` over SSH when the server has it.
+- `metaphor deploy push` builds and pushes images; `mobydock deploy` starts them. A release can run one after the other.
 - Without Metaphor, people download one file and run it.
 
 ## How it is built

@@ -27,6 +27,8 @@ pub enum Kind {
     Update,
     /// Back to the version before.
     Rollback,
+    /// The first start; `from` is the same version then.
+    Install,
 }
 
 /// How a change ended.
@@ -112,6 +114,7 @@ impl Attempt {
         let what = match self.kind {
             Kind::Update => format!("update from {} to {}", self.from, self.to),
             Kind::Rollback => format!("back from {} to {}", self.from, self.to),
+            Kind::Install => format!("first start of {}", self.to),
         };
         let when = utc(self.started);
         match self.ending {

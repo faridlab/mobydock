@@ -6,7 +6,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 
 - **This repository is public.** No product names, addresses, clients or real settings in code, tests, docs or commits.
 - Never print the value of a setting. A message of another program goes through `probe::message_of`.
-- `check`, `status`, `history` and `watch` change nothing in a stack. Only `src/update.rs` changes a stack; read "Rules the updater keeps" in
+- `check`, `status`, `history` and `watch` change nothing in a stack. Only `src/update.rs` changes a stack, and `src/deploy.rs` sends files and starts it on a server; read "Rules the updater keeps" in
   the design first, and rehearse a change to it on a throwaway stack.
 - Something that could not be checked is `Unknown`, never `Ok`.
 - A secret never goes into the arguments of a program; `Machine::feed` gives it as input.
@@ -23,11 +23,12 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 | `src/compose.rs` | Reading what Docker Compose answers |
 | `src/probe.rs` | Questions both commands ask |
 | `src/check.rs`, `src/status.rs` | The commands that look |
-| `src/update.rs` | `update` and `rollback` |
+| `src/update.rs` | `install`, `update` and `rollback` |
+| `src/deploy.rs` | `deploy`: the same from a laptop, over SSH |
 | `src/history.rs` | What was updated, as events in a file |
 | `src/version.rs` | The version in the env file |
 | `src/watch.rs`, `src/telegram.rs` | `watch`: what is a problem, what was told; sending it |
-| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs` | The commands against a pretend machine |
+| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs` | The commands against a pretend machine |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->
 ## Rust rules (NS01 to NS12)
