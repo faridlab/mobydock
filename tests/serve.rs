@@ -227,6 +227,7 @@ fn start(folders: &Folders, world: &Arc<World>) -> u16 {
         data: folders.data(),
         reread: Duration::from_millis(50),
         launch: Box::new(|_, _, _, _| unreachable!("nothing is changed here")),
+        port: serve::Port::Own,
     };
     let world = world.clone();
     let machine = move |stack: &Stack| Pretend {
@@ -379,6 +380,7 @@ fn without_accounts_nobody_gets_in() {
         data: folders.data(),
         reread: Duration::from_secs(1),
         launch: Box::new(|_, _, _, _| unreachable!()),
+        port: serve::Port::Own,
     };
     let world = Arc::<World>::default();
     let machine = move |stack: &Stack| Pretend {

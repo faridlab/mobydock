@@ -129,12 +129,36 @@ pub trait Machine {
     fn now(&self) -> u64;
 }
 
+/// What `service` needs besides, to add and take away files of its own.
+pub trait Files: Machine {
+    /// Makes a folder, and those above it that are missing.
+    ///
+    /// # Errors
+    /// When it cannot be made.
+    fn make_folder(&self, path: &Path) -> std::io::Result<()>;
+
+    /// Removes one file.
+    ///
+    /// # Errors
+    /// When it cannot be removed.
+    fn remove(&self, path: &Path) -> std::io::Result<()>;
+
+    /// Where a path leads, with no link left in it.
+    ///
+    /// # Errors
+    /// When it leads nowhere.
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf>;
+}
+
 /// A program to start. It gets the variables of this one, without the passphrase of the stored
-/// secrets. Every program Orcargo starts begins here.
+/// secrets and without what tells of an inherited socket. Every program Orcargo starts begins here.
 #[must_use]
 pub fn program(name: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(name);
     command.env_remove(crate::secret::VARIABLE);
+    for variable in crate::inherited::VARIABLES {
+        command.env_remove(variable);
+    }
     command
 }
 
@@ -396,6 +420,20 @@ impl Machine for Local {
     }
 }
 
+impl Files for Local {
+    fn make_folder(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(path)
+    }
+
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::remove_file(path)
+    }
+
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        path.canonicalize()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,10 +453,15 @@ mod tests {
     }
 
     #[test]
-    fn no_program_gets_the_passphrase() {
+    fn no_program_gets_the_passphrase_or_the_socket() {
         let command = program("docker");
-        let removed = (std::ffi::OsStr::new(crate::secret::VARIABLE), None);
-        assert!(command.get_envs().any(|variable| variable == removed));
+        for name in [crate::secret::VARIABLE]
+            .into_iter()
+            .chain(crate::inherited::VARIABLES)
+        {
+            let removed = (std::ffi::OsStr::new(name), None);
+            assert!(command.get_envs().any(|variable| variable == removed));
+        }
     }
 
     #[test]

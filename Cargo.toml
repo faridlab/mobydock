@@ -23,12 +23,15 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 clap = { version = "4", features = ["derive"] }
+# Takes over the socket that the system hands `serve` (systemd's socket units). Turning a file number into a
+# socket needs unsafe code; this small crate holds it, so this one has none.
+listenfd = "1"
 # Random keys, salts and nonces from the system.
 getrandom = "0.4"
 # The panel's one file. SQLite is built in, so the program stays one file; no statement cache.
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-# Who runs this program, without unsafe code of our own.
-rustix = { version = "1", default-features = false, features = ["std", "process"] }
+# Who runs this program, and whether an inherited socket listens, without unsafe code of our own.
+rustix = { version = "1", default-features = false, features = ["std", "process", "net"] }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3.1"
 serde_json = "1"
