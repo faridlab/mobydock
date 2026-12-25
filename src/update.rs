@@ -115,6 +115,8 @@ struct Change<'a> {
     first: u64,
     /// The moment before the database could change; absent while it cannot have changed.
     before: Option<u64>,
+    /// Whether the gateway was in a network of the stack at some point of this change.
+    near: bool,
 }
 
 impl<'a> Change<'a> {
@@ -138,7 +140,34 @@ impl<'a> Change<'a> {
             setting,
             first: machine.now(),
             before: None,
+            near: false,
         })
+    }
+
+    /// Has the gateway leave a network that Compose is about to make anew: with it there, `up`
+    /// would stop the app and then fail. A step can change the Compose file, so this is asked
+    /// again before each one.
+    fn make_way(&mut self) -> Result<(), String> {
+        let way = way::make(self.stack, self.machine)?;
+        self.near |= way.near;
+        for network in way.left {
+            self.person.show(&format!(
+                "The gateway left the network {network}, which Compose may have to make anew."
+            ));
+        }
+        for line in way.stayed {
+            self.person.show(&line);
+        }
+        Ok(())
+    }
+
+    /// A failure of a step or of `up`, with the way out when the gateway can have caused it.
+    fn with_repair(&self, failure: String) -> String {
+        if self.near {
+            format!("{failure}\n{}", way::repair(self.stack))
+        } else {
+            failure
+        }
     }
 
     fn write(&self, event: &Event) -> Result<(), HistoryError> {
@@ -153,15 +182,9 @@ impl<'a> Change<'a> {
         })
     }
 
-    /// Writes that a change starts. The gateway first leaves a network that Compose is about to
-    /// make anew: with it there, `up` would stop the app and then fail.
+    /// Writes that a change starts. Where the gateway cannot get out of the way, nothing starts.
     fn begin(&mut self, event: &Event) -> Result<(), UpdateError> {
-        let left = way::make(self.stack, self.machine).map_err(UpdateError::Gateway)?;
-        for network in left {
-            self.person.show(&format!(
-                "The gateway left the network {network}, which Compose may have to make anew."
-            ));
-        }
+        self.make_way().map_err(UpdateError::Gateway)?;
         Ok(self.write(event)?)
     }
 
@@ -184,6 +207,7 @@ impl<'a> Change<'a> {
         let update = self.first.to_string();
         let before = self.before.map(utc).unwrap_or_default();
         for line in lines {
+            self.make_way()?;
             let shown = self.settings.hide(line);
             self.person.show(&format!("\n> {shown}"));
             let mut last = Vec::new();
@@ -212,9 +236,9 @@ impl<'a> Change<'a> {
                 Ok(true) => {}
                 Ok(false) => {
                     let said = message_of(&self.settings, &last.join("\n"));
-                    return Err(format!("`{shown}` failed: {said}"));
+                    return Err(self.with_repair(format!("`{shown}` failed: {said}")));
                 }
-                Err(error) => return Err(format!("`{shown}` failed: {error}")),
+                Err(error) => return Err(self.with_repair(format!("`{shown}` failed: {error}"))),
             }
         }
         Ok(())
@@ -224,9 +248,11 @@ impl<'a> Change<'a> {
     fn start(&mut self, version: &Version) -> Result<(), String> {
         let lines = &self.stack.settings.rollback.start;
         if lines.is_empty() {
+            self.make_way()?;
             self.person.show("\n> docker compose up -d");
             compose::up(self.stack, self.machine).map_err(|error| {
-                format!("starting failed: {}", message_of(&self.settings, &error))
+                let error = message_of(&self.settings, &error);
+                self.with_repair(format!("starting failed: {error}"))
             })?;
         } else {
             self.steps(lines, version)?;

@@ -221,12 +221,14 @@ fn override_file(file: &Path, machine: &dyn Machine) -> Option<PathBuf> {
     .find(|path| machine.exists(path))
 }
 
-/// What `up -d` would do, in Compose's words, without doing it.
+/// What `up` would do with networks, in Compose's words, without doing it.
 ///
 /// # Errors
 /// The message of Docker. It can hold values of settings.
 pub(crate) fn would_up(stack: &Stack, machine: &dyn Machine) -> Result<String, String> {
-    let output = compose_output(stack, machine, &["--dry-run", "up", "-d"], START_LIMIT)?;
+    // Without `--no-start` the dry run waits for services to become healthy, for many minutes.
+    let args = ["--dry-run", "up", "--no-start"];
+    let output = compose_output(stack, machine, &args, LIMIT)?;
     if output.success {
         Ok(output.stdout + &output.stderr)
     } else {

@@ -27,7 +27,8 @@ struct Found {
 }
 
 fn find_ours(host: &dyn Machine, mark: &str) -> Result<Found, GatewayError> {
-    let rows = docker::containers(host).map_err(GatewayError::Docker)?;
+    // A line that cannot be read is said by `apply`; the gateway's own is written by Orcargo.
+    let (rows, _) = docker::containers(host).map_err(GatewayError::Docker)?;
     let container = rows.iter().find(|row| row.name == docker::NAME).cloned();
     if let Some(row) = &container {
         if row.mark.is_empty() {
@@ -38,12 +39,13 @@ fn find_ours(host: &dyn Machine, mark: &str) -> Result<Found, GatewayError> {
         }
     }
     let volume = docker::volume(host).map_err(GatewayError::Docker)?;
-    if volume.as_deref() == Some("") {
-        return Err(GatewayError::Foreign("volume"));
-    }
     let network = docker::network(host).map_err(GatewayError::Docker)?;
-    if network.as_deref() == Some("") {
-        return Err(GatewayError::Foreign("network"));
+    for (kind, owner) in [("volume", &volume), ("network", &network)] {
+        match owner.as_deref() {
+            Some("") => return Err(GatewayError::Foreign(kind)),
+            Some(other) if other != mark => return Err(GatewayError::Elsewhere(other.to_owned())),
+            _ => {}
+        }
     }
     Ok(Found {
         container,
@@ -137,19 +139,30 @@ pub fn install<M: Machine + Send + 'static>(
     Store::create(data)?;
     // Fetched before the old one goes, so that a failed download leaves it running.
     docker::fetch(host).map_err(GatewayError::Docker)?;
+    // The network first: Docker gives its name to one only, so of two installs at once one stops
+    // here and has made nothing.
+    if !found.network {
+        if let Err(why) = docker::make_network(host, mark) {
+            // Somebody may have made it meanwhile; whose it is says what to tell.
+            find_ours(host, mark)?;
+            if docker::network(host)
+                .map_err(GatewayError::Docker)?
+                .is_none()
+            {
+                return Err(GatewayError::Docker(why));
+            }
+        }
+    }
     if !found.volume {
         docker::make_volume(host, mark).map_err(GatewayError::Docker)?;
     }
-    if !found.network {
-        docker::make_network(host, mark).map_err(GatewayError::Docker)?;
-    }
     {
         let _lock = lock::gateway(data)?;
+        // Looked at again: an install from another data folder shares no lock with this one.
+        let found = find_ours(host, mark)?;
         let address = docker::own_address(host).map_err(GatewayError::Docker)?;
-        let empty = caddy::config(address, &[]).to_string();
-        docker::seed(host, &empty).map_err(GatewayError::Docker)?;
-        if old.is_some() {
-            docker::remove(host).map_err(GatewayError::Docker)?;
+        if let Some(old) = &found.container {
+            docker::remove(host, &old.id).map_err(GatewayError::Docker)?;
         }
         let made = docker::Made {
             data: mark,
@@ -166,29 +179,38 @@ pub fn install<M: Machine + Send + 'static>(
     apply(data, host, projects, Round::Now)
 }
 
+/// Makes the container and starts it. The container is made first: of two that do this at once,
+/// one gets the name and the other removes nothing. What is removed is the one made here, by its
+/// number.
 fn start(
     host: &dyn Machine,
     made: &docker::Made<'_>,
     person: &mut dyn Person,
 ) -> Result<(), GatewayError> {
-    let Err(mut why) = docker::start(host, made, true) else {
+    let create = |ipv6: bool| -> Result<String, GatewayError> {
+        let id = docker::create(host, made, ipv6).map_err(GatewayError::Docker)?;
+        let empty = caddy::config(made.address, &[]).to_string();
+        if let Err(why) = docker::seed(host, &empty) {
+            docker::remove(host, &id).map_err(GatewayError::Docker)?;
+            return Err(GatewayError::Docker(why));
+        }
+        Ok(id)
+    };
+    let id = create(true)?;
+    let Err(why) = docker::start(host, &id) else {
         return Ok(());
     };
-    // A container that could not start is left behind, under our name.
-    docker::remove(host).map_err(GatewayError::Docker)?;
-    if why.contains("::1") {
-        match docker::start(host, made, false) {
-            Ok(()) => {
-                person.show("This machine has no ::1, so the gateway listens on 127.0.0.1 only.");
-                return Ok(());
-            }
-            Err(second) => {
-                docker::remove(host).map_err(GatewayError::Docker)?;
-                why = second;
-            }
-        }
+    docker::remove(host, &id).map_err(GatewayError::Docker)?;
+    if !why.contains("::1") {
+        return Err(GatewayError::Docker(why));
     }
-    Err(GatewayError::Docker(why))
+    let id = create(false)?;
+    if let Err(why) = docker::start(host, &id) {
+        docker::remove(host, &id).map_err(GatewayError::Docker)?;
+        return Err(GatewayError::Docker(why));
+    }
+    person.show("This machine has no ::1, so the gateway listens on 127.0.0.1 only.");
+    Ok(())
 }
 
 /// Writes down that there is a gateway, and on which port.
@@ -215,6 +237,13 @@ pub fn remove(
     let found = find_ours(host, mark)?;
     if found.container.is_none() && !found.network {
         person.show("There is no gateway.");
+    } else if Store::existing(data)?.is_none() {
+        let name = docker::NAME;
+        person.show(&format!(
+            "Nothing was removed: this data folder has no database. `docker rm -f {name}` and `docker network rm \
+             {name}` remove what is left."
+        ));
+        return Ok(());
     } else {
         person.show(
             "This stops the gateway: no name of a stack answers any more. The stacks run on as they are.",
@@ -227,8 +256,8 @@ pub fn remove(
         return Ok(());
     };
     let _lock = lock::gateway(data)?;
-    if found.container.is_some() {
-        docker::remove(host).map_err(GatewayError::Docker)?;
+    if let Some(container) = &found.container {
+        docker::remove(host, &container.id).map_err(GatewayError::Docker)?;
         person.show("The gateway is removed and has left every network.");
     }
     if found.network {
@@ -257,6 +286,20 @@ pub struct New<'a> {
     pub service: &'a str,
     /// The port inside its containers.
     pub port: NonZeroU16,
+}
+
+/// Asks Compose about the stacks before the lock is taken, so that a slow one is waited for without
+/// holding up the others.
+fn ask_compose<M: Machine + Send + 'static>(
+    data: &Path,
+    projects: &mut Projects<M>,
+    wanted: &str,
+) -> Result<(), GatewayError> {
+    if let Some(store) = Store::existing(data)? {
+        let number = stacks::find(&store, wanted)?.number;
+        gather(&store, projects, true, Some(number))?;
+    }
+    Ok(())
 }
 
 /// The database, the stack that is meant and everything about it, under the lock.
@@ -308,6 +351,7 @@ pub fn keep_added<M: Machine + Send + 'static>(
     if Store::existing(data)?.is_none() {
         return Err(ListError::Unknown(new.stack.to_owned()).into());
     }
+    ask_compose(data, projects, new.stack)?;
     let _lock = lock::gateway(data)?;
     let (mut store, number, gathered) = about(data, projects, new.stack)?;
     refuse(&gathered, number, new)?;
@@ -474,6 +518,7 @@ pub fn keep_given<M: Machine + Send + 'static>(
     if Store::existing(data)?.is_none() {
         return Err(ListError::Unknown(stack.to_owned()).into());
     }
+    ask_compose(data, projects, stack)?;
     let _lock = lock::gateway(data)?;
     let (mut store, number, gathered) = about(data, projects, stack)?;
     let plan = plan::decide(&gathered.stacks, None, &gathered.held);
