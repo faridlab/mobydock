@@ -66,6 +66,7 @@ The rules for people, roles and keys, and the addresses of the API, are in [pane
 - [ ] **3.5** `orcargo serve`: the panel and the alerts for every stack in one program. One that hangs does not stop the
   others. `server`
 - [ ] **3.6** `orcargo service install`: it starts with the machine, with systemd or launchd. `server`
+  With systemd, the system holds the port.
   *Proof:* restart the machine. The idle memory and processor use are measured and written in the README.
 - [ ] **3.7** The first start prints a link with a one-time code; it makes the owner's account. Sign-in with a password and an
   authenticator app. `orcargo reset-password` helps who is locked out. `store`

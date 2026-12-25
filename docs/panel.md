@@ -15,6 +15,13 @@
 
 Both are the same server and the same rules. They differ in one part: what answers "who is this?". Both listen on `127.0.0.1` only.
 
+**When the panel is down, another program can take its port** and get what the browser sends or types. So:
+
+- With systemd, the system itself holds the port (a `.socket` unit), also while the panel restarts.
+- A `serve` that did not get its port from the system ends all sessions when it starts. On a Mac this is always so.
+- `web` makes a new key at every start, so a key that was taken is worth nothing later.
+- The laptop's end of an SSH tunnel cannot be protected from here. The guide says so, and uses `-o ExitOnForwardFailure=yes`.
+
 ## Who may do what
 
 | | viewer | operator | admin | owner |
@@ -22,85 +29,118 @@ Both are the same server and the same rules. They differ in one part: what answe
 | See stacks, status, versions and activity | yes | yes | yes | yes |
 | Read logs, and what a change showed | | yes | yes | yes |
 | Run the checks, start, stop, restart, update, go back, answer a question | | yes | yes | yes |
-| Add a stack to the list, or take it off | | | yes | yes |
+| Take a stack off the list | | | yes | yes |
 | Invite, change and remove viewers and operators; end their keys | | | yes | yes |
 | The same for admins and owners | | | | yes |
 
-- **A viewer reads no logs.** Logs hold data of customers.
-- **There is always an owner.** The last one cannot be removed or made something less.
+- **A stack is added in the terminal only,** with `orcargo stacks add`. Its `orcargo.yaml` holds commands that run as the panel, so
+  whoever adds one controls the panel. `serve` refuses a settings file, or a folder above it, that belongs to another user than the
+  panel's or root, or that others can write; it looks again every time it reads the file.
+- **A viewer sees no text of programs:** no logs, and in status, history, activity and problems only how something ended, with
+  "an operator can read why". A failed migration can name a customer. Such text has a type of its own in the code, and one
+  place leaves it out. *Proof:* a failing step prints a marker, and no answer to a viewer holds it.
+- **There is always an owner who can sign in.** One with an unused invitation does not count.
 - **Nobody raises themselves.** A person gives at most a role that the table lets them manage, and never changes their own.
 - **A role counts from the next request on,** because it is read with every request, not kept in the session.
-- **One table in the code.** Every address of the API names the right it needs; one without a right does not compile or is
-  refused. *Proof:* one test asks every address with every role, every kind of key and nobody.
+- **Changes to people, roles, keys, links and the first owner are one transaction each** (`BEGIN IMMEDIATE`). It reads the role of the
+  one who asks again, looks at the role of the one it is about, and counts the owners. *Proof:* two owners who lower each other at
+  the same moment leave one.
+- **One table in the code** names three things for every address of the API: the lowest role, whether a key may call it, and
+  whom it may be about. An address without them is refused. *Proof:* one test asks every address as every role, with every kind
+  of key and as nobody, about people of every role, and for a new role with the old and the new one.
 
 ## Signing in
 
-- **The first owner.** While there are no people, `serve` makes a code of 32 random bytes and shows a link that holds it after a
-  `#`, on a terminal only; as a service it is read with `orcargo setup-link`. It works once, for 30 minutes, and only while there
-  are no people. *Proof:* two requests at the same moment make one owner.
+- **The first owner.** `orcargo setup-link` on the machine makes a code of 32 random bytes and shows a link that holds it after a `#`.
+  `serve` does the same when it starts in a terminal. It works once, for 30 minutes, and only while there are no people; a new
+  one ends the old one. It is shown only when the panel itself answers on the port. *Proof:* two requests at the same moment
+  make one owner.
 - **Passwords:** 12 to 256 characters, any of them, and not one of the well-known ones. Stored as Argon2id (19 MiB, 2 rounds).
-  At most two are computed at the same time, so sign-in cannot take the memory of the apps.
-- **A wrong password costs time.** After five wrong ones for a name, the next try waits 1 second, then twice as long each time, up
-  to five minutes. The count is in the database, so a restart does not clear it. A name that does not exist costs the same time and
-  gives the same answer. Every request comes from this machine or its tunnel, so an address says nothing and is not used.
-  People who are signed in do not notice it, and `orcargo reset-password` clears it.
-- **An authenticator app** (TOTP, RFC 6238) is offered to everybody and can be made required for all by an owner. One step early or
-  late is accepted, and a code works once. Its secret is sealed in the database.
+- **A wrong try costs time.** One counter for each name counts wrong passwords and wrong codes together. It goes up in the
+  database before the check, so tries at the same moment do not pass, and back to zero only after a whole sign-in. After five, the
+  next try waits 1 second, then twice as long each time, up to 30 seconds.
+- **A stranger can only slow down strangers.** A browser that signed in once keeps a random token, stored as a hash, and has a
+  counter of its own.
+- **Names do not leak.** A name that does not exist costs the same time and follows the same rules. Counts of such names expire, and
+  there is a most of them.
+- **Sign-in cannot stop the panel.** Two passwords are computed at the same time and four may wait; more get `503`. Of the 32
+  requests at a time, eight are kept for those who are signed in.
+- **No other website can send anything.** Everything that changes needs `Content-Type: application/json`, and an `Origin`, when there is
+  one, must be the panel's own.
+- **An authenticator app** (TOTP, RFC 6238) is offered to everybody. One step early or late is accepted. The number of the last step
+  is kept and only a later one counts, also when it is set up. Its secret is sealed in the database. An owner can make it required:
+  who has none can then do nothing but set it up, and nobody can take their own away. A right password followed by wrong codes
+  goes into the activity.
 - **A session** is 32 random bytes; the database holds only its SHA-256. It ends after 7 days without use, after 30 days in any case,
-  at sign-out, and when the password or the authenticator changes or the person is removed. The page sends it in a header, as it
-  does with the key today: a cookie would go to every port of this machine.
-- **Important acts ask for the password again** when the last time is more than 10 minutes ago: people, roles, keys, the
-  authenticator, and the list of stacks.
-- **Locked out:** `orcargo reset-password <name>` on the machine makes a link that works once, for 30 minutes. It also takes the
-  authenticator away and ends every session of that person. Who can run it already controls Docker. For others, an admin
-  makes such a link on the page.
-- **An invitation** is the same kind of link, for 3 days: the person chooses the password.
+  at sign-out, when the person is removed, and when the password or the authenticator changes (all but the one that changed it).
+  The page sends it in a header: a cookie would go to every port of this machine.
+- **Important acts ask for the password again,** and the code when there is one, after 10 minutes: people, roles, making a key, the
+  authenticator, taking a stack off. This belongs to the session, and signing in counts. Five wrong ones end the session. Taking away
+  your own access (a key, another session) never asks.
+
+### Links that work once
+
+The first owner, an invitation (3 days) and a reset (30 minutes) are the same thing.
+
+- Only the SHA-256 is stored. The code travels in the body of a request, never in an address.
+- A new link for a person ends the older ones. A link ends with the person who made it, and their role is read again when it is used.
+- **Nothing changes until it is used.** Then the new password, the end of the authenticator, of all sessions and of all keys, and of the
+  link itself, are one transaction. For an account in wrong hands, whoever manages the person can end its sessions and keys at once.
+- **Locked out:** `orcargo reset-password <name>` on the machine shows such a link. Who can run it already controls Docker.
 
 ## Keys for programs
 
 - A key has a name, a role and an end (at most one year ahead; 90 days unless chosen). It is shown once. The database holds its
   SHA-256, and when it was last used.
-- **At most operator.** No key can touch people, keys or the list, whoever made it.
-- **It ends with the person who made it,** and never does more than that person may do now.
+- **At most operator, and only for the stacks.** No key can call an address about people, keys, sessions or the list.
+- **It never outlives its person.** It ends when they are removed, when their role falls below that of the key, and when the password is
+  reset by a link. A normal change of the password shows the keys and offers to end them.
+- **It answers only its own questions.** A key can say yes only to a change that the same key began. People may answer for each other,
+  because somebody may have closed the page.
 - It starts with `orc_`, so that scanners for leaked secrets can find it.
 
 ## Who did it
 
 Every change writes down who asked for it: in the first line of its job file, in the history of versions, and in the activity.
-From a terminal that is the name of the system's user; from a key, the name of the key and of its person. Signing in, a wrong
-password after the fifth, and every change to people, roles, keys and the list go into the activity of the panel too, which
+An answer to a question holds who gave it.
+From a terminal that is the name of the system's user; from a key, the name of the key and of its person. Signing in, wrong tries
+after the fifth, and every change to people, roles, keys and the list go into the activity of the panel too, which
 nobody can edit there. Names of people are shown to people who are signed in, never in alerts.
 
 ## The API
 
-Everything is under `/api/v1/`, in JSON. "Right" is the lowest role. `web` with its key counts as an operator, and has no
-people, keys or list to manage.
+Everything is under `/api/v1/`, in JSON. "Role" is the lowest one. "Key" says whether a key for programs may call it. `web` with its own
+key counts as an operator, and has no people, keys or list to manage.
 
-| Address | Right | What |
-|---|---|---|
-| `GET hello` | nobody | `{"mode": "key" \| "people", "setup": bool}`: which sign-in to show. Nothing else, no version |
-| `POST setup` | the code | `{code, name, password}` makes the first owner, and gives a session |
-| `POST session` | nobody | `{name, password, code?}` gives `{token}`; `{"needs": "code"}` when an authenticator is set and the password is right |
-| `DELETE session` | viewer | Sign out here |
-| `GET me` | viewer | Name, role, authenticator, sessions |
-| `POST me/password`, `POST me/confirm` | viewer | Change it; give it again for an important act |
-| `POST me/authenticator`, `DELETE me/authenticator` | viewer | Begin (secret, shown once) and finish with a code; take it away |
-| `DELETE me/sessions` | viewer | Sign out everywhere else |
-| `POST link`, `GET link` | the link | See whose invitation or reset it is; choose the password |
-| `GET people` | admin | Name, role, authenticator yes or no, last seen |
-| `POST people`, `POST people/<id>/link` | admin | Invite; a new link for who is locked out |
-| `PATCH people/<id>`, `DELETE people/<id>` | admin | Role; remove |
-| `GET keys`, `POST keys`, `DELETE keys/<id>` | operator | Your own; an admin also sees and ends those of people they manage |
-| `GET activity` | viewer | Changes of every stack and of the panel, newest first; entries about people for admins only |
-| `GET problems` | viewer | What the alerts see now, since when, and how many messages wait |
-| `POST stacks`, `DELETE stacks/<id>` | admin | The list |
-| `GET stacks`, `stacks/<id>/status`, `history`, `jobs`, `usage` | viewer | As today |
-| `GET stacks/<id>/check`, `logs`, `job` | operator | As today; `check` runs commands of the stack |
-| `POST stacks/<id>/act`, `reply` | operator | As today |
+| Address | Role | Key | What |
+|---|---|---|---|
+| `GET hello` | nobody | | `{"mode": "key" \| "people", "setup": bool}`: which sign-in to show. Nothing else, no version |
+| `POST setup` | the code | | `{code, name, password}` makes the first owner, and gives a session |
+| `POST session` | nobody | | `{name, password, code?, device?}` gives `{token, device}`; `{"needs": "code"}` when the password is right and a code is missing |
+| `POST link/look`, `POST link` | the code | | See whose link it is; choose the password |
+| `DELETE session` | viewer | no | Sign out here |
+| `GET me` | viewer | no | Name, role, authenticator, sessions |
+| `POST me/password`, `POST me/confirm` | viewer | no | Change it, with the old one; give it again for an important act |
+| `POST me/authenticator`, `DELETE me/authenticator` | viewer | no | Begin (the secret, shown once) and finish with a code; take it away |
+| `DELETE me/sessions` | viewer | no | Sign out everywhere else |
+| `GET people` | admin | no | Name, role, authenticator yes or no, last seen |
+| `POST people` | admin | no | Invite, with a role the caller may manage |
+| `PATCH people/<id>`, `DELETE people/<id>`, `POST people/<id>/link`, `POST people/<id>/sign-out` | admin | no | Role; remove; a reset link; end sessions and keys. Only about somebody the caller may manage |
+| `GET keys`, `DELETE keys/<id>` | viewer | no | Your own; an admin also those of people they manage |
+| `POST keys` | operator | no | A new one, at most with your own role |
+| `GET activity` | viewer | yes | Changes of every stack and of the panel, newest first; entries about people for admins only |
+| `GET problems` | viewer | yes | What the alerts see now, since when, and how many messages wait |
+| `DELETE stacks/<id>` | admin | no | Take it off the list |
+| `GET stacks`, `stacks/<id>/status`, `history`, `jobs`, `usage` | viewer | yes | As today, without text of programs for a viewer |
+| `GET stacks/<id>/check`, `logs`, `job` | operator | yes | As today |
+| `POST stacks/<id>/act`, `reply` | operator | yes | As today |
+
+**The number of a stack is given once and never used again.** It is not its place in the list, so a page that is behind cannot act on
+another stack.
 
 Refusals: `401` when nobody is known, `403` when the role is not enough, `403` with `{"needs": "confirm"}` when the password must
-be given again, `429` with `Retry-After` for the waiting time. A person who may not see something gets the same answer as when it
-does not exist.
+be given again, `429` with `Retry-After` for the waiting time. The number of a person or key the caller may not see gives the
+same `404` as one that does not exist.
 
 ## What we decided against
 
@@ -108,6 +148,8 @@ does not exist.
 |---|---|
 | Accounts in `orcargo web` too | A person alone on their laptop gains nothing; the key file already belongs to them |
 | Roles for each stack | Every app of one machine shares Docker. A role for one stack would promise a wall that is not there |
-| Lock an account after wrong passwords | Anybody could lock the owner out |
+| Lock an account after wrong passwords, or a long wait | Anybody could lock the owner out |
+| Keep the session in the browser for one tab only | A tab that is open sends it anyway, and everybody signs in again for each tab |
+| Add a stack on the page | It would let an admin run any command, and so become the owner |
 | Codes to print for a lost phone | `reset-password` on the machine and a link from an admin do the same, with nothing to lose |
 | Signing in with GitHub or Google | It needs a public address, which comes in 0.11.0 |
