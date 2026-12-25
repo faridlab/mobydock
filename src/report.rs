@@ -66,6 +66,9 @@ pub struct Service {
     pub health: String,
     /// How long it has been so, in Docker's words.
     pub since: String,
+    /// The ports of the machine it holds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
     /// How it stands.
     pub outcome: Outcome,
 }

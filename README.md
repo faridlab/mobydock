@@ -13,7 +13,7 @@ ready, how the stack is doing, and brings it safely to another version.
 | `mobydock install <version>` | The first start on a new server | Yes |
 | `mobydock deploy <version>` | From a laptop: send the files of a version, and update or install on the server | Yes |
 | `mobydock watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
-| `mobydock web` | The same as `status`, as a page in a browser on this machine | No |
+| `mobydock web` | A page in your browser: see, start, stop, update and go back, and read logs | Yes, when you click |
 
 It is young: `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a
 real server. Rehearse with your own stack first. How it is
@@ -253,21 +253,48 @@ of the bot or chat, needs `systemctl restart mobydock`. With another scheduler, 
 
 ## In a browser
 
-`mobydock web --env production` shows what `status` shows, on phone and desktop, and looks again every minute while the page
-is in view. It has no buttons that change anything.
-
-It answers on `127.0.0.1` only. To see a server from your computer, open an SSH tunnel:
-
 ```sh
-ssh -L 7410:127.0.0.1:7410 shop-production     # then open http://127.0.0.1:7410
+mobydock web --open                                     # the stack in this folder
+mobydock web shop blog --env dev --open                 # several stacks on one page
 ```
 
-- **There is no sign-in.** Everyone with an account on that machine can open the page. It shows the names of your services and
-  the short messages of `status`; settings stay hidden there as well.
-- **Do not put it behind your reverse proxy.** It refuses every name but `127.0.0.1` and `localhost`, so that another website
-  cannot read it through your browser.
-- **When Mobydock stops, the page says so** and marks what it still shows as old.
-- `--port` takes another port. A change in `mobydock.yaml` needs a restart. The JSON is at `/status.json`.
+One page for daily work with your stacks, on phone and desktop:
+
+| On the page | What it does |
+|---|---|
+| Start, Stop, Restart | One service, or start or stop the whole stack |
+| Log | The last 500 lines of a service, followed while the window is open; show only the lines with some words |
+| `:8080` | Opens the port a service has on this machine |
+| Check | The same as `mobydock check` |
+| Update, Go back | The same as `mobydock update` and `rollback`: every line they print, and their questions, in the page |
+| History | Which version ran when, and how each update ended |
+
+It asks before it stops, updates or goes back. While an update is unfinished it starts nothing by hand: the database may be
+halfway. One change at a time runs on a stack, whether it comes from the page or a terminal.
+
+**The key.** The page wants a key, because a change here is a change on the machine. Mobydock makes one the first time, in
+`~/.config/mobydock/web.key`, readable by you only. `--open` opens the browser with it; without `--open` the terminal shows
+a link that holds it. The browser remembers it. Everyone who has the key can do everything in the table and read the logs. To
+end a key, delete the file and start `mobydock web` again.
+
+It answers on `127.0.0.1` only. To use it on a server from your computer, open an SSH tunnel, and then the link that
+Mobydock shows on the server:
+
+```sh
+ssh -L 127.0.0.1:7410:127.0.0.1:7410 shop-production
+```
+
+- **Keep it running during an update.** An update started from the page runs inside `mobydock web`, so stopping that stops the
+  update halfway. The history says so then, and the page offers the way on.
+- **A closed page stops nothing.** Open it again and it shows the change that runs.
+- **A question without an answer for ten minutes counts as no.**
+- **Do not put it behind your reverse proxy.** It answers to no other name than `127.0.0.1`, not even `localhost`, so that
+  another website or program cannot get between you and the page.
+- **Logs can hold data of your customers.** Only the values of the env file are hidden in them.
+- **On a machine that others use too,** delete the key file when you stop using the page. Someone else could answer on that port
+  while Mobydock does not run, and the browser would show them the key.
+- **When Mobydock stops, the page says so,** marks what it still shows as old, and offers no buttons on it.
+- `--port` takes another port. A change in `mobydock.yaml` needs a restart.
 
 ## Good to know
 
@@ -276,7 +303,7 @@ ssh -L 7410:127.0.0.1:7410 shop-production     # then open http://127.0.0.1:7410
 - **Your settings stay private.** Mobydock shows the names of settings, not their values, except the version. In messages
   of other programs it replaces the values of the env file by `[hidden]`. Not replaced: values shorter than four
   characters, and plain lowercase words such as `redis`, unless the name of the setting sounds secret (`KEY`, `PASSWORD`,
-  `TOKEN` and the like). Without an `env_file` there is nothing to compare with.
+  `TOKEN` and the like). Without an `env_file` it uses the `.env` beside the Compose file.
 - **An override file counts.** `compose.override.yaml` beside a Compose file with a standard name is used, as Compose
   itself does.
 - **Services without a health check** show as `no check`. Add a `healthcheck` in your Compose file to do better.

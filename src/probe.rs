@@ -1,5 +1,6 @@
 //! Questions that both `check` and `status` ask.
 
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use crate::config::Stack;
@@ -274,13 +275,21 @@ fn without_escapes(text: &str) -> String {
     clean
 }
 
-/// Reads the env file of the stack. Without one named, nothing can be hidden or compared.
+/// Reads the env file of the stack. Without one named it is the `.env` beside the Compose file, which
+/// Compose reads by itself; that one may be missing.
 ///
 /// # Errors
 /// Why the file cannot be read.
 pub fn settings(stack: &Stack, machine: &dyn Machine) -> Result<Settings, String> {
     let Some(path) = &stack.settings.env_file else {
-        return Ok(Settings::default());
+        let path = stack
+            .path(&stack.settings.compose_file)
+            .with_file_name(".env");
+        return match machine.read(&path) {
+            Ok(text) => Ok(Settings::parse(&text)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Settings::default()),
+            Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+        };
     };
     machine
         .read(&stack.path(path))

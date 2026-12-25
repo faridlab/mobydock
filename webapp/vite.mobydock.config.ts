@@ -25,5 +25,5 @@ export default defineConfig({
       },
     },
   },
-  server: { proxy: { "/status.json": "http://127.0.0.1:7410" } },
+  server: { proxy: { "/api": "http://127.0.0.1:7410" } },
 });

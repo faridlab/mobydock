@@ -1,6 +1,6 @@
 # Design: Mobydock checks, updates and watches Docker Compose servers
 
-- **Status:** Accepted on 2026-12-25. Stages 0 to 4 and `deploy` are built.
+- **Status:** Accepted on 2026-12-25. Stages 0 to 4 and `deploy` are built. What comes next: [roadmap.md](roadmap.md).
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
@@ -49,10 +49,10 @@ first commit is from 24 December 2026 and it has one author. We read it; we did 
 | `mobydock deploy <version>` | From a laptop: sends the files of a version, and installs or updates on the server | Yes | 2 |
 | `mobydock history` | Which version ran when, and how each update ended | No | 2 |
 | `mobydock watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
-| `mobydock web` | The same information in a browser | No, at first | 4 |
+| `mobydock web` | The same in a browser, with start, stop, restart, logs, update and rollback | Yes | 4 |
 
 Every reading command also has `--json`, and exits with code 1 when something must be fixed. The web page and Metaphor
-use that same JSON, so there is one source of truth.
+use those same answers, so there is one source of truth.
 
 The README shows an example. Mobydock always says what it could **not** check: "unknown" is never shown as "healthy".
 
@@ -153,15 +153,15 @@ stop; they have no server, entities or database, and Mobydock must keep working 
 Its smallest useful crate, `backbone-health`, answers "is this service itself healthy?", which is not the question here.
 
 Stage 3 needed none of it: `watch` is a loop without a server of its own, and systemd keeps its log and starts it again.
-Stage 4 needed none either: `web` answers `GET` for five fixed addresses on this machine, which the standard library does
-in one small file. A sign-in would change that; then look again, crate by crate:
+Stage 4 needed none either: `web` answers this machine only, with one key, which the standard library does in one small
+file. Accounts, or answering a network, would change that; then look again, crate by crate:
 
 | Crate | Possible use | Watch out |
 |---|---|---|
 | `backbone-health` | Mobydock's own health address | None known |
 | `backbone-observability` | Logs of `web` | Turn off the metrics and tracing it does not need |
 | `backbone-rate-limit` | Slows down guessing at sign-in | Use its in-memory store, not Redis |
-| `backbone-auth` | Sign-in, once pages can change things | Check that it works without PostgreSQL |
+| `backbone-auth` | Accounts, once the page is reachable from a network | Check that it works without PostgreSQL |
 | `backbone-core`, `backbone-orm` | Not planned | They bring PostgreSQL and entities |
 
 ### Rules the updater keeps
@@ -178,8 +178,8 @@ in one small file. A sign-in would change that; then look again, crate by crate:
 1. It never prints a secret, also not in errors, logs or JSON. The README says exactly what is hidden.
 2. It never deletes a volume, and has no "clean everything" command.
 3. The repository is public: no product names, addresses, clients or real settings in code, tests or examples.
-4. The web page listens on `127.0.0.1` only and starts read-only; an SSH tunnel reaches it. Buttons that change something
-   need a sign-in and their own design first, because access to Docker is in practice full control of the server.
+4. The web page listens on `127.0.0.1` only and wants a key; an SSH tunnel reaches it. Access to Docker is in practice full
+   control of the server, so the page can order only what "Rules the page keeps" allows.
 5. One update at a time: a lock stops two people from updating the same stack together.
 
 ## Stages
@@ -190,23 +190,50 @@ in one small file. A sign-in would change that; then look again, crate by crate:
 | 1 | `check`, `status`, `--json` | Both work on two real development stacks, and a stopped or unhealthy service is reported |
 | 2 | `update`, `rollback`, `history` | On a local copy of a production stack, an update works, and a forced failure in each row of the table above ends as described |
 | 3 | `watch` and alerts | A stopped service and an old backup each send one message, and one more when fixed |
-| 4 | Web page, read-only | It shows the same as `status --json`, on phone and desktop |
+| 4 | Web page | Every button does its work on a real throwaway stack, failures included, on phone and desktop |
 
-Stage 1 comes first because an update relies on its checks.
+Stage 1 comes first because an update relies on its checks. What comes after stage 4 is in the [roadmap](roadmap.md).
 
 ## The web page
 
-`mobydock web` serves one page and the same JSON as `status --json`. The built files are committed in `webapp/page/` and go
-inside the program, so a server needs one file and building it needs no Node.
+The first page only showed what `status` prints. That was not worth a program that keeps running, so it became the place for daily
+work: one page for the stacks of a machine, where a person sees a problem and does something about it.
 
+| A person wants to | The page | Proven by |
+|---|---|---|
+| see what is wrong | Services, machine, application; what is old or was not checked never looks good | `App.test.tsx`, `tests/panel.rs` |
+| find out why | The log of a service, followed and filtered | `a_log_is_in_order_and_without_secrets` |
+| get it working | Start, stop, restart; nothing starts while an update is unfinished | `nothing_starts_by_hand_while_an_update_is_unfinished` |
+| bring a new version | The same code as `mobydock update`, line by line, with its question | `an_update_asks_first_and_only_the_right_answer_counts` |
+| get out of a failed update | Go back, and choose what happens to the database | A walk on a throwaway stack |
+
+### Rules the page keeps
+
+- **A key, not a password.** Whoever can use Docker controls the machine, and other accounts of a machine can reach `127.0.0.1`.
+  The key is 32 random bytes in a file only its owner reads. It travels in a header, never in a cookie: browsers share cookies
+  between all ports of `localhost`, and send them along when another website asks.
+- **The key reaches the browser after a `#`,** which browsers do not send to a server; the page then takes it out of the address.
+- **Only the name `127.0.0.1`.** Another website can point its own name at that address, so a request for any other name is
+  refused. So is `localhost`: it can also mean `::1`, where another program may listen and would get the key.
+- **At most 32 requests at a time,** so that a program that only opens connections cannot take what a running update needs.
+- **No free command.** The page sends one of a few orders. A name must belong to the stack, a version must look like one, and the
+  steps come from `mobydock.yaml`, which the page cannot change.
+- **The page has no updater of its own.** `update` and `rollback` run the same code as in a terminal, under the same lock.
+- **A question belongs to one change.** An answer names both, so a late click cannot answer the next question.
+- **An old answer never looks good,** and no button works on top of one. After a change the stack is looked at again first.
+- **Two pages cause one look.** A look runs Docker and the commands of the stack, so an answer is shared for five seconds.
+
+Still open: a change runs inside `mobydock web` and stops with it, and start, stop and restart are not in a history. Both come
+first in the [roadmap](roadmap.md).
+
+### How the page is built
+
+- The built files are committed in `webapp/page/` and go inside the program, so a server needs one file and building it needs
+  no Node.
 - **`webapp/` is a copy of `backbone-webapp`,** decided by the owner on 2026-12-25. That base is private, so the copy came
   without its history, and without product names and the parts made for one product. Check the same when taking over a newer base.
 - **The page uses only the look of the base:** its colours, card and chips, from `webapp/src/mobydock/`. The base expects the
-  sign-in and list endpoints of a backbone service; nothing of that is in the built files, which are a tenth of the size.
-- **An old answer never looks good.** When Mobydock stops answering, the page says so and takes the colours away.
-- **Listening on `127.0.0.1` is not enough.** Another website can point its own name at that address, so a request for any
-  other name is refused, and so is one that another website starts.
-- **Two pages cause one look.** A look runs Docker and the commands of the stack, so an answer is shared for five seconds.
+  sign-in and list endpoints of a backbone service; nothing of that is in the built files.
 
 ## Risks
 

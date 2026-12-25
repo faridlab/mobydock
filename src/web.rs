@@ -1,73 +1,191 @@
-//! `mobydock web`: the same as `status --json`, as a page in a browser. It changes nothing.
+//! `mobydock web`: the stacks of this machine as a page in a browser.
 //!
-//! Access to this page is access to what `status` says, so it answers on this machine only, and only to
-//! a page that this machine itself served.
+//! Who can use this page can start and stop everything in it, so it answers on this machine only,
+//! only to a page that this machine itself served, and only with the key.
 
+use std::fmt::Write as _;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::{Mutex, PoisonError};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::Scope;
 use std::time::{Duration, Instant};
+
+use thiserror::Error;
+
+use crate::machine::Machine;
+use crate::panel::{Ask, Panel};
 
 /// The port when none is given.
 pub const PORT: u16 = 7410;
 
-/// Two pages that ask at the same time get one look: it runs Docker and the commands of the stack.
-const FRESH: Duration = Duration::from_secs(5);
 /// How long a browser may take to say what it wants. Browsers open connections they never use.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// The largest request that is read. A browser sends far less.
+/// The largest request that is read. The page sends far less.
 const LARGEST: usize = 16 * 1024;
+/// How many requests are answered at the same time. Without an end to it, a program that only opens
+/// connections would take the file handles that a running update needs.
+const MOST: usize = 32;
 
 const PAGE: &str = include_str!("../webapp/page/index.html");
 const SCRIPT: &str = include_str!("../webapp/page/app.js");
 const STYLE: &str = include_str!("../webapp/page/app.css");
 const LICENSES: &str = include_str!("../webapp/page/licenses.md");
+const PLAIN: &str = "text/plain; charset=utf-8";
+
+/// Why there is no key.
+#[derive(Debug, Error)]
+pub enum KeyError {
+    /// The file cannot be used.
+    #[error("cannot use the key in {path}: {source}")]
+    File {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        source: io::Error,
+    },
+    /// Others on this machine can read it.
+    #[error("others on this machine can read {0}; remove it, and the next start makes a new key")]
+    Open(PathBuf),
+    /// It holds something else.
+    #[error("{0} holds no key; remove it, and the next start makes a new one")]
+    Form(PathBuf),
+}
+
+/// The secret that lets a browser in.
+pub struct Key(String);
+
+impl Key {
+    /// Reads the key, or makes one that only its owner can read. It stays the same after a restart, so
+    /// a browser needs it once.
+    ///
+    /// # Errors
+    /// Why there is no key that is safe to use.
+    pub fn of(path: &Path) -> Result<Self, KeyError> {
+        let at = |source| KeyError::File {
+            path: path.to_owned(),
+            source,
+        };
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::make(path),
+            Err(error) => return Err(at(error)),
+        };
+        if file.metadata().map_err(at)?.mode() & 0o077 != 0 {
+            return Err(KeyError::Open(path.to_owned()));
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text).map_err(at)?;
+        let text = text.trim();
+        if text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(KeyError::Form(path.to_owned()))
+        }
+    }
+
+    fn make(path: &Path) -> Result<Self, KeyError> {
+        let make = || {
+            let mut bytes = [0; 32];
+            File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+            let key = bytes.iter().fold(String::new(), |mut key, byte| {
+                // Writing to a String cannot fail.
+                let _: std::fmt::Result = write!(key, "{byte:02x}");
+                key
+            });
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+            writeln!(file, "{key}")?;
+            Ok(Self(key))
+        };
+        make().map_err(|source| KeyError::File {
+            path: path.to_owned(),
+            source,
+        })
+    }
+
+    /// The address that gives the key to a browser. What follows `#` is never sent over a connection.
+    /// It says `127.0.0.1`: `localhost` can also mean `::1`, where another program may listen and would
+    /// get the key.
+    #[must_use]
+    pub fn link(&self, port: u16) -> String {
+        format!("http://127.0.0.1:{port}/#key={}", self.0)
+    }
+
+    /// Takes the same time for every wrong key of the right length.
+    fn is(&self, given: &str) -> bool {
+        given.len() == self.0.len()
+            && given
+                .bytes()
+                .zip(self.0.bytes())
+                .fold(0, |all, (a, b)| all | (a ^ b))
+                == 0
+    }
+}
 
 /// What a request asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wanted {
+#[derive(Debug, Clone, Copy)]
+enum Wanted<'a> {
     /// A file that is part of this program: its type and its text.
     File(&'static str, &'static str),
-    /// How the stack is now.
-    Status,
+    /// Something about the stacks.
+    Panel(Ask<'a>),
+    /// The page under a name it does not answer to.
+    OtherName,
     /// Nothing that is given: the status line, which is also the text.
     Refused(&'static str),
 }
 
+/// The value of a header.
+fn header<'a>(head: &'a str, wanted: &str) -> Option<&'a str> {
+    head.lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+        .map(|(_, value)| value.trim())
+}
+
 /// Reads the first line and the headers of a request.
-fn wanted(head: &str) -> Wanted {
-    let mut lines = head.lines();
-    let mut first = lines.next().unwrap_or_default().split(' ');
+fn wanted<'a>(head: &'a str, body: &'a str, key: &Key) -> Wanted<'a> {
+    let mut first = head.lines().next().unwrap_or_default().split(' ');
     let (Some(method), Some(target)) = (first.next(), first.next()) else {
         return Wanted::Refused("400 Bad Request");
     };
-    let headers: Vec<(&str, &str)> = lines
-        .filter_map(|line| line.split_once(':'))
-        .map(|(name, value)| (name, value.trim()))
-        .collect();
-    let header = |wanted: &str| {
-        headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-            .map(|(_, value)| *value)
-    };
     // Another site can point a name of its own at this machine, and would then read the answer.
-    if !header("host").is_some_and(is_this_machine) {
-        return Wanted::Refused("403 Forbidden");
+    if !header(head, "host").is_some_and(is_this_machine) {
+        return Wanted::OtherName;
     }
-    // Nor may another site make this machine work, even when it cannot read the answer.
-    if header("sec-fetch-site").is_some_and(|site| site == "cross-site") && target != "/" {
-        return Wanted::Refused("403 Forbidden");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if let Some(path) = path.strip_prefix("/api/") {
+        // The key comes in a header, not a cookie: a browser never adds it to a request of another
+        // site, and programs on other ports never see it.
+        let given = header(head, "authorization").and_then(|value| value.strip_prefix("Bearer "));
+        if !given.is_some_and(|given| key.is(given)) {
+            return Wanted::Refused("401 Unauthorized");
+        }
+        return Wanted::Panel(Ask {
+            method,
+            path,
+            query,
+            body,
+        });
     }
     if method != "GET" {
         return Wanted::Refused("405 Method Not Allowed");
     }
-    match target.split('?').next().unwrap_or_default() {
+    match path {
         "/" => Wanted::File("text/html; charset=utf-8", PAGE),
         "/app.js" => Wanted::File("text/javascript; charset=utf-8", SCRIPT),
         "/app.css" => Wanted::File("text/css; charset=utf-8", STYLE),
-        "/licenses.md" => Wanted::File("text/plain; charset=utf-8", LICENSES),
-        "/status.json" => Wanted::Status,
+        "/licenses.md" => Wanted::File(PLAIN, LICENSES),
         _ => Wanted::Refused("404 Not Found"),
     }
 }
@@ -78,21 +196,39 @@ fn is_this_machine(host: &str) -> bool {
         Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
         _ => host,
     };
-    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+    // Not `localhost`; see `Key::link`.
+    name == "127.0.0.1"
 }
 
-/// The first line and the headers, or nothing when they are too large, too slow or not text.
-fn read_head(stream: &mut (impl Read + ?Sized), until: Instant) -> Option<String> {
+/// The headers and the body, or nothing when they are too large, too slow or not text.
+fn read_request(stream: &mut (impl Read + ?Sized), until: Instant) -> Option<(String, String)> {
     let mut bytes = Vec::new();
     let mut part = [0; 1024];
-    while !bytes.windows(4).any(|four| four == b"\r\n\r\n") {
+    let mut more = |bytes: &mut Vec<u8>| {
         let count = stream.read(&mut part).ok()?;
         if count == 0 || bytes.len() + count > LARGEST || Instant::now() > until {
             return None;
         }
         bytes.extend_from_slice(part.get(..count)?);
+        Some(())
+    };
+    let end = loop {
+        if let Some(end) = bytes.windows(4).position(|four| four == b"\r\n\r\n") {
+            break end + 4;
+        }
+        more(&mut bytes)?;
+    };
+    let head = String::from_utf8(bytes.get(..end)?.to_vec()).ok()?;
+    let length: usize = match header(&head, "content-length") {
+        Some(length) => length.parse().ok()?,
+        None => 0,
+    };
+    let whole = end.checked_add(length).filter(|whole| *whole <= LARGEST)?;
+    while bytes.len() < whole {
+        more(&mut bytes)?;
     }
-    String::from_utf8(bytes).ok()
+    let body = String::from_utf8(bytes.get(end..whole)?.to_vec()).ok()?;
+    Some((head, body))
 }
 
 fn send(stream: &mut impl Write, status: &str, kind: &str, body: &str) -> io::Result<()> {
@@ -112,42 +248,30 @@ fn send(stream: &mut impl Write, status: &str, kind: &str, body: &str) -> io::Re
     stream.flush()
 }
 
-/// The last look at the stack, shared by everyone who asks.
-struct Looks<F> {
-    look: F,
-    last: Mutex<Option<(Instant, String)>>,
-}
-
-impl<F: Fn() -> Option<String>> Looks<F> {
-    /// One look at a time: who asks during a look waits for it and gets the same answer.
-    fn now(&self) -> Option<String> {
-        // A look that panicked left the answer before it, and its age still says whether that is usable.
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((made, text)) = last.as_ref() {
-            if made.elapsed() < FRESH {
-                return Some(text.clone());
-            }
+fn answer<'s, M: Machine + Sync>(
+    stream: &mut TcpStream,
+    scope: &'s Scope<'s, '_>,
+    panel: &'s Panel<M>,
+    key: &Key,
+) -> io::Result<()> {
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    let Some((head, body)) = read_request(stream, Instant::now() + PATIENCE) else {
+        return Ok(());
+    };
+    match wanted(&head, &body, key) {
+        Wanted::File(kind, text) => send(stream, "200 OK", kind, text),
+        Wanted::Refused(status) => send(stream, status, PLAIN, status),
+        Wanted::OtherName => {
+            let port = stream.local_addr()?.port();
+            let text =
+                format!("Use this address: http://127.0.0.1:{port} (or the port of your tunnel)");
+            send(stream, "403 Forbidden", PLAIN, &text)
         }
-        let text = (self.look)()?;
-        *last = Some((Instant::now(), text.clone()));
-        Some(text)
-    }
-
-    fn answer(&self, stream: &mut TcpStream) -> io::Result<()> {
-        stream.set_read_timeout(Some(PATIENCE))?;
-        stream.set_write_timeout(Some(PATIENCE))?;
-        let Some(head) = read_head(stream, Instant::now() + PATIENCE) else {
-            return Ok(());
-        };
-        let plain = "text/plain; charset=utf-8";
-        match wanted(&head) {
-            Wanted::File(kind, text) => send(stream, "200 OK", kind, text),
-            Wanted::Refused(status) => send(stream, status, plain, status),
-            Wanted::Status => match self.now() {
-                Some(text) => send(stream, "200 OK", "application/json", &text),
-                None => send(stream, "500 Internal Server Error", plain, "no result"),
-            },
-        }
+        Wanted::Panel(ask) => match panel.answer(scope, ask) {
+            Ok(text) => send(stream, "200 OK", "application/json", &text),
+            Err(refusal) => send(stream, refusal.status, PLAIN, &refusal.message),
+        },
     }
 }
 
@@ -159,12 +283,27 @@ pub fn listen(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port))
 }
 
-/// Answers browsers until the program is stopped. `look` gives the JSON of `status`.
-pub fn serve(listener: &TcpListener, look: impl Fn() -> Option<String> + Sync) {
-    let looks = &Looks {
-        look,
-        last: Mutex::new(None),
-    };
+/// One of the requests that are answered now.
+struct Place<'a>(&'a AtomicUsize);
+
+impl<'a> Place<'a> {
+    fn take(open: &'a AtomicUsize) -> Option<Self> {
+        let place = Self(open);
+        // Dropping the place gives it back, also when there was none left.
+        (open.fetch_add(1, Ordering::Relaxed) < MOST).then_some(place)
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Answers browsers until the program is stopped.
+pub fn serve<M: Machine + Sync>(listener: &TcpListener, panel: &Panel<M>, key: &Key) {
+    let open = AtomicUsize::new(0);
+    let open = &open;
     std::thread::scope(|scope| {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else {
@@ -172,12 +311,16 @@ pub fn serve(listener: &TcpListener, look: impl Fn() -> Option<String> + Sync) {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            let answer = move || {
+            let Some(place) = Place::take(open) else {
+                continue;
+            };
+            let work = move || {
+                let _place = place;
                 // A browser that went away does not need its answer.
-                drop(looks.answer(&mut stream));
+                drop(answer(&mut stream, scope, panel, key));
             };
             // Without a thread to spare, this browser gets no answer and the page says so.
-            drop(std::thread::Builder::new().spawn_scoped(scope, answer));
+            drop(std::thread::Builder::new().spawn_scoped(scope, work));
         }
     });
 }
@@ -185,100 +328,99 @@ pub fn serve(listener: &TcpListener, look: impl Fn() -> Option<String> + Sync) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
-    fn ask(line: &str, headers: &str) -> Wanted {
-        wanted(&format!("{line} HTTP/1.1\r\n{headers}\r\n\r\n"))
+    const HOST: &str = "Host: 127.0.0.1:7410";
+
+    fn key() -> Key {
+        Key("ab".repeat(32))
+    }
+
+    /// The status line, or `file` or `panel`.
+    fn ask(line: &str, headers: &str) -> &'static str {
+        match wanted(&format!("{line} HTTP/1.1\r\n{headers}\r\n\r\n"), "", &key()) {
+            Wanted::File(..) => "file",
+            Wanted::Panel(_) => "panel",
+            Wanted::OtherName => "other name",
+            Wanted::Refused(status) => status,
+        }
     }
 
     #[test]
-    fn gives_the_page_and_the_status() {
-        let host = "Host: 127.0.0.1:7410";
-        assert!(matches!(ask("GET /", host), Wanted::File(_, PAGE)));
-        assert_eq!(ask("GET /status.json", host), Wanted::Status);
-        assert_eq!(ask("GET /../.env", host), Wanted::Refused("404 Not Found"));
-        assert_eq!(wanted(""), Wanted::Refused("400 Bad Request"));
+    fn the_page_needs_no_key_but_everything_about_a_stack_does() {
+        assert_eq!(ask("GET /", HOST), "file");
+        assert_eq!(ask("GET /../.env", HOST), "404 Not Found");
+        assert_eq!(ask("POST /", HOST), "405 Method Not Allowed");
+        let with = |given: &str| format!("{HOST}\r\nauthorization: Bearer {given}");
+        for line in ["GET /api/stacks", "POST /api/stacks/0/act"] {
+            assert_eq!(ask(line, HOST), "401 Unauthorized");
+            assert_eq!(ask(line, &with("")), "401 Unauthorized");
+            assert_eq!(ask(line, &with(&"ac".repeat(32))), "401 Unauthorized");
+            assert_eq!(ask(line, &with(&"ab".repeat(32))), "panel");
+        }
     }
 
     #[test]
     fn a_tunnel_may_use_another_port() {
-        assert_eq!(
-            ask("GET /status.json", "host: localhost:9000"),
-            Wanted::Status
-        );
-        assert_eq!(ask("GET /status.json", "Host: LOCALHOST"), Wanted::Status);
+        assert_eq!(ask("GET /", "host: 127.0.0.1:9000"), "file");
+        assert_eq!(ask("GET /", "Host: 127.0.0.1"), "file");
     }
 
     #[test]
-    fn another_name_for_this_machine_is_refused() {
-        let refused = Wanted::Refused("403 Forbidden");
-        for headers in [
+    fn another_name_for_this_machine_is_refused_also_with_the_key() {
+        for host in [
             "Host: evil.example.com:7410",
-            "Host: localhost.evil.example.com",
+            "Host: localhost:7410",
+            "Host: [::1]:7410",
             "Host: 127.0.0.1.evil.example.com:7410",
             "Accept: */*",
         ] {
-            assert_eq!(ask("GET /status.json", headers), refused, "{headers}");
-            assert_eq!(ask("GET /", headers), refused, "{headers}");
+            let headers = format!("{host}\r\nAuthorization: Bearer {}", "ab".repeat(32));
+            assert_eq!(ask("GET /api/stacks", &headers), "other name", "{host}");
+            assert_eq!(ask("GET /", &headers), "other name", "{host}");
         }
     }
 
     #[test]
-    fn another_site_cannot_make_it_look() {
-        let headers = "Host: localhost:7410\r\nSec-Fetch-Site: cross-site";
-        assert_eq!(
-            ask("GET /status.json", headers),
-            Wanted::Refused("403 Forbidden")
-        );
-        // Following a link to the page is fine.
-        assert!(matches!(ask("GET /", headers), Wanted::File(..)));
-    }
-
-    #[test]
-    fn only_reads() {
-        for method in ["POST", "PUT", "DELETE"] {
-            assert_eq!(
-                ask(&format!("{method} /status.json"), "Host: localhost"),
-                Wanted::Refused("405 Method Not Allowed")
-            );
-        }
-    }
-
-    #[test]
-    fn a_request_without_an_end_is_dropped() {
+    fn reads_a_body_and_drops_what_is_too_large_or_has_no_end() {
         let until = Instant::now() + PATIENCE;
-        assert_eq!(read_head(&mut &b"GET / HTTP/1.1\r\n"[..], until), None);
-        assert_eq!(read_head(&mut io::repeat(b'a'), until), None);
+        let read = |text: &str| read_request(&mut text.as_bytes(), until);
+        let (_, body) = read("POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}rest").unwrap();
+        assert_eq!(body, "{}");
+        for text in [
+            "GET / HTTP/1.1\r\n",
+            "POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\n{}",
+            "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n{}",
+            "POST / HTTP/1.1\r\nContent-Length: 18446744073709551615\r\n\r\n{}",
+            "POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n{}",
+        ] {
+            assert!(read(text).is_none(), "{text}");
+        }
+        assert!(read_request(&mut io::repeat(b'a'), until).is_none());
     }
 
     #[test]
-    fn who_asks_soon_after_gets_the_same_look() {
-        let count = AtomicU32::new(0);
-        let looks = Looks {
-            look: || Some(count.fetch_add(1, Ordering::Relaxed).to_string()),
-            last: Mutex::new(None),
-        };
-        assert_eq!(looks.now(), looks.now());
-        assert_eq!(count.load(Ordering::Relaxed), 1);
+    fn requests_beyond_the_most_wait_for_no_place() {
+        let open = AtomicUsize::new(0);
+        let mut places: Vec<_> = (0..MOST).filter_map(|_| Place::take(&open)).collect();
+        assert_eq!(places.len(), MOST);
+        assert!(Place::take(&open).is_none());
+        places.pop();
+        assert!(Place::take(&open).is_some());
     }
 
     #[test]
-    fn answers_a_browser_while_another_says_nothing() {
-        let listener = listen(0).unwrap();
-        let address = listener.local_addr().unwrap();
-        assert!(address.ip().is_loopback());
-        std::thread::spawn(move || serve(&listener, || Some("{\"name\":\"shop\"}".to_owned())));
-        let _silent = TcpStream::connect(address).unwrap();
-        let mut stream = TcpStream::connect(address).unwrap();
-        stream.set_read_timeout(Some(PATIENCE / 2)).unwrap();
-        write!(
-            stream,
-            "GET /status.json HTTP/1.1\r\nHost: {address}\r\n\r\n"
-        )
-        .unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
-        assert!(answer.ends_with("\r\n\r\n{\"name\":\"shop\"}"), "{answer}");
+    fn the_key_stays_the_same_and_belongs_to_one_person() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("mobydock-key-{}", std::process::id()));
+        let path = folder.join("web.key");
+        drop(std::fs::remove_dir_all(&folder));
+        let first = Key::of(&path).unwrap().link(1);
+        assert_eq!(Key::of(&path).unwrap().link(1), first);
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(Key::of(&path), Err(KeyError::Open(_))));
+        std::fs::remove_file(&path).unwrap();
+        assert_ne!(Key::of(&path).unwrap().link(1), first);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

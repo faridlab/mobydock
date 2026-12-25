@@ -1,10 +1,9 @@
 //! The `mobydock` command.
 
-use std::fs::File;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -12,11 +11,12 @@ use mobydock::config::Stack;
 use mobydock::deploy::{DeployError, Plan, Server};
 use mobydock::history::{self, History};
 use mobydock::machine::{Local, Machine as _};
+use mobydock::panel::Panel;
 use mobydock::report::{Outcome, Report};
 use mobydock::update::{self, Database, Person, UpdateError};
 use mobydock::version::Version;
-use mobydock::watch::{self, Watcher};
-use mobydock::{check, config, status, web};
+use mobydock::watch::Watcher;
+use mobydock::{check, config, lock, status, web};
 
 /// Checks, shows and updates Docker Compose stacks.
 ///
@@ -90,10 +90,16 @@ enum Command {
         #[arg(long, conflicts_with = "once")]
         test: bool,
     },
-    /// The same as `status`, as a page in a browser on this machine. Changes nothing
+    /// A page in a browser on this machine: see, start, stop, update and read the logs of stacks
     Web {
-        #[command(flatten)]
-        place: Place,
+        /// The folders with a `mobydock.yaml`, one for each stack; found by itself when left out
+        stacks: Vec<PathBuf>,
+        /// The environment in the settings files; needed when one has more than one
+        #[arg(long, short)]
+        env: Option<String>,
+        /// Open the page in the browser now
+        #[arg(long)]
+        open: bool,
         /// The port on 127.0.0.1
         #[arg(long, default_value_t = web::PORT)]
         port: u16,
@@ -174,43 +180,12 @@ impl Person for Terminal {
     }
 }
 
-/// Holds a file, so one program at a time does this work. The lock goes away with the program, also
-/// after a crash.
-fn lock(stack: &Stack, path: &Path, busy: &'static str) -> anyhow::Result<File> {
-    let folder = history::folder(stack);
-    std::fs::create_dir_all(&folder)
-        .with_context(|| format!("cannot make {}", folder.display()))?;
-    // These files belong to one machine, not in a repository.
-    let ignore = stack.folder.join(".mobydock/.gitignore");
-    if !ignore.exists() {
-        std::fs::write(&ignore, "*\n")
-            .with_context(|| format!("cannot write {}", ignore.display()))?;
-    }
-    let file = File::create(path).with_context(|| format!("cannot write {}", path.display()))?;
-    // `watch` holds the lock of an update for an instant, to see whether one runs.
-    let result = file.try_lock().or_else(|_| {
-        std::thread::sleep(Duration::from_millis(200));
-        file.try_lock()
-    });
-    match result {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => bail!(busy),
-        Err(std::fs::TryLockError::Error(error)) => {
-            Err(error).with_context(|| format!("cannot lock {}", path.display()))
-        }
-    }
-}
-
 fn change(
     options: &Act,
     act: impl FnOnce(&Stack, &Local, &mut Terminal) -> Result<(), UpdateError>,
 ) -> anyhow::Result<ExitCode> {
     let (stack, machine) = open(&options.place)?;
-    let lock = lock(
-        &stack,
-        &watch::update_lock(&stack),
-        "another mobydock is changing this environment now",
-    )?;
+    let lock = lock::change(&stack)?;
     let mut terminal = Terminal { yes: options.yes };
     if machine.has_variable("SSH_CONNECTION")
         && !machine.has_variable("TMUX")
@@ -264,7 +239,7 @@ fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
         print("Sent. Look in the chat.\n")?;
         return Ok(ExitCode::SUCCESS);
     }
-    let _lock = lock(
+    let _lock = lock::hold(
         &stack,
         &history::folder(&stack).join("watch.lock"),
         "another mobydock watches this environment already",
@@ -288,21 +263,103 @@ fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
     }
 }
 
-fn serve(place: &Place, port: u16) -> anyhow::Result<ExitCode> {
-    let (stack, machine) = open(place)?;
+/// The settings file of a folder, or the file itself.
+fn settings_file(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        path.join(config::FILE_NAME)
+    } else {
+        path.to_owned()
+    }
+}
+
+fn serve(
+    stacks: &[PathBuf],
+    env: Option<&str>,
+    port: u16,
+    browser: bool,
+) -> anyhow::Result<ExitCode> {
+    let place = |file| Place {
+        env: env.map(ToOwned::to_owned),
+        file,
+    };
+    let stacks: Vec<_> = if stacks.is_empty() {
+        vec![open(&place(None))?]
+    } else {
+        stacks
+            .iter()
+            .map(|path| {
+                open(&place(Some(settings_file(path))))
+                    .with_context(|| format!("cannot use {}", path.display()))
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let home = std::env::home_dir().context("this user has no home folder for the key")?;
+    let folder = home.join(".config/mobydock");
+    let file = folder.join("web.key");
+    let key = web::Key::of(&file)?;
     let listener =
         web::listen(port).with_context(|| format!("cannot use port {port} on 127.0.0.1"))?;
-    let address = listener.local_addr().context("cannot read the port")?;
-    print(&format!(
-        "{} {} is at http://{address} on this machine only. Ctrl-C stops it.\n",
-        stack.name, stack.environment
-    ))?;
-    web::serve(&listener, || {
-        serde_json::to_string(&status::run(&stack, &machine))
-            .inspect_err(|error| eprintln!("mobydock: cannot write the result: {error}"))
-            .ok()
-    });
+    let port = listener
+        .local_addr()
+        .context("cannot read the port")?
+        .port();
+    for (stack, _) in &stacks {
+        print(&format!("{} {}\n", stack.name, stack.environment))?;
+    }
+    if browser {
+        show_in_browser(&folder, &key.link(port))?;
+    }
+    // A log may be read by others, so the key goes to a terminal only.
+    if std::io::stdout().is_terminal() {
+        print(&format!(
+            "\nOpen this link once; after that, http://127.0.0.1:{port} is enough in the same browser:\n\n  {}\n\n\
+             It answers on this machine only. Who has the link can start and stop these stacks.\n\
+             Ctrl-C stops it, and also an update that was started from the page. Over SSH, use tmux.\n",
+            key.link(port)
+        ))?;
+    } else {
+        print(&format!(
+            "http://127.0.0.1:{port}, on this machine only. The key is in {}.\n",
+            file.display()
+        ))?;
+    }
+    web::serve(&listener, &Panel::new(stacks), &key);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Opens the link in a browser. Everyone on a machine can read the arguments of a program, so the
+/// browser gets a file that only its owner can read, and the file leads to the link.
+fn show_in_browser(folder: &Path, link: &str) -> anyhow::Result<()> {
+    let page = folder.join("open.html");
+    let write = || {
+        // Made new each time, so its rights are certain.
+        if page.exists() {
+            std::fs::remove_file(&page)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&page)?;
+        writeln!(
+            file,
+            "<meta http-equiv=\"refresh\" content=\"0;url={link}\">"
+        )
+    };
+    write().with_context(|| format!("cannot write {}", page.display()))?;
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let status = std::process::Command::new(program)
+        .arg(&page)
+        .status()
+        .with_context(|| format!("cannot run `{program}`"))?;
+    if !status.success() {
+        bail!("`{program}` could not open a browser; start again without --open");
+    }
+    Ok(())
 }
 
 fn print(text: &str) -> anyhow::Result<()> {
@@ -368,7 +425,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             deploy(&options, server.as_deref(), follow, plan.as_ref())
         }
         Command::Watch { place, once, test } => watch(&place, once, test),
-        Command::Web { place, port } => serve(&place, port),
+        Command::Web {
+            stacks,
+            env,
+            open,
+            port,
+        } => serve(&stacks, env.as_deref(), port, open),
     }
 }
 

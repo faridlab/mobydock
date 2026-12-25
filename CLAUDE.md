@@ -6,7 +6,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 
 - **This repository is public.** No product names, addresses, clients or real settings in code, tests, docs or commits.
 - Never print the value of a setting. A message of another program goes through `probe::message_of`.
-- `check`, `status`, `history`, `watch` and `web` change nothing in a stack. Only `src/update.rs` changes a stack, and `src/deploy.rs` sends files and starts it on a server; read "Rules the updater keeps" in
+- `check`, `status`, `history` and `watch` change nothing in a stack. Only `src/update.rs` and `src/act.rs` (start, stop, restart) change one, and `src/deploy.rs` sends files and starts it on a server; read "Rules the updater keeps" in
   the design first, and rehearse a change to it on a throwaway stack.
 - Something that could not be checked is `Unknown`, never `Ok`.
 - A secret never goes into the arguments of a program; `Machine::feed` gives it as input.
@@ -14,7 +14,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - The `--json` output is an interface: raise `format` when a field changes its meaning or goes away.
 - The page is `webapp/src/mobydock/`; the rest of `webapp/` is a copy of our React base. Rust reads the built files in
   `webapp/page/`, which are committed: run `scripts/page.sh` after a change and commit both.
-- `web` listens on `127.0.0.1` only and reads only. Anything more needs a sign-in and its own design first.
+- `web` listens on `127.0.0.1` only, and every answer except the page itself needs the key. A new order from the page goes into
+  `Order` in `src/panel.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`, Node and `pnpm`; `CARGO` may name a wrapper).
 - A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, then run `scripts/release.sh`. It builds and
   prints the command that publishes; the owner decides about that one.
@@ -33,8 +34,10 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 | `src/history.rs` | What was updated, as events in a file |
 | `src/version.rs` | The version in the env file |
 | `src/watch.rs`, `src/telegram.rs` | `watch`: what is a problem, what was told; sending it |
-| `src/web.rs` | `web`: the page and `status` for a browser on this machine |
-| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs` | The commands against a pretend machine |
+| `src/web.rs` | `web`: the page, the key, and reading requests |
+| `src/panel.rs` | What the page asks and orders, and the change that runs |
+| `src/act.rs`, `src/lock.rs` | Start, stop, restart; one change at a time |
+| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs` | The commands against a pretend machine |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->
 ## Rust rules (NS01 to NS12)

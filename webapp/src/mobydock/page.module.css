@@ -1,0 +1,333 @@
+/* In the full app Mantine sets these; this page does without it. */
+:global(body) {
+  margin: 0;
+  background: var(--bb-ground);
+  color: var(--bb-ink);
+  font-family: var(--bb-font);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.page {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+.page p {
+  margin: 0;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin-bottom: 24px;
+}
+.title {
+  margin: 0;
+  font-size: var(--bb-page-title-phone);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tab {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--bb-r-ctl);
+  background: none;
+  color: var(--bb-text);
+  font: inherit;
+  cursor: pointer;
+}
+.tab strong {
+  font-weight: 600;
+}
+.tab:hover {
+  background: var(--bb-row-hover);
+}
+.tab[aria-current] {
+  border-color: var(--bb-border-strong);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+}
+.stack,
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.body[data-old] {
+  filter: grayscale(1);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.summary strong {
+  font-weight: 600;
+}
+.quiet {
+  color: var(--bb-text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.button,
+.link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--bb-border-strong);
+  border-radius: var(--bb-r-ctl);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.button:hover,
+.link:hover {
+  border-color: var(--bb-border-hover);
+}
+.button[data-tone="main"] {
+  border-color: transparent;
+  background: var(--bb-primary-fill);
+  color: var(--bb-on-primary);
+}
+.button[data-tone="danger"] {
+  border-color: transparent;
+  background: var(--bb-bad-fill);
+  color: #fff;
+}
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.button:focus-visible,
+.link:focus-visible,
+.tab:focus-visible,
+.lines:focus-visible,
+.field input:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+.link {
+  color: var(--bb-accent);
+}
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--bb-rule);
+}
+.mark {
+  flex: 0 0 104px;
+}
+.what {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.row .actions {
+  justify-content: flex-end;
+}
+.page .empty {
+  padding: 0 20px 20px;
+  color: var(--bb-text);
+}
+.window {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+}
+.window[open] {
+  display: flex;
+  flex-direction: column;
+}
+.window[data-wide] {
+  width: min(960px, calc(100vw - 24px));
+}
+.window::backdrop {
+  background: var(--bb-scrim);
+}
+.windowHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.windowTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.windowBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 0 20px 20px;
+  overflow: auto;
+}
+.windowBody .row {
+  padding-inline: 0;
+}
+.windowFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--bb-rule);
+  background: var(--bb-surface-sunken);
+}
+.question {
+  flex: 1 1 240px;
+  font-weight: 600;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--bb-border-strong);
+  border-radius: var(--bb-r-ctl);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font: inherit;
+  /* A phone zooms in on a smaller one. */
+  font-size: 16px;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-md);
+}
+.lines {
+  box-sizing: border-box;
+  height: min(50dvh, 480px);
+  flex: 0 1 auto;
+  min-height: 120px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-md);
+  background: var(--bb-surface-sunken);
+}
+.line {
+  display: flex;
+  gap: 12px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.line time {
+  flex: none;
+  color: var(--bb-text);
+}
+.line span {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output {
+  margin: 0;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.keyForm {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  max-width: 440px;
+  margin: 10vh auto 0;
+}
+.keyForm .field {
+  width: 100%;
+}
+@media (max-width: 719px) {
+  .page {
+    padding: 20px 14px 40px;
+  }
+  .row {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 14px 16px;
+  }
+  .mark {
+    flex: 0 0 100%;
+  }
+  .what {
+    flex: 1 0 100%;
+  }
+  .row .actions {
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
+  .button,
+  .link {
+    min-height: 40px;
+  }
+}

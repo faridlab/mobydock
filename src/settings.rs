@@ -80,18 +80,22 @@ impl Settings {
     /// `redis` and `file` makes a message about a failure useless.
     #[must_use]
     pub fn hide(&self, text: &str) -> String {
-        let mut values: Vec<&str> = self
+        let mut values: Vec<String> = self
             .0
             .iter()
             .filter(|(name, value)| sounds_secret(name) || !is_plain_word(value))
-            .flat_map(|(_, value)| value.lines())
-            .map(str::trim)
+            .flat_map(|(_, value)| [value.clone(), without_escapes(value)])
+            .chain(self.0.values().filter_map(|value| password_in(value)))
+            .flat_map(|value| {
+                let lines: Vec<_> = value.lines().map(|line| line.trim().to_owned()).collect();
+                lines
+            })
             .filter(|value| value.len() >= SHORTEST_HIDDEN)
             .collect();
         // Longest first, so a value inside another one leaves nothing of the longer one behind.
         values.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
         values.iter().fold(text.to_owned(), |text, value| {
-            text.replace(value, "[hidden]")
+            text.replace(value.as_str(), "[hidden]")
         })
     }
 }
@@ -126,13 +130,31 @@ fn value(rest: &str, lines: &mut std::str::Lines<'_>) -> String {
     }
 }
 
+/// The value as a program gets it when the file writes `\"` for `"`.
+fn without_escapes(value: &str) -> String {
+    let mut chars = value.chars();
+    let mut clean = String::new();
+    while let Some(c) = chars.next() {
+        clean.extend(if c == '\\' { chars.next() } else { Some(c) });
+    }
+    clean
+}
+
+/// The password inside an address such as `postgres://shop:password@db/shop`; programs also show it alone.
+fn password_in(value: &str) -> Option<String> {
+    let (_, rest) = value.split_once("://")?;
+    let (user, _) = rest.rsplit_once('@')?;
+    let (_, password) = user.split_once(':')?;
+    Some(password.to_owned())
+}
+
 fn sounds_secret(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     [
         "KEY",
         "SECRET",
         "PASS",
-        "PWD",
+        "PW",
         "TOKEN",
         "CREDENTIAL",
         "AUTH",
@@ -212,6 +234,17 @@ mod tests {
         assert_eq!(
             settings.hide("got secret-long, secret, second line; on"),
             "got [hidden], [hidden], [hidden]; on"
+        );
+    }
+
+    #[test]
+    fn hides_a_secret_in_the_form_a_program_shows_it() {
+        let settings = Settings::parse(
+            "A=\"pa\\\"ss99\"\nURL=postgres://shop:horse@db/shop\nROOT_PW=battery\nB=https://example.com/a",
+        );
+        assert_eq!(
+            settings.hide("pa\"ss99, horse, battery, shop at db"),
+            "[hidden], [hidden], [hidden], shop at db"
         );
     }
 
