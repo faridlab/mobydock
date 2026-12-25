@@ -1,7 +1,9 @@
 //! The only door to the machine: programs, files, ports and the clock.
 
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -52,11 +54,42 @@ pub trait Machine {
     /// When the program is missing, too slow or cannot run. A failing exit code is not an error.
     fn run(&self, program: &str, args: &[&str], limit: Duration) -> Result<Output, RunError>;
 
+    /// Runs one line of the settings file and shows what it writes while it runs. It has no time
+    /// limit: stopping a slow migration halfway does more harm than waiting for it.
+    ///
+    /// # Errors
+    /// When it cannot run. A failing exit code is not an error.
+    fn step(
+        &self,
+        line: &str,
+        variables: &[(&str, &str)],
+        show: &mut dyn FnMut(&str),
+    ) -> Result<bool, RunError>;
+
     /// The text of a file.
     ///
     /// # Errors
     /// When the file cannot be read.
     fn read(&self, path: &Path) -> std::io::Result<String>;
+
+    /// Replaces the text of a file in one move, so a crash leaves the old or the new text, never half.
+    /// The file keeps its owner and its rights.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    fn replace(&self, path: &Path, text: &str) -> std::io::Result<()>;
+
+    /// Adds a line to a file that only its owner may read, and waits until it is on the disk.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    fn append(&self, path: &Path, line: &str) -> std::io::Result<()>;
+
+    /// Whether this program itself was started with a variable of this name.
+    fn has_variable(&self, name: &str) -> bool;
+
+    /// Lets time pass.
+    fn wait(&self, time: Duration);
 
     /// Whether a path exists on this machine.
     fn exists(&self, path: &Path) -> bool;
@@ -92,6 +125,23 @@ fn collect(stream: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io
         drop(sender.send(result.map(|_| bytes)));
     });
     receiver
+}
+
+/// Sends every line of a stream as soon as it is there.
+fn stream_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender<String>) {
+    std::thread::spawn(move || {
+        let Some(stream) = stream else { return };
+        for line in BufReader::new(stream).split(b'\n') {
+            // A stream that breaks ends the output; the exit code still tells how the step went.
+            let Ok(line) = line else { return };
+            if sender
+                .send(String::from_utf8_lossy(&line).into_owned())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
 }
 
 impl Machine for Local {
@@ -148,8 +198,92 @@ impl Machine for Local {
         })
     }
 
+    fn step(
+        &self,
+        line: &str,
+        variables: &[(&str, &str)],
+        show: &mut dyn FnMut(&str),
+    ) -> Result<bool, RunError> {
+        let failed = |source| RunError::Failed {
+            program: "sh".to_owned(),
+            source,
+        };
+        let mut child = Command::new("sh")
+            .args(["-c", line])
+            .envs(variables.iter().copied())
+            .current_dir(&self.folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(failed)?;
+        let (sender, lines) = mpsc::channel();
+        stream_lines(child.stdout.take(), sender.clone());
+        stream_lines(child.stderr.take(), sender);
+        let status = loop {
+            match lines.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => show(&line),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(status) = child.try_wait().map_err(failed)? {
+                        break status;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break child.wait().map_err(failed)?,
+            }
+        };
+        while let Ok(line) = lines.try_recv() {
+            show(&line);
+        }
+        Ok(status.success())
+    }
+
     fn read(&self, path: &Path) -> std::io::Result<String> {
         std::fs::read_to_string(path)
+    }
+
+    fn replace(&self, path: &Path, text: &str) -> std::io::Result<()> {
+        // Follow a link, so the link stays and the file behind it changes.
+        let path = path.canonicalize()?;
+        let old = std::fs::metadata(&path)?;
+        let mut name = path.file_name().unwrap_or_default().to_owned();
+        name.push(".mobydock-new");
+        let new = path.with_file_name(name);
+        // A file left by a crash could have other rights; start clean.
+        match std::fs::remove_file(&new) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&new)?;
+        file.write_all(text.as_bytes())?;
+        let mine = file.metadata()?;
+        if (mine.uid(), mine.gid()) != (old.uid(), old.gid()) {
+            std::os::unix::fs::fchown(&file, Some(old.uid()), Some(old.gid()))?;
+        }
+        file.set_permissions(old.permissions())?;
+        file.sync_all()?;
+        std::fs::rename(&new, &path)
+    }
+
+    fn append(&self, path: &Path, line: &str) -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(format!("{line}\n").as_bytes())?;
+        file.sync_all()
+    }
+
+    fn has_variable(&self, name: &str) -> bool {
+        std::env::var_os(name).is_some()
+    }
+
+    fn wait(&self, time: Duration) {
+        std::thread::sleep(time);
     }
 
     fn exists(&self, path: &Path) -> bool {
@@ -205,6 +339,59 @@ mod tests {
     fn a_slow_program_is_stopped() {
         let error = sh("exec sleep 30", Duration::from_millis(100)).unwrap_err();
         assert!(matches!(error, RunError::TooSlow { .. }), "{error}");
+    }
+
+    #[test]
+    fn a_step_shows_its_lines_and_gets_its_variables() {
+        let machine = Local::new(std::env::temp_dir());
+        let mut lines = Vec::new();
+        let good = machine
+            .step(
+                "echo $NAME; sleep 0.1; echo later >&2; exit 4",
+                &[("NAME", "first")],
+                &mut |line| lines.push(line.to_owned()),
+            )
+            .unwrap();
+        assert!(!good);
+        assert_eq!(lines, ["first", "later"]);
+    }
+
+    #[test]
+    fn a_step_does_not_wait_for_what_it_left_behind() {
+        let start = Instant::now();
+        let machine = Local::new(std::env::temp_dir());
+        assert!(machine
+            .step("sleep 5 & echo done", &[], &mut |_| {})
+            .unwrap());
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn replacing_keeps_the_rights_and_the_link() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("mobydock-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (file, link) = (folder.join("real"), folder.join("link"));
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let machine = Local::new(folder.clone());
+        machine.replace(&link, "new").unwrap();
+        machine.append(&folder.join("log"), "one").unwrap();
+        machine.append(&folder.join("log"), "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        let log = folder.join("log");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "one\ntwo\n");
+        assert_eq!(
+            std::fs::metadata(&log).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

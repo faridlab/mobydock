@@ -47,6 +47,12 @@ impl Settings {
         Self(settings)
     }
 
+    /// The value of one setting, for the one place that may use it: the version.
+    #[must_use]
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
+        self.0.get(name).map(String::as_str)
+    }
+
     /// Compares with the example the product ships.
     #[must_use]
     pub fn compare(&self, example: &Self) -> Difference {
@@ -69,13 +75,16 @@ impl Settings {
         difference
     }
 
-    /// Replaces every value of the settings in a text, so messages of other programs can be shown.
+    /// Replaces the values of the settings in a text, so messages of other programs can be shown.
+    /// A plain word such as `redis` stays, unless the name of its setting sounds secret: hiding every
+    /// `redis` and `file` makes a message about a failure useless.
     #[must_use]
     pub fn hide(&self, text: &str) -> String {
         let mut values: Vec<&str> = self
             .0
-            .values()
-            .flat_map(|value| value.lines())
+            .iter()
+            .filter(|(name, value)| sounds_secret(name) || !is_plain_word(value))
+            .flat_map(|(_, value)| value.lines())
             .map(str::trim)
             .filter(|value| value.len() >= SHORTEST_HIDDEN)
             .collect();
@@ -115,6 +124,28 @@ fn value(rest: &str, lines: &mut std::str::Lines<'_>) -> String {
         value.push('\n');
         line = next;
     }
+}
+
+fn sounds_secret(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    [
+        "KEY",
+        "SECRET",
+        "PASS",
+        "PWD",
+        "TOKEN",
+        "CREDENTIAL",
+        "AUTH",
+        "PRIVATE",
+        "SALT",
+        "PIN",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
+fn is_plain_word(value: &str) -> bool {
+    value.len() <= 20 && value.chars().all(|c| c.is_ascii_lowercase() || c == '-')
 }
 
 fn is_placeholder(value: &str) -> bool {
@@ -177,10 +208,19 @@ mod tests {
     #[test]
     fn hides_every_value_also_over_several_lines() {
         let settings =
-            Settings::parse("A=secret\nB=secret-long\nC=\"first line\nsecond line\"\nD=on");
+            Settings::parse("A_KEY=secret\nB_KEY=secret-long\nC=\"first line\nsecond line\"\nD=on");
         assert_eq!(
             settings.hide("got secret-long, secret, second line; on"),
             "got [hidden], [hidden], [hidden]; on"
+        );
+    }
+
+    #[test]
+    fn a_plain_word_stays_readable_unless_its_setting_sounds_secret() {
+        let settings = Settings::parse("CACHE=redis\nDB_PASSWORD=horse\nDB_USER=shop7");
+        assert_eq!(
+            settings.hide("redis refused horse for shop7"),
+            "redis refused [hidden] for [hidden]"
         );
     }
 

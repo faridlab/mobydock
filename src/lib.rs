@@ -6,9 +6,13 @@
 pub mod check;
 pub mod compose;
 pub mod config;
+pub mod history;
 pub mod machine;
 pub mod probe;
 pub mod report;
 pub mod settings;
 pub mod status;
+pub mod time;
 pub mod units;
+pub mod update;
+pub mod version;

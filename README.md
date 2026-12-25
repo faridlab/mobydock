@@ -1,16 +1,18 @@
 # Mobydock
 
-One small program that sits beside a Docker Compose stack, on a server or a laptop, and tells you whether the machine is
-ready for it and how it is doing now.
+One small program that sits beside a Docker Compose stack, on a server or a laptop. It tells you whether the machine is
+ready, how the stack is doing, and brings it safely to another version.
 
-It is young. Today it has two commands, and neither changes anything:
+| Command | What it does | Changes anything? |
+|---|---|---|
+| `mobydock check` | Is this machine ready? Docker, memory, disk, ports, the Compose file, and settings still missing | No |
+| `mobydock status` | How is the stack now? Every service, the disk, the application, the last backup and the last update | No |
+| `mobydock history` | Which version ran when, and how each update ended | No |
+| `mobydock update <version>` | Check, back up, migrate, start, and wait until the new version is healthy | Yes |
+| `mobydock rollback` | Go back to the version before the last update | Yes |
 
-| Command | Question it answers |
-|---|---|
-| `mobydock check` | Is this machine ready? Docker, memory, disk, ports, the Compose file, and settings still missing |
-| `mobydock status` | How is the stack now? Every service, the disk, the application itself, and the last backup |
-
-Safe updates, going back to an earlier version, alerts and a web page are planned: see [docs/design.md](docs/design.md).
+It is young: `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a
+real server. Rehearse with your own stack first. Alerts and a web page are planned: see [docs/design.md](docs/design.md).
 
 ```text
 shop  production
@@ -36,7 +38,7 @@ There is no download yet. With [Rust](https://rustup.rs) 1.99 or newer:
 cargo install --git https://github.com/faridlab/mobydock
 ```
 
-It needs `docker` with the Compose plugin, `df`, and `curl` for a health address. It runs on Linux and macOS.
+It needs `docker` with the Compose plugin, `sh`, `df`, and `curl` for a health address. It runs on Linux and macOS.
 
 ## Set it up
 
@@ -79,15 +81,75 @@ mobydock status --env production --json
 
 `--env` is not needed when the file has one environment.
 
-**The commands in this file run as you.** Treat it with the same care as a script, and give it commands that only read:
-Mobydock changes nothing itself, but it cannot promise that for them.
+**The commands in this file run as you.** Treat it with the same care as a script. Under `check`, `health` and `backup`,
+use commands that only read: `check` and `status` change nothing themselves, but cannot promise that for your commands.
+
+## Updates
+
+Add these to an environment. The steps are yours; Mobydock runs them in order and stops at the first failure.
+
+```yaml
+    version_setting: SHOP_IMAGE      # in the env file: SHOP_IMAGE=registry.example.com/shop:1.4.0
+    confirm: true                    # ask before a change; this is the default
+    update:
+      before_migrate:                # fetch, stop, back up
+        - docker compose pull app jobs
+        - docker compose stop app jobs
+        - ./scripts/backup.sh
+      migrate:
+        - docker compose run --rm app shop migrate
+      after_migrate:
+        - docker compose up -d
+    rollback:
+      restore_database:              # optional
+        - docker compose stop app jobs
+        - ./scripts/restore.sh
+      start:                         # optional; without it: docker compose up -d
+        - docker compose up -d
+```
+
+`mobydock update 1.5.0` writes the version in the env file, runs the steps, and waits until every service, the health
+address and the health command are good for ten seconds, at most `health.wait` (two minutes unless you set it).
+
+What happens after a failure depends on where it is:
+
+| It fails | The database | What Mobydock does |
+|---|---|---|
+| In the check | Unchanged | Nothing was changed |
+| Before the migration | Unchanged | Starts the old version again by itself |
+| From the migration on | May be changed | Changes nothing more, and shows your choices |
+
+**Going back changes the code, not the data.** After a migration you choose:
+
+- `mobydock rollback --database keep` starts the old version on the database as it is now.
+- `mobydock rollback --database restore` runs your `restore_database` steps first. Everything written since the update
+  began is lost, so Mobydock asks, also with `confirm: false`. Only `--yes` skips the question.
+
+Three things your steps must get right:
+
+- **The backup belongs to a moment.** Every step gets `MOBYDOCK_BEFORE`, the moment to go back to, such as
+  `2026-12-25 10:00:00+00`, and `MOBYDOCK_VERSION`. Name a dump after `MOBYDOCK_BEFORE`, and leave it alone when it is
+  there already: an update tried again after a failed migration has the same moment, and a new dump would hold the
+  changed database.
+- **A restore must also remove what the new version added.** For PostgreSQL that means a fresh database, not
+  `pg_restore --clean` over the old one.
+- **Set `backup` as well.** Then Mobydock refuses to migrate when no backup was made.
+
+Over SSH, run updates inside `tmux` or `screen`. A lost connection stops an update halfway; `mobydock status` shows that,
+and you can run the update again or go back.
+
+Mobydock keeps its history in `.mobydock/`, beside `mobydock.yaml`.
 
 ## Good to know
 
-- **Exit codes:** 0 when nothing must be fixed, 1 when something must, 2 when Mobydock could not run.
-- **Your settings stay private.** Mobydock shows the names of settings, never their values. Messages of other programs are
-  shown with every value from the env file replaced by `[hidden]`. Values shorter than four characters are not replaced,
-  and without an `env_file` there is nothing to compare with.
+- **Exit codes:** 0 when all is well, 1 when something must be fixed or a change failed, 2 when Mobydock could not
+  run or changed nothing.
+- **Your settings stay private.** Mobydock shows the names of settings, not their values, except the version. In messages
+  of other programs it replaces the values of the env file by `[hidden]`. Not replaced: values shorter than four
+  characters, and plain lowercase words such as `redis`, unless the name of the setting sounds secret (`KEY`, `PASSWORD`,
+  `TOKEN` and the like). Without an `env_file` there is nothing to compare with.
+- **An override file counts.** `compose.override.yaml` beside a Compose file with a standard name is used, as Compose
+  itself does.
 - **Services without a health check** show as `no check`. Add a `healthcheck` in your Compose file to do better.
 - **A machine cannot report its own death.** Keep a monitor somewhere else as well.
 

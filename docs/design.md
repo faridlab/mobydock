@@ -1,6 +1,6 @@
 # Design: Mobydock checks, updates and watches Docker Compose servers
 
-- **Status:** Accepted on 2026-12-25. Stages 0 and 1 are built.
+- **Status:** Accepted on 2026-12-25. Stages 0, 1 and 2 are built.
 - **This repository is public.** Keep product names, addresses, clients and real settings out of it, this page included.
 
 ## In one sentence
@@ -59,21 +59,7 @@ The README shows an example. Mobydock always says what it could **not** check: "
 One `mobydock.yaml` beside the Compose file; the README lists what it holds today. The tool is generic, so everything
 about a product lives there, per environment: a laptop and a server are rarely checked the same way.
 
-Stage 2 adds the update steps, in three parts, because what may happen after a failure depends on the part:
-
-```yaml
-    version_setting: SHOP_IMAGE       # the setting in the env file that holds image:version
-    confirm: true                     # ask before every change
-    update:
-      before_migrate:                 # a failure here: the old version starts again
-        - docker compose pull app jobs
-        - docker compose stop app jobs
-        - docker compose run --rm app shop backup
-      migrate:                        # from here on, only a person decides to go back
-        - docker compose run --rm app shop migrate
-      after_migrate:
-        - docker compose up -d
-```
+The update steps come in three parts, because what may happen after a failure depends on the part.
 
 `metaphor.deploy.yaml` stays. It says how an image gets from the laptop to the registry and the server. `mobydock.yaml`
 says how the server checks and updates itself. The web page can never edit it.
@@ -95,6 +81,7 @@ What happens on a failure depends on **where** it fails:
 | Stop or backup | Unchanged | Starts the old version again by itself |
 | Migration | May be partly changed | Keeps the app stopped, shows the error and the choices |
 | Start or health check | Changed | Shows the choices; does not go back by itself |
+| Mobydock itself is stopped | Depends | `status` says so; run the update again, or go back |
 
 **Going back changes the code, not the data.** After a migration, the old code may not work with the new tables. Putting
 the database back as well loses every order placed since the backup. So Mobydock explains this and asks; it never decides
@@ -136,7 +123,8 @@ Starting and stopping development stacks stays with `metaphor docker`. A second 
 - **It calls the `docker` command** instead of the Docker API. This follows the user's Docker context, and what it runs can
   be copied and run by hand. Both commands answered in under half a second on a development stack.
 - **Files, not a database:** the update history is a plain file beside the stack.
-- **Servers:** Linux on x86-64 and ARM, as one file without other dependencies. Not built or tried yet.
+- **Servers:** Linux on x86-64 and ARM, as one file without other dependencies. The tests pass on ARM Linux in a
+  container; a real server has not been tried.
 
 ### Why the commands do not use `backbone-framework`
 
@@ -155,9 +143,18 @@ Stages 3 and 4 run all the time and serve pages, so it is looked at again there,
 | `backbone-auth` | Sign-in, once pages can change things | Check that it works without PostgreSQL |
 | `backbone-core`, `backbone-orm` | Not planned | They bring PostgreSQL and entities |
 
+### Rules the updater keeps
+
+- **An event is written before its action.** A crash or lost connection can then never hide that something was going on.
+- **"The database may have changed" sticks.** After a failed migration, a second attempt that fails early must not start
+  the old version by itself, and still remembers the last version that worked and the moment to go back to.
+- **The version lives in the env file only.** A variable of the same name in the shell would win over the file, so
+  Mobydock refuses to start then.
+- **A step has no time limit.** Stopping a slow migration halfway does more harm than waiting.
+
 ## Safety rules
 
-1. It never prints the value of a setting, also not in errors, logs or JSON.
+1. It never prints a secret, also not in errors, logs or JSON. The README says exactly what is hidden.
 2. It never deletes a volume, and has no "clean everything" command.
 3. The repository is public: no product names, addresses, clients or real settings in code, tests or examples.
 4. The web page listens on `127.0.0.1` only and starts read-only; an SSH tunnel reaches it. Buttons that change something

@@ -176,7 +176,7 @@ pub fn address(machine: &dyn Machine, url: &str) -> Finding {
 /// without the codes that change colours or move the cursor.
 #[must_use]
 pub fn message_of(settings: &Settings, text: &str) -> String {
-    let clean = settings.hide(&without_escapes(text));
+    let clean = clean(settings, text);
     let lines: Vec<&str> = clean
         .lines()
         .map(str::trim)
@@ -195,6 +195,12 @@ pub fn message_of(settings: &Settings, text: &str) -> String {
     } else {
         line
     }
+}
+
+/// A text of another program, without values of settings and without codes for the terminal.
+#[must_use]
+pub fn clean(settings: &Settings, text: &str) -> String {
+    settings.hide(&without_escapes(text))
 }
 
 fn without_escapes(text: &str) -> String {

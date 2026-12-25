@@ -1,0 +1,462 @@
+//! `update` and `rollback` against a pretend server that remembers what was done to it.
+
+#![allow(clippy::unwrap_used, reason = "a panic here is the failure report")]
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use mobydock::config::{self, Stack};
+use mobydock::history::{Ending, History};
+use mobydock::machine::{Machine, Output, RunError};
+use mobydock::update::{self, Database, Person, UpdateError};
+
+const START: u64 = 1_800_000_000;
+
+struct Server {
+    files: RefCell<HashMap<PathBuf, String>>,
+    /// The version that runs; empty while the app is stopped.
+    running: RefCell<String>,
+    done: RefCell<Vec<String>>,
+    /// A step holding this text fails.
+    breaks: RefCell<&'static str>,
+    /// This version never becomes healthy.
+    sick: RefCell<&'static str>,
+    backup: Cell<u64>,
+    clock: Cell<u64>,
+    in_shell: Cell<bool>,
+}
+
+impl Server {
+    fn new() -> Self {
+        Self {
+            files: RefCell::new(HashMap::from([(
+                "/srv/shop/.env".into(),
+                "IMAGE=shop:1.0\nKEY=topsecret\n".to_owned(),
+            )])),
+            running: RefCell::new("1.0".to_owned()),
+            done: RefCell::default(),
+            breaks: RefCell::new("nothing"),
+            sick: RefCell::new("nothing"),
+            backup: Cell::new(START - 3_600),
+            clock: Cell::new(START),
+            in_shell: Cell::new(false),
+        }
+    }
+
+    fn written_version(&self) -> String {
+        let files = self.files.borrow();
+        let env = files.get(Path::new("/srv/shop/.env")).unwrap();
+        env.lines().next().unwrap().replace("IMAGE=shop:", "")
+    }
+
+    fn up(&self) {
+        self.done.borrow_mut().push("up".to_owned());
+        *self.running.borrow_mut() = self.written_version();
+    }
+
+    fn did(&self) -> String {
+        self.done.borrow().join(", ")
+    }
+
+    fn history(&self) -> History {
+        History::read(&stack(), self).unwrap()
+    }
+}
+
+impl Machine for Server {
+    fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+        let line = format!("{program} {}", args.join(" "));
+        let running = self.running.borrow().clone();
+        let good = |stdout: String| {
+            Ok(Output {
+                success: true,
+                stdout,
+                stderr: String::new(),
+            })
+        };
+        if line.contains("docker info") {
+            good(r#"{"ServerVersion":"27","MemTotal":1,"DockerRootDir":"/"}"#.to_owned())
+        } else if line.contains("config --format") {
+            good(r#"{"services":{"app":{}}}"#.to_owned())
+        } else if line.contains("ps -a") {
+            let (state, health) = match running.as_str() {
+                "" => ("exited", ""),
+                version if version == *self.sick.borrow() => ("running", "unhealthy"),
+                _ => ("running", "healthy"),
+            };
+            good(format!(
+                r#"{{"Name":"app","Service":"app","Image":"shop:{running}","State":"{state}","Health":"{health}"}}"#
+            ))
+        } else if line.ends_with("up -d") {
+            self.up();
+            good(String::new())
+        } else if line.contains("df -Pk") {
+            good("head\n/dev/a 100 41 59 41% /\n".to_owned())
+        } else if line.contains("last-backup") {
+            good(self.backup.get().to_string())
+        } else {
+            panic!("unexpected: {line}")
+        }
+    }
+
+    fn step(
+        &self,
+        line: &str,
+        variables: &[(&str, &str)],
+        show: &mut dyn FnMut(&str),
+    ) -> Result<bool, RunError> {
+        self.clock.set(self.clock.get() + 60);
+        self.done.borrow_mut().push(line.to_owned());
+        show("working with topsecret");
+        if line.contains(*self.breaks.borrow()) {
+            show("it broke");
+            for _ in 0..5 {
+                show("  ");
+            }
+            return Ok(false);
+        }
+        match line {
+            "stop" => self.running.borrow_mut().clear(),
+            "backup" => self.backup.set(self.clock.get()),
+            "start" => {
+                self.done.borrow_mut().pop();
+                self.up();
+            }
+            "restore" => {
+                let before = variables
+                    .iter()
+                    .find(|(name, _)| *name == "MOBYDOCK_BEFORE")
+                    .unwrap()
+                    .1;
+                self.done.borrow_mut().push(format!("to {before}"));
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn read(&self, path: &Path) -> std::io::Result<String> {
+        self.files
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+    }
+    fn replace(&self, path: &Path, text: &str) -> std::io::Result<()> {
+        self.files
+            .borrow_mut()
+            .insert(path.to_path_buf(), text.to_owned());
+        Ok(())
+    }
+    fn append(&self, path: &Path, line: &str) -> std::io::Result<()> {
+        let mut files = self.files.borrow_mut();
+        let file = files.entry(path.to_path_buf()).or_default();
+        file.push_str(line);
+        file.push('\n');
+        Ok(())
+    }
+    fn has_variable(&self, name: &str) -> bool {
+        name == "IMAGE" && self.in_shell.get()
+    }
+    fn wait(&self, time: Duration) {
+        self.clock.set(self.clock.get() + time.as_secs());
+    }
+    fn exists(&self, _: &Path) -> bool {
+        false
+    }
+    fn port_in_use(&self, _: &str, _: u16) -> bool {
+        false
+    }
+    fn now(&self) -> u64 {
+        self.clock.get()
+    }
+}
+
+struct Someone {
+    says_yes: bool,
+    saw: String,
+}
+
+impl Person for Someone {
+    fn show(&mut self, line: &str) {
+        self.saw.push_str(line);
+        self.saw.push('\n');
+    }
+    fn agrees(&mut self, question: &str) -> bool {
+        self.show(question);
+        self.says_yes
+    }
+}
+
+fn stack() -> Stack {
+    let folder =
+        std::env::temp_dir().join(format!("mobydock-update-{:?}", std::thread::current().id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(config::FILE_NAME);
+    std::fs::write(
+        &path,
+        "
+version: 1
+name: shop
+environments:
+  production:
+    compose_file: compose.yaml
+    env_file: .env
+    version_setting: IMAGE
+    backup: {max_age: 26h, last_backup_command: ./last-backup.sh}
+    update:
+      before_migrate: [pull, stop, backup]
+      migrate: [migrate]
+      after_migrate: [start]
+    rollback: {restore_database: [stop, restore]}
+",
+    )
+    .unwrap();
+    let mut stack = config::load(&path, None).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    stack.folder = "/srv/shop".into();
+    stack
+}
+
+fn yes() -> Someone {
+    Someone {
+        says_yes: true,
+        saw: String::new(),
+    }
+}
+
+fn update_to(server: &Server, version: &str) -> Result<(), UpdateError> {
+    update::update(&stack(), server, &mut yes(), &version.parse().unwrap())
+}
+
+fn go_back(server: &Server, database: Option<Database>) -> Result<(), UpdateError> {
+    update::rollback(&stack(), server, &mut yes(), database)
+}
+
+fn last_ending(server: &Server) -> Option<Ending> {
+    server.history().attempts.last().unwrap().ending
+}
+
+#[test]
+fn a_good_update_follows_the_order() {
+    let server = Server::new();
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(server.did(), "pull, stop, backup, migrate, up");
+    assert_eq!(*server.running.borrow(), "1.1");
+    assert_eq!(last_ending(&server), Some(Ending::Succeeded));
+}
+
+#[test]
+fn every_failure_before_the_migration_starts_the_old_version_again() {
+    for step in ["pull", "stop", "backup"] {
+        let server = Server::new();
+        *server.breaks.borrow_mut() = step;
+        let error = update_to(&server, "1.1").unwrap_err();
+        assert!(
+            matches!(error, UpdateError::Restored { .. }),
+            "{step}: {error}"
+        );
+        assert!(!server.did().contains("migrate"));
+        assert_eq!(*server.running.borrow(), "1.0", "{step}");
+        assert_eq!(server.written_version(), "1.0", "{step}");
+        assert_eq!(last_ending(&server), Some(Ending::Restored));
+    }
+}
+
+#[test]
+fn a_backup_that_was_not_made_stops_before_the_migration() {
+    let server = Server::new();
+    let mut stack = stack();
+    stack.settings.update.as_mut().unwrap().before_migrate.pop();
+    let error = update::update(&stack, &server, &mut yes(), &"1.1".parse().unwrap()).unwrap_err();
+    assert!(error.to_string().contains("no new backup"), "{error}");
+    assert!(!server.did().contains("migrate"));
+    assert_eq!(*server.running.borrow(), "1.0");
+}
+
+#[test]
+fn a_failed_migration_or_start_is_left_for_a_person() {
+    for (step, sick) in [
+        ("migrate", "nothing"),
+        ("start", "nothing"),
+        ("nothing", "1.1"),
+    ] {
+        let server = Server::new();
+        *server.breaks.borrow_mut() = step;
+        *server.sick.borrow_mut() = sick;
+        let error = update_to(&server, "1.1").unwrap_err();
+        assert!(matches!(error, UpdateError::Failed(_)), "{error}");
+        assert!(error.to_string().contains("--database restore"), "{error}");
+        assert_eq!(
+            error.to_string().contains("it broke"),
+            sick == "nothing",
+            "{error}"
+        );
+        assert_eq!(server.written_version(), "1.1");
+        assert_eq!(last_ending(&server), Some(Ending::Failed));
+    }
+}
+
+#[test]
+fn going_back_after_a_migration_needs_a_choice_about_the_database() {
+    let server = Server::new();
+    update_to(&server, "1.1").unwrap();
+    let error = go_back(&server, None).unwrap_err().to_string();
+    assert!(
+        error.contains("--database keep") && error.contains("lost"),
+        "{error}"
+    );
+    assert_eq!(*server.running.borrow(), "1.1");
+
+    go_back(&server, Some(Database::Restore)).unwrap();
+    assert!(
+        server
+            .did()
+            .ends_with("stop, restore, to 2027-01-15 08:00:00+00, up"),
+        "{}",
+        server.did()
+    );
+    assert_eq!(*server.running.borrow(), "1.0");
+    let error = go_back(&server, Some(Database::Keep)).unwrap_err();
+    assert!(matches!(error, UpdateError::NothingBefore(_)), "{error}");
+}
+
+#[test]
+fn a_retry_remembers_the_last_good_version_and_the_touched_database() {
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "migrate";
+    update_to(&server, "1.1").unwrap_err();
+    // The retry fails before its own migration, but the first one may have changed the database.
+    *server.breaks.borrow_mut() = "pull";
+    let error = update_to(&server, "1.2").unwrap_err();
+    assert!(matches!(error, UpdateError::Failed(_)), "{error}");
+    assert_eq!(*server.running.borrow(), "");
+    let last = server.history().attempts.pop().unwrap();
+    assert_eq!(last.from.to_string(), "1.0");
+    assert_eq!(last.before, START);
+
+    *server.breaks.borrow_mut() = "nothing";
+    go_back(&server, Some(Database::Keep)).unwrap();
+    assert_eq!(*server.running.borrow(), "1.0");
+}
+
+#[test]
+fn a_retry_after_a_failed_migration_accepts_the_first_backup() {
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "migrate";
+    update_to(&server, "1.1").unwrap_err();
+    *server.breaks.borrow_mut() = "nothing";
+    let mut stack = stack();
+    stack.settings.update.as_mut().unwrap().before_migrate.pop();
+    update::update(&stack, &server, &mut yes(), &"1.2".parse().unwrap()).unwrap();
+    assert_eq!(*server.running.borrow(), "1.2");
+}
+
+#[test]
+fn an_interrupted_update_can_be_run_again_or_taken_back() {
+    let interrupted = || {
+        let server = Server::new();
+        let line = r#"{"event":"started","time":1,"kind":"update","from":"1.0","to":"1.1","before":1,"database_touched":false}"#;
+        server
+            .append(
+                Path::new("/srv/shop/.mobydock/production/history.jsonl"),
+                line,
+            )
+            .unwrap();
+        server
+            .replace(
+                Path::new("/srv/shop/.env"),
+                "IMAGE=shop:1.1\nKEY=topsecret\n",
+            )
+            .unwrap();
+        server
+    };
+    let server = interrupted();
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(*server.running.borrow(), "1.1");
+
+    let server = interrupted();
+    go_back(&server, None).unwrap();
+    assert_eq!(*server.running.borrow(), "1.0");
+}
+
+#[test]
+fn a_rollback_that_failed_can_go_on() {
+    let server = Server::new();
+    update_to(&server, "1.1").unwrap();
+    *server.breaks.borrow_mut() = "restore";
+    go_back(&server, Some(Database::Restore)).unwrap_err();
+    assert_eq!(last_ending(&server), Some(Ending::Failed));
+    *server.breaks.borrow_mut() = "nothing";
+    go_back(&server, Some(Database::Restore)).unwrap();
+    assert_eq!(*server.running.borrow(), "1.0");
+}
+
+#[test]
+fn nothing_changes_without_a_yes() {
+    let server = Server::new();
+    let mut someone = Someone {
+        says_yes: false,
+        saw: String::new(),
+    };
+    let error =
+        update::update(&stack(), &server, &mut someone, &"1.1".parse().unwrap()).unwrap_err();
+    assert!(matches!(error, UpdateError::Refused), "{error}");
+    assert_eq!(
+        (server.did(), server.written_version()),
+        (String::new(), "1.0".to_owned())
+    );
+    assert_eq!(server.history().attempts, []);
+}
+
+#[test]
+fn losing_data_is_asked_even_where_other_changes_are_not() {
+    let server = Server::new();
+    let mut stack = stack();
+    stack.settings.confirm = false;
+    let mut someone = Someone {
+        says_yes: false,
+        saw: String::new(),
+    };
+    update::update(&stack, &server, &mut someone, &"1.1".parse().unwrap()).unwrap();
+    let error =
+        update::rollback(&stack, &server, &mut someone, Some(Database::Restore)).unwrap_err();
+    assert!(matches!(error, UpdateError::Refused), "{error}");
+    assert_eq!(*server.running.borrow(), "1.1");
+}
+
+#[test]
+fn refuses_what_would_do_nothing() {
+    let server = Server::new();
+    assert!(matches!(
+        update_to(&server, "1.0"),
+        Err(UpdateError::Same(_))
+    ));
+    assert!(matches!(
+        go_back(&server, None),
+        Err(UpdateError::NothingBefore(_))
+    ));
+    server.in_shell.set(true);
+    assert!(matches!(
+        update_to(&server, "1.1"),
+        Err(UpdateError::Shell(_))
+    ));
+    assert_eq!(server.did(), "");
+}
+
+#[test]
+fn neither_the_screen_nor_the_history_holds_the_value_of_a_setting() {
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "migrate";
+    let mut someone = yes();
+    let error =
+        update::update(&stack(), &server, &mut someone, &"1.1".parse().unwrap()).unwrap_err();
+    let history = serde_json::to_string(&server.history()).unwrap();
+    let all = format!("{}{error}{history}", someone.saw);
+    assert!(
+        all.contains("[hidden]") && !all.contains("topsecret"),
+        "{all}"
+    );
+}

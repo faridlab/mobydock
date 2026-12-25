@@ -1,6 +1,7 @@
 //! What Docker Compose tells about a stack.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -113,8 +114,36 @@ impl Project {
     }
 }
 
+/// The override file Compose would read by itself beside a Compose file with a standard name. Naming
+/// the file with `-f` turns that off, and an override can say which volume holds the live database.
+fn override_file(file: &Path, machine: &dyn Machine) -> Option<PathBuf> {
+    let standard = [
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yaml",
+        "docker-compose.yml",
+    ];
+    if !standard.iter().any(|name| file.ends_with(name)) {
+        return None;
+    }
+    [
+        "compose.override.yaml",
+        "compose.override.yml",
+        "docker-compose.override.yaml",
+        "docker-compose.override.yml",
+    ]
+    .iter()
+    .map(|name| file.with_file_name(name))
+    .find(|path| machine.exists(path))
+}
+
 /// Runs `docker compose` for the stack and gives its result, or its message when it fails.
-fn compose(stack: &Stack, machine: &dyn Machine, args: &[&str]) -> Result<String, String> {
+fn compose(
+    stack: &Stack,
+    machine: &dyn Machine,
+    args: &[&str],
+    limit: Duration,
+) -> Result<String, String> {
     let file = stack.path(&stack.settings.compose_file);
     let file = file.to_string_lossy();
     let env_file = stack
@@ -123,13 +152,18 @@ fn compose(stack: &Stack, machine: &dyn Machine, args: &[&str]) -> Result<String
         .as_ref()
         .map(|path| stack.path(path));
     let env_file = env_file.as_ref().map(|path| path.to_string_lossy());
+    let extra = override_file(&stack.path(&stack.settings.compose_file), machine);
+    let extra = extra.as_ref().map(|path| path.to_string_lossy());
     let mut all = vec!["compose", "-f", &file];
+    if let Some(extra) = &extra {
+        all.extend(["-f", extra]);
+    }
     if let Some(env_file) = &env_file {
         all.extend(["--env-file", env_file]);
     }
     all.extend(args);
     let output = machine
-        .run("docker", &all, LIMIT)
+        .run("docker", &all, limit)
         .map_err(|error| error.to_string())?;
     if output.success {
         Ok(output.stdout)
@@ -143,8 +177,13 @@ fn compose(stack: &Stack, machine: &dyn Machine, args: &[&str]) -> Result<String
 /// # Errors
 /// The message of Docker, or why its answer cannot be read. It can hold values of settings.
 pub fn containers(stack: &Stack, machine: &dyn Machine) -> Result<Vec<Container>, String> {
-    parse_containers(&compose(stack, machine, &["ps", "-a", "--format", "json"])?)
-        .map_err(|error| format!("cannot read the answer of docker compose ps: {error}"))
+    parse_containers(&compose(
+        stack,
+        machine,
+        &["ps", "-a", "--format", "json"],
+        LIMIT,
+    )?)
+    .map_err(|error| format!("cannot read the answer of docker compose ps: {error}"))
 }
 
 /// The Compose file with its settings filled in.
@@ -152,8 +191,21 @@ pub fn containers(stack: &Stack, machine: &dyn Machine) -> Result<Vec<Container>
 /// # Errors
 /// The message of Docker, or why its answer cannot be read. It can hold values of settings.
 pub fn project(stack: &Stack, machine: &dyn Machine) -> Result<Project, String> {
-    serde_json::from_str(&compose(stack, machine, &["config", "--format", "json"])?)
-        .map_err(|error| format!("cannot read the answer of docker compose config: {error}"))
+    serde_json::from_str(&compose(
+        stack,
+        machine,
+        &["config", "--format", "json"],
+        LIMIT,
+    )?)
+    .map_err(|error| format!("cannot read the answer of docker compose config: {error}"))
+}
+
+/// Starts the stack as its files describe it now.
+///
+/// # Errors
+/// The message of Docker. It can hold values of settings.
+pub fn up(stack: &Stack, machine: &dyn Machine) -> Result<(), String> {
+    compose(stack, machine, &["up", "-d"], Duration::from_mins(10)).map(drop)
 }
 
 /// Compose writes one object per line; before version 2.21 it wrote one list.
