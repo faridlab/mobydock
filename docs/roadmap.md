@@ -56,11 +56,11 @@ Coolify, Dokploy and Gocker have more features today. We do not race them on the
 - [ ] **3.1** A new web server inside (`axum`), with the same answers as before under `/api/v1`. It listens on this machine
   only, and Orcargo holds no TLS code. `server`
   *Proof:* every test of the old server passes against the new one, the refused names and the request limit included.
-- [ ] **3.2** A data folder and one SQLite file for what the panel owns. An update never needs it. `store`
+- [x] **3.2** A data folder and one SQLite file for what the panel owns. An update never needs it. `store`
   *Proof:* an update and a rollback work with the database file removed.
-- [ ] **3.3** Stored secrets are sealed with a key file, or a passphrase in `ORCARGO_SECRET`. `store`
+- [x] **3.3** Stored secrets are sealed with a key file, or a passphrase in `ORCARGO_SECRET`. `store`
   *Proof:* a test finds no secret as text in the database file.
-- [ ] **3.4** The list of stacks of this machine: `orcargo stacks add`. A folder that moved is shown, not dropped. `store`
+- [x] **3.4** The list of stacks of this machine: `orcargo stacks add`. A folder that moved is shown, not dropped. `store`
 - [ ] **3.5** `orcargo serve`: the panel and the alerts for every stack in one program. One that hangs does not stop the
   others. `server`
 - [ ] **3.6** `orcargo service install`: it starts with the machine, with systemd or launchd. `server`

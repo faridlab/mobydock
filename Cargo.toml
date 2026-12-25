@@ -11,11 +11,22 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+# Sealing stored secrets: Argon2id for a passphrase, XChaCha20-Poly1305 for the values (RustCrypto).
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 clap = { version = "4", features = ["derive"] }
+# Random keys, salts and nonces from the system.
+getrandom = "0.4"
+# The panel's one file. SQLite is built in, so the program stays one file; no statement cache.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+# Who runs this program, without unsafe code of our own.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3.1"
 serde_json = "1"
 thiserror = "2"
+# Wipes keys and plain secrets from memory.
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -5,6 +5,14 @@ break something, and says so here.
 
 ## [Unreleased]
 
+- `orcargo stacks` keeps a list of the stacks of a machine: `stacks add`, `stacks remove`, and `--json`. A stack that moved or
+  cannot be read is shown with why. A settings file that others can change is refused. `orcargo web` without folders, where
+  there is no settings file, shows this list.
+- A data folder with one SQLite file holds the list: `ORCARGO_DATA`, `/var/lib/orcargo` for root on Linux, else
+  `~/.local/share/orcargo`. Looking at and updating a stack never needs it.
+- No program that Orcargo starts gets the variable `ORCARGO_SECRET`; it is kept for the passphrase of stored secrets.
+- Building from source now needs a C compiler.
+
 ## [0.4.0] - 2026-12-25
 
 - **Breaking:** Mobydock is now called **Orcargo**, and nothing of the old name works any more. Rename `mobydock.yaml` to `orcargo.yaml`,

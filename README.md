@@ -15,6 +15,7 @@ ready, how the stack is doing, and brings it safely to another version.
 | `orcargo install <version>` | The first start on a new server | Yes |
 | `orcargo deploy <version>` | From a laptop: send the files of a version, and update or install on the server | Yes |
 | `orcargo watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
+| `orcargo stacks` | The stacks of this machine: list, add and remove them | The list only |
 | `orcargo web` | A page in your browser: see, start, stop, update and go back, and read logs | Yes, when you click |
 
 ```text
@@ -68,6 +69,8 @@ To build it yourself, with [Rust](https://rustup.rs) 1.99 or newer:
 cargo install --git https://github.com/faridlab/orcargo
 ```
 
+Building also needs a C compiler, for the SQLite that goes into the program.
+
 It needs `docker` with the Compose plugin, `sh`, `df`, and `curl` for a health address. It runs on Linux and macOS.
 
 ## Start
@@ -93,6 +96,7 @@ migrate, how to start.
 | [Updates, and going back](docs/guide/updates.md) | The steps, what happens after a failure, and what your backup must get right |
 | [From a laptop to the server](docs/guide/servers.md) | `deploy`, and the first start on a new server |
 | [Alerts](docs/guide/alerts.md) | `watch` with Telegram, as a service of the system |
+| [The list of stacks](docs/guide/stacks.md) | `stacks`, the data folder, what to back up |
 | [In a browser](docs/guide/browser.md) | What the page can do, its key, and using it on a server |
 | [Good to know](docs/guide/good-to-know.md) | Exit codes, what is hidden in messages, override files |
 | [Design](docs/design.md) | How it is meant to work, and why |

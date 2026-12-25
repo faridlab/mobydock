@@ -129,6 +129,15 @@ pub trait Machine {
     fn now(&self) -> u64;
 }
 
+/// A program to start. It gets the variables of this one, without the passphrase of the stored
+/// secrets. Every program Orcargo starts begins here.
+#[must_use]
+pub fn program(name: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(name);
+    command.env_remove(crate::secret::VARIABLE);
+    command
+}
+
 /// The machine this program runs on.
 #[derive(Debug)]
 pub struct Local {
@@ -193,7 +202,7 @@ impl Machine for Local {
             limit,
         };
         let end = Instant::now() + limit;
-        let mut child = Command::new(program)
+        let mut child = self::program(program)
             .args(args)
             .current_dir(&self.folder)
             .stdin(if input.is_empty() {
@@ -256,7 +265,7 @@ impl Machine for Local {
             program: "sh".to_owned(),
             source,
         };
-        let mut child = Command::new("sh")
+        let mut child = self::program("sh")
             .args(["-c", line])
             .envs(variables.iter().copied())
             .current_dir(&self.folder)
@@ -403,6 +412,13 @@ mod tests {
             (output.stdout.as_str(), output.stderr.as_str()),
             ("out\n", "err\n")
         );
+    }
+
+    #[test]
+    fn no_program_gets_the_passphrase() {
+        let command = program("docker");
+        let removed = (std::ffi::OsStr::new(crate::secret::VARIABLE), None);
+        assert!(command.get_envs().any(|variable| variable == removed));
     }
 
     #[test]

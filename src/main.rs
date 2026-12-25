@@ -9,13 +9,15 @@ use std::process::{ExitCode, Stdio};
 
 use anyhow::{bail, Context as _};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use orcargo::config::Stack;
+use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
 use orcargo::history::{self, History};
 use orcargo::init;
-use orcargo::machine::{Local, Machine as _};
+use orcargo::machine::{self, Local, Machine as _};
 use orcargo::panel::{Launch, Panel};
 use orcargo::report::{Outcome, Report};
+use orcargo::stacks;
+use orcargo::store::{self, Store};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::Watcher;
@@ -109,8 +111,8 @@ enum Command {
     },
     /// A page in a browser on this machine: see, start, stop, update and read the logs of stacks
     Web {
-        /// The folders with an `orcargo.yaml`, one for each stack, such as `shop` or `shop:production`; found by itself
-        /// when left out
+        /// The folders with an `orcargo.yaml`, one for each stack, such as `shop` or `shop:production`; when left out,
+        /// the one found from here, else those of `orcargo stacks`
         stacks: Vec<PathBuf>,
         /// The environment for the stacks that name none; needed when a settings file has more than one
         #[arg(long, short)]
@@ -122,6 +124,15 @@ enum Command {
         #[arg(long, default_value_t = web::PORT)]
         port: u16,
     },
+    /// The stacks of this machine: list them, add one, remove one
+    #[command(args_conflicts_with_subcommands = true)]
+    Stacks {
+        #[command(subcommand)]
+        action: Option<ListAction>,
+        /// The list as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Carries out what was ordered on the page; `web` starts this
     #[command(hide = true)]
     Job {
@@ -131,6 +142,20 @@ enum Command {
         order: String,
         #[command(flatten)]
         place: Place,
+    },
+}
+
+#[derive(Subcommand)]
+enum ListAction {
+    /// Add a stack to the list; nothing of the stack is changed
+    Add {
+        /// The folder with its `orcargo.yaml`, such as `shop` or `shop:production`
+        stack: PathBuf,
+    },
+    /// Remove a stack from the list; nothing of the stack is touched
+    Remove {
+        /// Its name, or its number in the list
+        stack: String,
     },
 }
 
@@ -324,7 +349,7 @@ fn serve(
         file,
     };
     let stacks: Vec<_> = if stacks.is_empty() {
-        vec![open(&place(None))?]
+        here_or_listed(&place(None))?
     } else {
         stacks
             .iter()
@@ -370,13 +395,98 @@ fn serve(
     Ok(ExitCode::SUCCESS)
 }
 
+/// What the page shows when no folder is named: the stack of the settings file here, and when there
+/// is none, the stacks of the list.
+fn here_or_listed(place: &Place) -> anyhow::Result<Vec<(Stack, Local)>> {
+    let here = std::env::current_dir().context("cannot read the current folder")?;
+    let Err(missing @ ConfigError::NotFound(_)) = config::find(&here) else {
+        return Ok(vec![open(place)?]);
+    };
+    let Some(store) = Store::existing(&store::data_folder_here()?)? else {
+        return Err(missing.into());
+    };
+    let list = stacks::listed(&store)?;
+    if list.is_empty() {
+        return Err(missing.into());
+    }
+    let mut ready = Vec::new();
+    for listed in list {
+        if let Some(stack) = listed.stack {
+            let machine = Local::new(stack.folder.clone());
+            ready.push((stack, machine));
+        } else {
+            eprintln!(
+                "orcargo: not shown: number {} {} {} in {}: {}",
+                listed.number,
+                listed.name,
+                listed.environment,
+                listed.folder.display(),
+                listed.state.sentence().unwrap_or_default()
+            );
+        }
+    }
+    if ready.is_empty() {
+        bail!("no stack of the list can be shown; see `orcargo stacks`");
+    }
+    Ok(ready)
+}
+
+/// `orcargo stacks`: the list, and the two changes to it.
+fn list_stacks(action: Option<ListAction>, json: bool) -> anyhow::Result<ExitCode> {
+    let folder = store::data_folder_here()?;
+    match action {
+        Some(ListAction::Add { stack }) => {
+            let (path, environment) = with_environment(&stack);
+            let mut store = Store::create(&folder)?;
+            let added = stacks::add(&mut store, &settings_file(path), environment)
+                .with_context(|| format!("cannot add {}", stack.display()))?;
+            print(&format!(
+                "Added number {}: {} {}, in {}.\n",
+                added.number,
+                added.name,
+                added.environment,
+                added.folder.display()
+            ))?;
+        }
+        Some(ListAction::Remove { stack }) => {
+            let Some(mut store) = Store::existing(&folder)? else {
+                return Err(stacks::ListError::Unknown(stack).into());
+            };
+            let removed = stacks::remove(&mut store, &stack)?;
+            print(&format!(
+                "Removed number {} from the list: {} {}. Nothing of the stack was touched: its \
+                 containers, files and data in {} are as they were.\n",
+                removed.number,
+                removed.name,
+                removed.environment,
+                removed.folder.display()
+            ))?;
+        }
+        None => {
+            // Looking makes no data folder.
+            let list = match Store::existing(&folder)? {
+                Some(store) => stacks::listed(&store)?,
+                None => Vec::new(),
+            };
+            if json {
+                print(&(stacks::json(&list)? + "\n"))?;
+            } else {
+                print(&stacks::text(&list))?;
+            }
+            let broken = list.iter().any(|listed| listed.stack.is_none());
+            return Ok(ExitCode::from(u8::from(broken)));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Starts this program again for every order, in a process group of its own: Ctrl-C and a closed terminal
 /// stop the page, not the change.
 fn launcher() -> anyhow::Result<Launch> {
     // Asked now: after an upgrade the path leads to the new program.
     let program = std::env::current_exe().context("cannot find this program")?;
     Ok(Box::new(move |stack, number, order, file| {
-        let mut child = std::process::Command::new(&program)
+        let mut child = machine::program(&program)
             .arg("job")
             .arg(number.to_string())
             .arg(order)
@@ -434,7 +544,7 @@ fn show_in_browser(folder: &Path, link: &str) -> anyhow::Result<()> {
     } else {
         "xdg-open"
     };
-    let status = std::process::Command::new(program)
+    let status = machine::program(program)
         .arg(&page)
         .status()
         .with_context(|| format!("cannot run `{program}`"))?;
@@ -542,6 +652,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             open,
             port,
         } => serve(&stacks, env.as_deref(), port, open),
+        Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
             number,
             order,

@@ -5,6 +5,8 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 ## Rules
 
 - **This repository is public.** No product names, addresses, clients or real settings in code, tests, docs or commits.
+- Only `stacks`, and `web` when it shows the list, open the store: looking at and changing a stack work without it.
+- A program is started with `machine::program`, which keeps the passphrase from it.
 - Never print the value of a setting. A message of another program goes through `probe::message_of`.
 - `check`, `status`, `history`, `config` and `watch` change nothing in a stack. `init` only adds `orcargo.yaml`. Only `src/update.rs` and `src/act.rs` (start, stop, restart) change one, and `src/deploy.rs` sends files and starts it on a server; read "Rules the updater keeps" in
   the design first, and rehearse a change to it on a throwaway stack.
@@ -17,6 +19,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - `web` listens on `127.0.0.1` only, and every answer except the page itself needs the key. A new order from the page goes into
   `Order` in `src/job.rs`; it never takes a free command, and names only what belongs to the stack. See "The web page" in the design.
 - Run `scripts/gate.sh` before merging (needs `cargo-deny`, Node and `pnpm`; `CARGO` may name a wrapper).
+- A release needs `rustup component add llvm-tools` on the computer that runs `scripts/release.sh`.
 - A release: raise the version in `Cargo.toml`, add its section to `CHANGELOG.md`, merge, and ask the owner. Then push the tag:
   GitHub builds a draft (`.github/workflows/release.yml`). The owner publishes it, and its `orcargo.rb` goes into the Homebrew tap.
 
@@ -29,6 +32,9 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/config.rs` | `orcargo.yaml`, and its rules |
 | `schema/orcargo.schema.json` | The same for editors; a test keeps it the same as `src/config.rs` |
 | `src/init.rs`, `src/review.rs` | `init` and `config` |
+| `src/store/` | The data folder and its SQLite file: schema steps, the list of stacks, the key of sealed secrets |
+| `src/secret.rs` | Sealing and opening a stored secret |
+| `src/stacks.rs`, `src/trust.rs` | The list of stacks as it is shown; whether a settings file may be believed |
 | `src/settings.rs` | The env file: comparing, and hiding values |
 | `src/compose.rs` | Reading what Docker Compose answers |
 | `src/probe.rs` | Questions both commands ask |
@@ -43,6 +49,7 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/job.rs` | A change from the page: its own program, and the file it writes |
 | `src/act.rs`, `src/lock.rs` | Start, stop, restart; one change at a time |
 | `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs`, `tests/starting.rs`, `tests/settings_file.rs` | The commands against a pretend machine |
+| `tests/stacks.rs`, `tests/without_store.rs` | The program itself on real folders: the list, and updating without the data folder |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->
 ## Rust rules (NS01 to NS12)
