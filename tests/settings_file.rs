@@ -226,3 +226,29 @@ fn what_the_schema_asks_between_settings_orcargo_asks_too() {
         }
     }
 }
+
+#[test]
+fn the_guide_names_every_setting() {
+    fn names(schema: &Value, found: &mut BTreeSet<String>) {
+        if let Some(settings) = schema["properties"].as_object() {
+            found.extend(settings.keys().cloned());
+        }
+        let inside = schema["definitions"].as_object();
+        inside
+            .into_iter()
+            .flat_map(|all| all.values())
+            .for_each(|one| names(one, found));
+    }
+    let mut found = BTreeSet::new();
+    names(&serde_json::from_str(config::SCHEMA).unwrap(), &mut found);
+    let guide = include_str!("../docs/guide/settings.md");
+    let (_, table) = guide.split_once("## Every setting").unwrap();
+    let known: BTreeSet<&str> = table
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .collect();
+    let missing: Vec<&String> = found
+        .iter()
+        .filter(|name| !known.contains(name.as_str()))
+        .collect();
+    assert!(found.len() > 25 && missing.is_empty(), "{missing:?}");
+}

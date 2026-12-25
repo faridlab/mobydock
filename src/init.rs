@@ -301,7 +301,7 @@ fn scalar(text: &str) -> String {
 fn compose_text(name: &str, found: &[Found]) -> String {
     let mut text = format!(
         "## Written by `orcargo init` from what Docker Compose answered about the files of this folder.\n\
-         ## Check it with `orcargo config`, then `orcargo check`. The README says what every setting does.\n\
+         ## Check it with `orcargo config`, then `orcargo check`. Every setting: https://github.com/faridlab/orcargo/blob/master/docs/guide/settings.md\n\
          ## A line with one `#` is an example that does nothing. Put your own words where it has <...>,\n\
          ## then remove the `# `.\n\n\
          version: 1\nname: {}\n\nenvironments:\n",
@@ -376,7 +376,7 @@ fn examples(text: &mut String, has_env_file: bool) {
     text.push_str(
         "
     ## `update` and `rollback` need the version in the env file, and your own steps.
-    ## Read \"Updates\" in the README first, and rehearse on a copy of the stack.
+    ## Read https://github.com/faridlab/orcargo/blob/master/docs/guide/updates.md first, and rehearse on a copy.
     # version_setting: <NAME_IN_THE_ENV_FILE>
     # update:
     #   before_migrate:

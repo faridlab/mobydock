@@ -67,7 +67,7 @@ The README shows an example. Orcargo always says what it could **not** check: "u
 
 ## The settings file
 
-One `orcargo.yaml` beside the Compose file; the README lists what it holds today. The tool is generic, so everything
+One `orcargo.yaml` beside the Compose file; the [guide](guide/settings.md) lists what it holds today. The tool is generic, so everything
 about a product lives there, per environment: a laptop and a server are rarely checked the same way.
 
 The update steps come in three parts, because what may happen after a failure depends on the part.
@@ -192,7 +192,7 @@ file. Accounts, or answering a network, would change that; then look again, crat
 
 ## Safety rules
 
-1. It never prints a secret, also not in errors, logs or JSON. The README says exactly what is hidden.
+1. It never prints a secret, also not in errors, logs or JSON. The [guide](guide/good-to-know.md) says exactly what is hidden.
 2. It never deletes a volume, and has no "clean everything" command.
 3. The repository is public: no product names, addresses, clients or real settings in code, tests or examples.
 4. The web page listens on `127.0.0.1` only and wants a key; an SSH tunnel reaches it. Access to Docker is in practice full
