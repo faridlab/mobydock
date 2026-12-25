@@ -1363,4 +1363,13 @@ describe("addresses", () => {
     expect(within(list).getByText("(stack stopped)")).toBeTruthy();
     expect(within(list).queryByText(/blog\.localhost/)).toBeNull();
   });
+
+  it("are not shown as current once they cannot be read", async () => {
+    server["GET addresses"] = names([address("shop.localhost")]);
+    await signedIn("viewer");
+    await screen.findByRole("link", { name: /shop\.localhost/ });
+    server["GET addresses"] = () => new Response("no", { status: 502 });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.queryByRole("link", { name: /shop\.localhost/ })).toBeNull());
+  });
 });

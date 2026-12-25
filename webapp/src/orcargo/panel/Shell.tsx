@@ -50,6 +50,8 @@ export function Shell({
   // While a change waits to be applied, its end is soon.
   const [soon, setSoon] = useState(false);
   const names = useLook(api.addresses, soon ? 5_000 : LIST_EVERY);
+  // Links that could not be read again are not shown as current; the screen of addresses says why.
+  const current = names.problem ? undefined : names.seen?.value.addresses;
   const waits = names.seen?.value.addresses.some((one) => one.state === "waiting") ?? false;
   useEffect(() => setSoon(waits), [waits]);
   // What was taken off here is gone at once: until the lists are read again nothing asks about it.
@@ -103,7 +105,7 @@ export function Shell({
         me={me}
         route={route}
         stacks={stacks}
-        addresses={names.seen?.value.addresses}
+        addresses={current}
         onTakenOff={onTakenOff}
       />
     );
@@ -120,13 +122,7 @@ export function Shell({
   } else if (route.screen === "account") {
     screen = <Account me={me} meChanged={meChanged} />;
   } else {
-    screen = (
-      <Stacks
-        stacks={stacks}
-        problems={problems.seen?.value}
-        addresses={names.seen?.value.addresses}
-      />
-    );
+    screen = <Stacks stacks={stacks} problems={problems.seen?.value} addresses={current} />;
   }
 
   return (

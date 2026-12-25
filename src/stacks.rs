@@ -1,5 +1,6 @@
 //! The stacks of this machine, as a person lists them: what was added, and how each one is now.
 
+use std::fmt;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -186,6 +187,38 @@ pub fn add(
         environment: stack.environment,
         name: stack.name,
     }))
+}
+
+/// Which stack of the list is meant.
+#[derive(Debug, Clone, Copy)]
+pub enum Which<'a> {
+    /// What a person wrote: a number of the list, else a name.
+    Written(&'a str),
+    /// A number and nothing else, as the page gives it.
+    Numbered(Number),
+}
+
+impl fmt::Display for Which<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Written(written) => formatter.write_str(written),
+            Self::Numbered(number) => number.fmt(formatter),
+        }
+    }
+}
+
+/// The stack that is meant.
+///
+/// # Errors
+/// As [`find`].
+pub fn find_which(store: &Store, which: Which<'_>) -> Result<Listed, ListError> {
+    match which {
+        Which::Written(written) => find(store, written),
+        Which::Numbered(number) => listed(store)?
+            .into_iter()
+            .find(|stack| stack.number == number)
+            .ok_or_else(|| ListError::Unknown(number.to_string())),
+    }
 }
 
 /// The one stack that a number or a name means.

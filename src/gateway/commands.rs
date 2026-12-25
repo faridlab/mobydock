@@ -14,7 +14,7 @@ use crate::lock;
 use crate::machine::Machine;
 use crate::people::Moment;
 use crate::report::{Finding, Outcome};
-use crate::stacks::{self, ListError};
+use crate::stacks::{self, ListError, Which};
 use crate::store::{AccessError, Change, Number, Store, What};
 use crate::update::Person;
 
@@ -278,8 +278,8 @@ pub fn remove(
 /// An address that is asked for.
 #[derive(Debug)]
 pub struct New<'a> {
-    /// The name or number of a stack of the list.
-    pub stack: &'a str,
+    /// The stack of the list.
+    pub stack: Which<'a>,
     /// The name.
     pub name: &'a Name,
     /// The service.
@@ -293,10 +293,10 @@ pub struct New<'a> {
 fn ask_compose<M: Machine + Send + 'static>(
     data: &Path,
     projects: &mut Projects<M>,
-    wanted: &str,
+    wanted: Which<'_>,
 ) -> Result<(), GatewayError> {
     if let Some(store) = Store::existing(data)? {
-        let number = stacks::find(&store, wanted)?.number;
+        let number = stacks::find_which(&store, wanted)?.number;
         gather(&store, projects, true, Some(number))?;
     }
     Ok(())
@@ -306,11 +306,11 @@ fn ask_compose<M: Machine + Send + 'static>(
 fn about<M: Machine + Send + 'static>(
     data: &Path,
     projects: &mut Projects<M>,
-    wanted: &str,
+    wanted: Which<'_>,
 ) -> Result<(Store, Number, Gathered), GatewayError> {
     let store = Store::existing(data)?
-        .ok_or_else(|| GatewayError::List(ListError::Unknown(wanted.to_owned())))?;
-    let number = stacks::find(&store, wanted)?.number;
+        .ok_or_else(|| GatewayError::List(ListError::Unknown(wanted.to_string())))?;
+    let number = stacks::find_which(&store, wanted)?.number;
     let gathered = gather(&store, projects, true, Some(number))?;
     Ok((store, number, gathered))
 }
@@ -349,7 +349,7 @@ pub fn keep_added<M: Machine + Send + 'static>(
     still: Still<'_>,
 ) -> Result<i64, GatewayError> {
     if Store::existing(data)?.is_none() {
-        return Err(ListError::Unknown(new.stack.to_owned()).into());
+        return Err(ListError::Unknown(new.stack.to_string()).into());
     }
     ask_compose(data, projects, new.stack)?;
     let _lock = lock::gateway(data)?;
@@ -357,6 +357,10 @@ pub fn keep_added<M: Machine + Send + 'static>(
     refuse(&gathered, number, new)?;
     store.change(|change| {
         still(change)?;
+        // It can leave the list while Compose is asked, which does not wait for the lock of the gateway.
+        if !change.has_stack(number)? {
+            return Err(ListError::Unknown(new.stack.to_string()).into());
+        }
         let added = change.add_address(new.name, number, new.service, new.port)?;
         let Some(added) = added else {
             return Err(GatewayError::Address(format!(
@@ -373,7 +377,7 @@ pub fn keep_added<M: Machine + Send + 'static>(
 fn refuse(gathered: &Gathered, number: Number, new: &New<'_>) -> Result<(), GatewayError> {
     let no = |text: String| Err(GatewayError::Address(text));
     let Some(stack) = gathered.stacks.iter().find(|s| s.at.number == number) else {
-        return Err(ListError::Unknown(new.stack.to_owned()).into());
+        return Err(ListError::Unknown(new.stack.to_string()).into());
     };
     let project = match &stack.project {
         Some(Ok(project)) if stack.routes.is_some() => project,
@@ -497,7 +501,8 @@ pub fn give<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
-    keep_given(data, projects, name, stack, by, now, &|_| Ok(()))?;
+    let which = Which::Written(stack);
+    keep_given(data, projects, name, which, by, now, &|_| Ok(()))?;
     apply(data, host, projects, Round::Now)
 }
 
@@ -510,13 +515,13 @@ pub fn keep_given<M: Machine + Send + 'static>(
     data: &Path,
     projects: &mut Projects<M>,
     name: &Name,
-    stack: &str,
+    stack: Which<'_>,
     by: Option<&Asker>,
     now: Moment,
     still: Still<'_>,
 ) -> Result<(), GatewayError> {
     if Store::existing(data)?.is_none() {
-        return Err(ListError::Unknown(stack.to_owned()).into());
+        return Err(ListError::Unknown(stack.to_string()).into());
     }
     ask_compose(data, projects, stack)?;
     let _lock = lock::gateway(data)?;
@@ -544,6 +549,9 @@ pub fn keep_given<M: Machine + Send + 'static>(
     }
     store.change(|change| {
         still(change)?;
+        if !change.has_stack(number)? {
+            return Err(ListError::Unknown(stack.to_string()).into());
+        }
         change.hold_names(&held)?;
         change.record(now, by, What::NameGiven, name.as_str())?;
         Ok(())

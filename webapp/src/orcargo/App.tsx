@@ -50,7 +50,10 @@ export function App() {
           key={stack.number}
           number={stack.number}
           stack={stack}
-          addresses={addressesOf(names.seen?.value.addresses, stack.number)}
+          addresses={addressesOf(
+            names.problem ? undefined : names.seen?.value.addresses,
+            stack.number,
+          )}
           onChange={stacks.again}
         />
       ) : null}

@@ -608,3 +608,35 @@ fn a_right_that_goes_while_a_change_of_an_address_is_under_way_stops_it() {
     };
     assert_eq!(about_names(&now), about_names(&written), "{now}");
 }
+
+#[test]
+fn a_number_of_a_stack_is_never_taken_as_the_name_of_one() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let folder = std::fs::canonicalize(&world.folder.0).unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    // A stack that is called what nobody has as a number.
+    let settings = world.folder.0.join("orcargo.yaml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(&settings, text.replace("name: shop", "name: \"77\"")).unwrap();
+    let stack = world
+        .accounts
+        .with(|store| store.change(|change| change.add_stack(&folder, "orcargo.yaml", "dev", "77")))
+        .unwrap()
+        .unwrap()
+        .0;
+    world.free_name(stack, "free.localhost");
+    for (path, body) in [
+        (
+            "addresses",
+            json!({ "stack": 77, "name": "new.localhost", "service": "web", "port": 8080 }),
+        ),
+        (
+            "addresses/give",
+            json!({ "stack": 77, "name": "free.localhost" }),
+        ),
+    ] {
+        let reply = world.send("POST", path, Some(&owner.token), &body.to_string());
+        assert_eq!(reply.status, 404, "{path}: {}", reply.body);
+    }
+}

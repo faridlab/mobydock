@@ -18,7 +18,7 @@ use crate::gateway::{self, file, GatewayError, New, Projects, Status, Still, Tur
 use crate::machine::Machine;
 use crate::panel::{object, refuse, text_of, Refusal, Turn};
 use crate::people::Moment;
-use crate::stacks::ListError;
+use crate::stacks::{ListError, Which};
 use crate::store::{Number, Store};
 
 /// Pages that ask at the same time get one look: it runs Docker and asks every name.
@@ -178,9 +178,8 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
     fn add(&self, by: &Asker, body: &str, still: Still<'_>) -> Answer {
         let wanted: Wanted = read(body)?;
         let name = name(&wanted.name)?;
-        let stack = wanted.stack.to_string();
         let new = New {
-            stack: &stack,
+            stack: Which::Numbered(Number(wanted.stack)),
             name: &name,
             service: &wanted.service,
             port: wanted.port,
@@ -225,7 +224,7 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
                 &self.data,
                 &mut looked.projects,
                 &name,
-                &Number(gift.stack).0.to_string(),
+                Which::Numbered(Number(gift.stack)),
                 Some(by),
                 self.now(),
                 still,

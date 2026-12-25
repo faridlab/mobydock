@@ -21,8 +21,8 @@ use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projec
 use orcargo::machine::{Local, Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::report::Outcome;
-use orcargo::stacks;
-use orcargo::store::Store;
+use orcargo::stacks::{self, ListError, Which};
+use orcargo::store::{Number, Store};
 use orcargo::update::Person;
 
 /// What the pretend Docker holds.
@@ -549,7 +549,7 @@ fn an_address_is_added_only_for_a_service_that_can_have_one_and_a_free_name() {
     let add = |test: &mut Test, name: &str, service: &str| {
         let name = Name::parse(name).unwrap();
         let new = New {
-            stack: "shop",
+            stack: Which::Written("shop"),
             name: &name,
             service,
             port: NonZeroU16::new(80).unwrap(),
@@ -805,4 +805,31 @@ fn a_name_behind_many_that_do_not_answer_is_reached_and_then_stays_known() {
     for _ in 0..3 {
         assert_eq!(look(), AddressState::Works);
     }
+}
+
+#[test]
+fn a_stack_that_leaves_the_list_while_its_address_is_added_is_said_to_be_unknown() {
+    let mut test = Test::new("gone");
+    let name = Name::parse("new.localhost").unwrap();
+    let new = New {
+        stack: Which::Written("1"),
+        name: &name,
+        service: "web",
+        port: NonZeroU16::new(80).unwrap(),
+    };
+    let data = test.data();
+    // Stands for somebody who takes the stack off after it was looked at.
+    let error = gateway::keep_added(
+        &data,
+        &mut test.projects,
+        &new,
+        None,
+        Moment(2),
+        &|change| Ok(change.remove_stack(Number(1))?),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, GatewayError::List(ListError::Unknown(_))),
+        "{error}"
+    );
 }

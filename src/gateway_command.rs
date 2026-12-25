@@ -11,6 +11,7 @@ use orcargo::gateway::name::Name;
 use orcargo::gateway::{self, Applied, New, Projects, Round};
 use orcargo::machine::{Local, Machine as _};
 use orcargo::people::Moment;
+use orcargo::stacks::Which;
 use orcargo::store;
 
 use super::{print, Terminal};
@@ -117,7 +118,7 @@ pub(crate) fn run(action: Action) -> anyhow::Result<ExitCode> {
             port,
         } => {
             let new = New {
-                stack: &stack,
+                stack: Which::Written(&stack),
                 name: &name,
                 service: &service,
                 port,
