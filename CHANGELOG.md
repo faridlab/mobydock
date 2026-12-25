@@ -5,6 +5,8 @@ break something, and says so here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 - **Breaking:** Mobydock is now called **Orcargo**, and nothing of the old name works any more. Rename `mobydock.yaml` to `orcargo.yaml`,
   the folder `.mobydock` (the history) to `.orcargo`, and `MOBYDOCK_` to `ORCARGO_` in your steps. Do it while no update runs. The page
   makes a new key.

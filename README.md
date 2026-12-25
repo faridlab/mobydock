@@ -46,8 +46,6 @@ fails, in about five minutes.
 
 ## Install
 
-Until 0.4.0 is out, build it yourself; the [releases](https://github.com/faridlab/orcargo/releases) so far have an older name.
-
 On Linux or a Mac, with Homebrew:
 
 ```sh
