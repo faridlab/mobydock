@@ -35,16 +35,23 @@ export interface Attempt {
   message: string;
 }
 
-export interface Job {
+/** A change that was started from a page. Times are seconds since 1970. */
+export interface JobHead {
   id: number;
   title: string;
+  started: number;
+  /** Null while it runs, and when it was interrupted. */
+  finished: number | null;
   running: boolean;
+  /** What went wrong; null while it runs and when it went well. */
+  problem: string | null;
+}
+
+export interface Job extends JobHead {
   question: { number: number; text: string } | null;
   /** The lines from the number asked for on. */
   lines: string[];
   next: number;
-  /** What went wrong; null while it runs and when it went well. */
-  problem: string | null;
 }
 
 export type Order =
@@ -120,7 +127,10 @@ export const api = {
   usage: (stack: number) => ask<Usage[]>(`stacks/${stack}/usage`),
   history: (stack: number) => ask<{ attempts: Attempt[] }>(`stacks/${stack}/history`),
   logs: (stack: number, name: string) => ask<LogLine[]>(`stacks/${stack}/logs?name=${name}`),
-  job: (stack: number, after: number) => ask<Job>(`stacks/${stack}/job?after=${after}`),
+  jobs: (stack: number) => ask<JobHead[]>(`stacks/${stack}/jobs`),
+  /** One change, or the last one without an `id`. */
+  job: (stack: number, after: number, id?: number) =>
+    ask<Job>(`stacks/${stack}/job?after=${after}${id === undefined ? "" : `&id=${id}`}`),
   act: (stack: number, order: Order) => ask<{ id: number }>(`stacks/${stack}/act`, order),
   reply: (stack: number, job: number, question: number, yes: boolean) =>
     ask<object>(`stacks/${stack}/reply`, { job, question, yes }),
