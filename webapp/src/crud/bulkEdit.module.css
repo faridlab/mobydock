@@ -1,0 +1,116 @@
+/* What a bulk edit would do: two figures, the rows that change with before and after, and the rows that can't with why. */
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bb-rule);
+}
+.preview[data-loading="true"] {
+  opacity: 0.6;
+}
+.pending {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--bb-muted);
+}
+.nothing {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bb-surface-alt);
+  font-size: 13px;
+  color: var(--bb-ink-2);
+}
+.figs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--bb-border);
+  border-radius: 12px;
+}
+.fig {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.fig + .fig {
+  border-left: 1px solid var(--bb-border);
+}
+.l {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-text);
+}
+.v {
+  font-size: 22px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-ink);
+}
+.sub {
+  font-size: 12px;
+  color: var(--bb-muted);
+}
+.sec {
+  display: flex;
+  flex-direction: column;
+}
+.secHead {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--bb-ink);
+  padding-bottom: 4px;
+}
+.secCount {
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--bb-rule-faint);
+  font-size: 13.5px;
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff {
+  flex: none;
+  white-space: nowrap;
+}
+.diff s {
+  color: var(--bb-faint);
+}
+.diff b {
+  font-weight: 500;
+}
+.group {
+  display: flex;
+  flex-direction: column;
+}
+.reason {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bb-muted);
+  padding: 8px 0 2px;
+}
+.more {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  padding-top: 4px;
+}

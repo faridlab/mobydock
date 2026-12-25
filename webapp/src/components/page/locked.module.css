@@ -1,0 +1,53 @@
+/*
+ * A control or section kept in place but locked: the reason beside or above it, the part itself dimmed and
+ * switched off. Reads the tokens only, so both looks and a clone's brand file carry it.
+ */
+
+.lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--bb-dim);
+}
+
+.lock svg {
+  flex: none;
+}
+
+.lock[data-block] {
+  display: flex;
+}
+
+.locked {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.locked[data-block] {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A disabled fieldset draws no box of its own; the dimming and the pointer rule cover what it cannot switch off. */
+.fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+}

@@ -1,0 +1,236 @@
+/* A profile band: a quiet cover, the initials over its edge, the name with
+   its state, a line of where they sit, actions on the right, and a row of the
+   facts people look up first, split by hairlines. Staff reads a person's file
+   under it; the person reads their own record under it. */
+
+.profile {
+  background: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  overflow: hidden;
+}
+
+.cover {
+  height: 92px;
+  background-color: var(--bb-surface-sunken);
+  background-image:
+    radial-gradient(var(--bb-border-strong) 1px, transparent 1.2px),
+    linear-gradient(180deg, var(--bb-surface-sunken), var(--bb-chip));
+  background-size:
+    14px 14px,
+    100% 100%;
+  border-bottom: 1px solid var(--bb-border);
+}
+
+.profileBody {
+  padding: 0 28px 4px;
+}
+
+/* Wraps: when the name and the moves cannot share a line (a long product
+   name, four moves, a record opened beside the list), the moves drop under
+   the name instead of squeezing it. */
+.identityRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px 20px;
+  margin-top: -40px;
+}
+
+.avatarLg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  border-radius: 22px;
+  background: var(--bb-surface);
+  border: 1px solid var(--bb-border);
+  box-shadow:
+    0 0 0 4px var(--bb-surface),
+    var(--bb-shadow-avatar);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--bb-ink);
+}
+
+.identity {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding-bottom: 4px;
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.name {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--bb-ink);
+  /* A word too long for the line breaks inside itself; a record number breaks
+     between its parts first (`breakable`). Not "anywhere", which lets the
+     title shrink to one letter a line beside wide actions. */
+  overflow-wrap: break-word;
+}
+
+.placement {
+  margin-top: 5px;
+  font-size: 14px;
+  color: var(--bb-muted);
+  /* One line, cut with an ellipsis (the whole of it on hover): a long slug or code never wraps into a second
+     line beside the moves. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--bb-border);
+  background: var(--bb-surface-alt);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone, var(--bb-dot));
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+  padding-bottom: 6px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 40px;
+  margin: 22px 0 18px;
+}
+
+/* Each fact takes the width its value needs, up to a cap, and the row wraps
+   when the band is narrow (a record opened beside the list) instead of
+   squeezing the values into each other. Parted by space rather than hairlines:
+   a hairline would open the second row of a wrapped band. */
+.fact {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 320px;
+}
+
+.fact dt {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bb-dim);
+}
+
+.fact dd {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+  overflow-wrap: break-word;
+}
+
+.foot {
+  border-top: 1px solid var(--bb-rule);
+}
+
+/* A record that is not a person: no cover, the tile beside the name rather
+   than over the cover's edge. */
+.profile[data-compact] .profileBody {
+  padding: 22px 24px 2px;
+}
+.profile[data-compact] .identityRow {
+  margin-top: 0;
+  align-items: flex-start;
+  gap: 16px;
+}
+.profile[data-compact] .avatarLg {
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  background: var(--bb-chip);
+  border: 0;
+  box-shadow: none;
+  font-size: 17px;
+  color: var(--bb-ink-2);
+}
+/* A record pictured by its own photo: the photo is the tile. */
+.profile[data-compact] .avatarLg:has(:global(.bb-thumb)) {
+  width: auto;
+  height: auto;
+  background: none;
+}
+.profile[data-compact] .name {
+  font-size: 26px;
+  letter-spacing: -0.02em;
+}
+.profile[data-compact] .identity {
+  padding-bottom: 0;
+}
+.profile[data-compact] .actions {
+  padding-bottom: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* No facts under the name: the name keeps the same air above the tabs as the facts would. */
+.profile[data-compact] .identityRow:last-child {
+  margin-bottom: 18px;
+}
+.profile[data-compact] .facts {
+  margin: 18px 0 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--bb-rule);
+}
+.profile[data-compact] .fact dd {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On a phone the record's name is a heading, not a banner: a record number keeps to one or two lines, in
+   figures of one width. */
+@media (max-width: 640px) {
+  .profile[data-compact] .profileBody {
+    padding: 18px 16px 2px;
+  }
+  .profile[data-compact] .name {
+    font-size: 20px;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  /* The moves sit under the name here, not beside it, so the line under the name may take a second line
+     (an email is read whole) instead of being cut with an ellipsis. */
+  .profile[data-compact] .placement {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The moves take the band's width and wrap, so a long one never pushes the next past the edge. */
+  .profile[data-compact] .actions {
+    flex: 1 1 100%;
+    min-width: 0;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}

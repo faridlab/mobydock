@@ -1,0 +1,355 @@
+/* Figures that each carry a small picture of what they are made of: a tile
+   with its label, its value and a note, the picture at its foot. */
+
+.figs {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+  gap: 1px;
+  background: var(--bb-rule);
+  border: 1px solid var(--bb-border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+@media (max-width: 1100px) {
+  .figs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .figs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.fig {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 0;
+  background: var(--bb-surface);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  /* The figure sizes itself to the tile it sits in (see .figValue). */
+  container-type: inline-size;
+}
+button.fig {
+  cursor: pointer;
+}
+button.fig:hover {
+  background: var(--bb-surface-alt);
+}
+.figHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.figLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-text);
+}
+.figGo {
+  color: var(--bb-faint);
+}
+button.fig:hover .figGo {
+  color: var(--bb-ink);
+}
+.figRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.figValue {
+  /* A figure is never broken across lines: it shrinks with its tile instead, from 30px down to 18px. */
+  font-size: clamp(18px, 10cqi, 30px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--bb-ink);
+}
+.figUnit {
+  margin-left: 6px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--bb-muted);
+}
+.figAside {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+.figPicture {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 34px;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+.figNote {
+  font-size: 12px;
+  color: var(--bb-muted);
+}
+
+/* Days as dots. */
+.dots {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 4px;
+}
+.dots i {
+  height: 9px;
+  border-radius: 3px;
+  background: var(--bb-chip);
+}
+.dots i[data-state="present"] {
+  background: var(--bb-good);
+}
+.dots i[data-state="leave"] {
+  background: var(--bb-accent);
+}
+.dots i[data-state="missing"] {
+  background: var(--bb-warn);
+}
+.dots i[data-state="flagged"] {
+  background: var(--bb-bad);
+}
+.dots i[data-state="off"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--bb-chip);
+}
+.dots i[data-state="future"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--bb-rule);
+}
+
+/* A whole in parts. */
+.split {
+  display: flex;
+  height: 9px;
+  gap: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bb-chip);
+}
+.split i {
+  display: block;
+  height: 100%;
+  background: var(--bb-ink-2);
+}
+.split i[data-tone="warn"] {
+  background: var(--bb-warn);
+}
+.split i[data-tone="accent"] {
+  background: var(--bb-accent);
+}
+.split i[data-tone="good"] {
+  background: var(--bb-good);
+}
+.split i[data-tone="bad"] {
+  background: var(--bb-bad);
+}
+.split i[data-tone="purple"] {
+  background: var(--bb-purple);
+}
+.split i[data-tone="orange"] {
+  background: var(--bb-orange);
+}
+
+/* A run of values as columns, the newest in ink. */
+.cols {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  height: 58px;
+}
+.col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 100%;
+}
+.col i {
+  display: block;
+  width: 100%;
+  max-width: 28px;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--bb-chip);
+}
+.col i[data-last] {
+  background: var(--bb-ink);
+}
+.col small {
+  font-size: 10.5px;
+  color: var(--bb-dim);
+  white-space: nowrap;
+}
+
+/* A few named amounts, each a bar on one scale. */
+.rank {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rankRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.rankLabel {
+  overflow: hidden;
+  color: var(--bb-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rankBar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bb-chip);
+  overflow: hidden;
+}
+.rankBar i {
+  display: block;
+  height: 100%;
+  background: var(--bb-ink-2);
+}
+.rankValue {
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-muted);
+  white-space: nowrap;
+}
+
+/* Stacked: the name over the bar and its value, two lines a row, for long names. */
+.rank[data-stacked] {
+  gap: 12px;
+}
+.rank[data-stacked] .rankRow {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "label label" "bar value";
+  gap: 4px 10px;
+  font-size: 13px;
+}
+.rank[data-stacked] .rankLabel {
+  grid-area: label;
+  color: var(--bb-ink);
+}
+.rank[data-stacked] .rankBar {
+  grid-area: bar;
+}
+.rank[data-stacked] .rankValue {
+  grid-area: value;
+}
+
+/* A figure's change against the period before: quiet, green or red only when it moved. */
+.change {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+}
+.change[data-tone="good"] {
+  color: var(--bb-good);
+}
+.change[data-tone="bad"] {
+  color: var(--bb-bad);
+}
+/* The chip look: the words in a small pill on a soft tint of their colour. */
+.change[data-look="chip"] {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bb-chip);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.change[data-look="chip"][data-tone="good"] {
+  background: var(--bb-good-wash);
+}
+.change[data-look="chip"][data-tone="bad"] {
+  background: var(--bb-bad-wash);
+}
+
+/* What waits for someone: one row per kind, the count at the end; a row with work stands out. */
+.tasks {
+  border: 1px solid var(--bb-border);
+  border-radius: 14px;
+  background: var(--bb-surface);
+  overflow: hidden;
+}
+.taskList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--bb-rule);
+}
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  background: var(--bb-surface);
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--bb-text);
+  text-align: left;
+  cursor: pointer;
+}
+.task:hover {
+  background: var(--bb-surface-alt);
+}
+.task[data-waiting] {
+  color: var(--bb-ink);
+}
+.taskLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taskCount {
+  margin-left: auto;
+  min-width: 26px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bb-surface-alt);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-muted);
+}
+.task[data-waiting] .taskCount {
+  background: var(--bb-warn-wash);
+  color: var(--bb-warn);
+}
+.taskClear {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--bb-rule);
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}

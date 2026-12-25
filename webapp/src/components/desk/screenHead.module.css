@@ -1,0 +1,45 @@
+/* The head a People screen opens with: a small eyebrow naming where it is, the
+   title, one sentence of scope and counts, and the screen's moves on the right. */
+
+.head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 6px 4px 2px;
+}
+.text {
+  min-width: 0;
+}
+.eyebrow {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--bb-muted);
+}
+.title {
+  margin: 6px 0 6px;
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--bb-ink);
+}
+.sentence {
+  margin: 0;
+  max-width: 96ch;
+  font-size: 14px;
+  color: var(--bb-text);
+  font-variant-numeric: tabular-nums;
+}
+.sentence b {
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+.side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 2px;
+}

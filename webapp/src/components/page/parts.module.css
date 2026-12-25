@@ -1,0 +1,640 @@
+/*
+ * Parts of a record's own screen: two columns that stack when the room is short, a callout well, a short
+ * horizontal step bar and a timeline. Calm and tactile like the rest of the page parts: hairlines, radius 16 for a
+ * block and 10 for a well, one status language.
+ */
+
+/* ── Columns ─────────────────────────────────────────────────────────── */
+
+.columns {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.columns[data-columns="2"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--bb-aside-width, 320px);
+  align-items: start;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ── Callout ─────────────────────────────────────────────────────────── */
+
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--bb-r-card);
+  border: 1px solid transparent;
+  background: var(--bb-surface-sunken);
+  color: var(--bb-ink);
+}
+
+.callout[data-compact] {
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--bb-r-ctl);
+}
+
+.callout[data-tone="warn"] {
+  background: var(--bb-warn-wash);
+  border-color: var(--bb-warn-edge);
+}
+
+.callout[data-tone="bad"] {
+  background: var(--bb-bad-wash);
+  border-color: var(--bb-bad-edge);
+}
+
+.calloutIcon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 1px;
+  color: var(--bb-dim);
+}
+
+.callout[data-tone="warn"] .calloutIcon {
+  color: var(--bb-warn);
+}
+
+.callout[data-tone="bad"] .calloutIcon {
+  color: var(--bb-bad);
+}
+
+.calloutText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.calloutTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.callout[data-compact] .calloutTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-text);
+}
+
+.calloutBody {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--bb-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.callout[data-compact] .calloutBody {
+  font-size: 13.5px;
+  color: var(--bb-ink);
+}
+
+.calloutAction {
+  flex: none;
+  align-self: center;
+}
+
+@media (max-width: 639px) {
+  .callout {
+    flex-wrap: wrap;
+  }
+
+  .calloutAction {
+    flex-basis: 100%;
+    /* Under the words, not under the icon. */
+    padding-left: 28px;
+  }
+
+  /* The words stay beside the icon; with their own width as the basis a long line wrapped to a row of its own. */
+  .calloutText {
+    flex-basis: 0;
+  }
+}
+
+/* ── Step bar ────────────────────────────────────────────────────────── */
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  text-align: center;
+}
+
+/* The line to the next step, drawn from this step's dot to the next one's. */
+.step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 10px);
+  right: calc(-50% + 10px);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--bb-rule);
+}
+
+.step[data-state="done"]:not(:last-child)::after {
+  background: var(--bb-good);
+}
+
+.dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--bb-dot);
+  background: var(--bb-surface);
+  color: var(--bb-on-good);
+  box-sizing: border-box;
+}
+
+.step[data-state="done"] .dot {
+  border-color: var(--bb-good);
+  background: var(--bb-good);
+}
+
+/* A step the screen marked failed: the dot and the word in red; the line before it stays as it was. */
+.step[data-state="failed"] .dot {
+  border-color: var(--bb-bad);
+  background: var(--bb-bad);
+  color: var(--bb-on-accent);
+}
+
+/* Where the record stands: `--bb-current` and its halo when a product sets them (tokens.css), else ink on a chip. */
+.step[data-state="current"] .dot {
+  border-color: var(--bb-current, var(--bb-ink));
+  box-shadow: 0 0 0 3px var(--bb-current-wash, var(--bb-chip));
+}
+
+.steps[data-stopped] .step[data-state="current"] .dot {
+  border-color: var(--bb-bad);
+  background: var(--bb-bad);
+}
+
+.stepLabel {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--bb-dim);
+  overflow-wrap: anywhere;
+}
+
+.step[data-state="done"] .stepLabel {
+  color: var(--bb-text);
+}
+
+.step[data-state="current"] .stepLabel {
+  color: var(--bb-ink);
+  font-weight: 600;
+}
+
+.step[data-state="failed"] .stepLabel {
+  color: var(--bb-bad);
+  font-weight: 600;
+}
+
+.stepAt {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--bb-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.steps[data-framed] {
+  padding: 14px 8px 12px;
+  background: var(--bb-surface-sunken);
+  border-radius: var(--bb-r-card);
+}
+
+.steps[data-compact] .step {
+  gap: 2px;
+}
+
+.steps[data-framed][data-compact] {
+  padding: 10px 6px 8px;
+}
+
+/* ── Timeline ────────────────────────────────────────────────────────── */
+
+.timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 12px;
+  padding-bottom: 14px;
+}
+
+.entry:last-child {
+  padding-bottom: 0;
+}
+
+/* The thread down to the next entry. */
+.entry:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: -2px;
+  left: 7px;
+  width: 2px;
+  background: var(--bb-rule);
+}
+
+.entryDot {
+  width: 10px;
+  height: 10px;
+  margin: 4px 3px 0;
+  border-radius: 50%;
+  background: var(--bb-dot);
+}
+
+.entry:first-child .entryDot {
+  background: var(--bb-ink);
+}
+
+.entry[data-tone="good"] .entryDot {
+  background: var(--bb-good);
+}
+
+.entry[data-tone="warn"] .entryDot {
+  background: var(--bb-warn);
+}
+
+.entry[data-tone="bad"] .entryDot {
+  background: var(--bb-bad);
+}
+
+.entryTitle {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--bb-ink);
+}
+
+.entry:not(:first-child) .entryTitle {
+  color: var(--bb-text);
+}
+
+.entryAt {
+  margin: 1px 0 0;
+  font-size: 12px;
+  color: var(--bb-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.entryNote {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--bb-text);
+  overflow-wrap: anywhere;
+}
+
+/* An entry's title with an amount at its end, joined by a dotted leader. */
+.entryHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.entryLeader {
+  flex: 1 1 auto;
+  min-width: 12px;
+  height: 0;
+  border-bottom: 1.5px dotted var(--bb-dot);
+  transform: translateY(-4px);
+}
+
+.entryAmount {
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--bb-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.entryActor {
+  color: var(--bb-text);
+}
+
+.entryBadge {
+  margin-top: 4px;
+}
+
+/* A separator between entries (a day, a stage, the line for now); the thread runs through it. */
+.divider {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  padding-bottom: 14px;
+}
+
+.divider:last-child {
+  padding-bottom: 0;
+}
+
+.divider:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  left: 7px;
+  width: 2px;
+  background: var(--bb-rule);
+}
+
+.divider > span {
+  grid-column: 2;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--bb-dim);
+}
+
+.divider[data-now] > span {
+  color: var(--bb-current-ink, var(--bb-accent));
+}
+
+/* The thread as dots, for a history that reads as a path. */
+.timeline[data-connector="dotted"] .entry:not(:last-child)::before,
+.timeline[data-connector="dotted"] .divider:not(:last-child)::before {
+  width: 0;
+  background: none;
+  border-left: 2px dotted var(--bb-dot);
+}
+
+/* Where an entry stands. A state names a form for the dot; the tone, when there is one, stays a colour. */
+.entry[data-state="upcoming"] .entryDot {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--bb-dot);
+}
+
+.entry[data-state="upcoming"] .entryTitle,
+.entry[data-state="gap"] .entryTitle {
+  color: var(--bb-dim);
+}
+
+.entry[data-state="upcoming"] .entryAmount {
+  font-weight: 500;
+  color: var(--bb-dim);
+}
+
+.entry[data-state="current"] .entryDot {
+  background: var(--bb-current, var(--bb-accent));
+  box-shadow: 0 0 0 4px var(--bb-current-wash, var(--bb-accent-wash));
+}
+
+.entry[data-state="current"] .entryTitle {
+  color: var(--bb-ink);
+  font-weight: 600;
+}
+
+.entry[data-state="undone"] .entryDot {
+  background: var(--bb-surface);
+  box-shadow: inset 0 0 0 2px var(--bb-ink);
+}
+
+.entry[data-state="gap"] .entryDot {
+  background: transparent;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--bb-dim);
+}
+
+.entry[data-state="done"]:not([data-tone]) .entryDot {
+  background: var(--bb-ink);
+}
+
+.entry[data-state="current"][data-turn="other"] .entryDot {
+  background: var(--bb-surface);
+  box-shadow:
+    inset 0 0 0 3px var(--bb-current, var(--bb-accent)),
+    0 0 0 4px var(--bb-current-wash, var(--bb-accent-wash));
+}
+
+.timeline[data-loading] .entry .entryDot {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--bb-rule);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .entry[data-state="current"][data-turn="self"] .entryDot {
+    animation: entryPulse 1600ms ease-in-out infinite;
+  }
+}
+
+@keyframes entryPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px var(--bb-current-wash, var(--bb-accent-wash));
+  }
+  50% {
+    box-shadow: 0 0 0 6px var(--bb-current-wash, var(--bb-accent-wash));
+  }
+}
+
+/* ── Photo strip ─────────────────────────────────────────────────────── */
+
+.photoStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A tile is a button that opens its photo: a hairline, radius 12, the photo cropped to fill it. */
+.photoTile {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  cursor: zoom-in;
+  background: var(--bb-chip);
+  border: 1px solid var(--bb-rule);
+  border-radius: 12px;
+}
+
+.photoTile:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+
+.photoLarge {
+  height: min(70vh, 560px);
+}
+
+/* ── Text link ───────────────────────────────────────────────────────── */
+
+/* A link inside a card's text: the accent colour links use, underlined on hover, an optional trailing arrow. */
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--bb-accent);
+  text-decoration: none;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.textLink:hover {
+  color: var(--bb-accent-hover);
+  text-decoration: underline;
+}
+
+.textLink:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.textLinkArrow {
+  flex: none;
+}
+
+/* ── Checklist ───────────────────────────────────────────────────────── */
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.checklistHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.checklistTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+.checklistCount {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--bb-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.checklistItems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklistItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+}
+
+.checklistItem + .checklistItem {
+  border-top: 1px solid var(--bb-rule);
+}
+
+.checklistMark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--bb-dot);
+  background: var(--bb-surface);
+  color: var(--bb-on-good);
+  box-sizing: border-box;
+}
+
+.checklistItem[data-state="done"] .checklistMark {
+  border-color: var(--bb-good);
+  background: var(--bb-good);
+}
+
+.checklistText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.checklistLabel {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--bb-ink);
+  overflow-wrap: anywhere;
+}
+
+.checklistItem[data-state="done"] .checklistLabel {
+  color: var(--bb-text);
+}
+
+.checklistHint {
+  margin: 1px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--bb-dim);
+  overflow-wrap: anywhere;
+}
+
+.checklistAction {
+  flex: none;
+}
+
+@media (max-width: 639px) {
+  .checklistItem[data-state="todo"] {
+    flex-wrap: wrap;
+  }
+
+  /* The fix sits under the words, in line with them and not under the mark. */
+  .checklistItem[data-state="todo"] .checklistAction {
+    flex-basis: 100%;
+    padding-left: 32px;
+  }
+}

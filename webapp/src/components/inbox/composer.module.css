@@ -1,0 +1,215 @@
+/* The composer: white, a hairline over it, pinned at the thread's foot by the column it sits in. */
+.composer {
+  position: relative;
+  flex: none;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--bb-rule);
+  background: var(--bb-surface);
+}
+
+.above {
+  display: flex;
+  gap: 8px;
+  padding: 0 0 8px 4px;
+}
+
+/* The reply strip: the answered message's sender and a line of it, a bar on its left edge. */
+.reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--bb-r-md);
+  background: var(--bb-surface-sunken);
+}
+.replyText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-left: 10px;
+  border-left: 3px solid var(--bb-accent);
+}
+.replyFrom {
+  color: var(--bb-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.replyLine {
+  overflow: hidden;
+  color: var(--bb-muted);
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 2px;
+}
+
+.tool {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  color: var(--bb-muted);
+}
+
+.tool[data-active] {
+  background: var(--bb-row-on);
+  color: var(--bb-ink);
+}
+
+.well {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The well: the grey field fill, radius 20 so one line reads as a pill and six lines as a soft box. */
+.input {
+  min-height: 40px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  border-radius: 20px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.send {
+  flex: none;
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 16px;
+  padding: 6px 4px 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.hint,
+.counter {
+  color: var(--bb-faint);
+}
+
+.counter {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.error {
+  color: var(--bb-bad);
+}
+
+/* What a picker shows over the composer: a menu-radius card that floats. */
+.popover {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 10;
+}
+
+.suggest {
+  display: flex;
+  flex-direction: column;
+  max-height: min(360px, 50vh);
+  border-radius: var(--bb-r-md);
+  background: var(--bb-surface);
+  box-shadow: var(--bb-shadow-pop);
+  overflow: hidden;
+}
+
+.suggestSearch {
+  flex: none;
+  padding: 8px 8px 4px;
+}
+
+.suggestList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.suggestRow {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--bb-r-ctl);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suggestRow[aria-selected="true"] {
+  background: var(--bb-row-on);
+}
+
+.suggestTitle {
+  color: var(--bb-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.suggestDetail {
+  overflow: hidden;
+  color: var(--bb-muted);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.suggestEmpty {
+  padding: 16px;
+  color: var(--bb-muted);
+  font-size: 13px;
+}
+
+.suggestFoot {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--bb-rule);
+}
+
+@media (max-width: 639px) {
+  .tool {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .suggestRow {
+    min-height: 48px;
+  }
+}
+
+.off {
+  color: var(--bb-muted);
+}

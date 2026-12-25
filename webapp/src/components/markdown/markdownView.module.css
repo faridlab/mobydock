@@ -1,0 +1,103 @@
+/* Markdown read on a screen: the app's own type at reading size, calm headings, indigo links. */
+
+.md {
+  color: var(--bb-ink);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.md > * + * {
+  margin-top: 0.6em;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md pre {
+  margin-block: 0;
+}
+
+.md h3,
+.md h4,
+.md h5 {
+  margin: 1em 0 0;
+  color: var(--bb-ink);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md h3 {
+  font-size: 17px;
+}
+.md h4 {
+  font-size: 15.5px;
+}
+.md h5 {
+  font-size: 14px;
+}
+
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+.md li + li {
+  margin-top: 0.2em;
+}
+
+.md a {
+  color: var(--bb-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md code {
+  font-family: var(--bb-mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--bb-surface-sunken);
+}
+.md pre {
+  padding: 10px 12px;
+  border-radius: var(--bb-r-ctl);
+  background: var(--bb-surface-sunken);
+  overflow-x: auto;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+}
+
+.md blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--bb-rule);
+  color: var(--bb-text);
+}
+
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--bb-rule);
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.md th,
+.md td {
+  padding: 6px 10px;
+  border: 1px solid var(--bb-rule);
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  background: var(--bb-surface-sunken);
+  font-weight: 600;
+}

@@ -1,0 +1,8 @@
+/* The small copy button beside a value. Under 640px it is a 40px target like every other. */
+
+@media (max-width: 639px) {
+  .copyIcon {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}

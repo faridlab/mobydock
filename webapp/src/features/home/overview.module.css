@@ -1,0 +1,604 @@
+/*
+ * An app's overview: tiles of what waits, small report cards, then the quick actions. Calm and tactile: radius 16
+ * cards on a hairline, no shadow; amber only where something waits, numbers in tabular figures.
+ */
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+/* The links to the app's full report pages, at the section head's far end; a phone puts them on their own line. */
+.reportPages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-left: auto;
+}
+
+.reportPage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-control, 8px);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.reportPage:hover {
+  background: var(--bb-surface-alt);
+  border-color: var(--bb-border-strong);
+}
+@media (max-width: 560px) {
+  .reportPages {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .reportPage {
+    min-height: 44px;
+  }
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+
+/* A short line after the heading: smaller, in the attention colour (`titleNote`). */
+.sectionNote {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bb-overview-note, var(--bb-warn));
+}
+.sectionNote::before {
+  content: "· ";
+}
+
+.allClear {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bb-muted);
+}
+
+/* ── Needs you ─────────────────────────────────────────────────────────── */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (max-width: 560px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  /* An odd count would leave one tile alone in the last row, half the width: it takes the whole row instead. */
+  .tiles > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 88px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+}
+
+.tileLink {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+a.tileLink:hover {
+  background: var(--bb-surface-alt);
+}
+a.tileLink:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+
+.tileHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--bb-text);
+}
+.tileHead svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--bb-muted);
+}
+.tileLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tileCount {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--bb-ink);
+}
+
+.tileNote {
+  font-size: 12px;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nothing waits: the tile keeps its place, quiet. */
+.tile[data-clear] .tileCount {
+  color: var(--bb-faint);
+}
+.tile[data-clear] .tileHead {
+  color: var(--bb-muted);
+}
+
+/* Something waits: amber, never red. */
+.tile[data-tone="attention"] {
+  border-color: var(--bb-warn-edge);
+  background: var(--bb-warn-wash);
+}
+.tile[data-tone="attention"] .tileCount,
+.tile[data-tone="attention"] .tileHead svg {
+  color: var(--bb-warn);
+}
+.tile[data-tone="attention"] a.tileLink:hover {
+  background: var(--bb-warn-wash-2);
+}
+
+/* A fault rather than work: red. */
+.tile[data-tone="danger"] {
+  border-color: var(--bb-bad-edge);
+  background: var(--bb-bad-wash);
+}
+.tile[data-tone="danger"] .tileCount,
+.tile[data-tone="danger"] .tileHead svg {
+  color: var(--bb-bad);
+}
+
+/* Its own count failed: said in the tile, the others go on. */
+.tile[data-state="error"] {
+  justify-content: space-between;
+  padding-bottom: 12px;
+}
+.tile[data-state="error"] .tileLink {
+  flex: none;
+  padding-bottom: 6px;
+}
+.tileError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+.retry {
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--bb-accent);
+  cursor: pointer;
+}
+@media (max-width: 560px) {
+  .retry {
+    min-height: 40px;
+  }
+}
+
+/* ── Reports ───────────────────────────────────────────────────────────── */
+
+.reports {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 1100px) {
+  .reports {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .reports {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-card);
+  background: var(--bb-surface);
+}
+.report[data-span="2"] {
+  grid-column: span 2;
+}
+.report[data-span="3"] {
+  grid-column: 1 / -1;
+}
+@media (max-width: 700px) {
+  .report[data-span] {
+    grid-column: auto;
+  }
+}
+
+.reportHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reportTitles {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.reportTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+.reportSub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+
+.reportActions {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.seeAll {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: -6px -4px 0 0;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bb-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.seeAll:hover {
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .seeAll {
+    min-height: 40px;
+    margin-top: -10px;
+  }
+}
+
+.reportBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bb-muted);
+}
+
+.reportError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--bb-muted);
+}
+
+/* A report's headline figure and its short list. */
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.figureValue {
+  /* Never broken across lines: a figure too long for its card is drawn smaller, by its length (--figure-chars;
+     170cqi a character leaves room for digits and their separators). */
+  font-size: clamp(13px, min(max(20px, 9cqi), 170cqi / var(--figure-chars, 1)), 28px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--bb-ink);
+}
+.figureCaption {
+  font-size: 13px;
+  color: var(--bb-text);
+  font-variant-numeric: tabular-nums;
+}
+.figureChange {
+  font-size: 12.5px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+a.listRow:hover {
+  background: var(--bb-surface-alt);
+}
+a.listRow:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}
+.listIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--bb-surface-alt);
+  color: var(--bb-muted);
+}
+.listText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.listLabel {
+  overflow: hidden;
+  font-size: 13.5px;
+  color: var(--bb-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listSub {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--bb-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listValue {
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--bb-text);
+}
+.listValue[data-tone="attention"] {
+  color: var(--bb-warn);
+}
+.listValue[data-tone="danger"] {
+  color: var(--bb-bad);
+}
+@media (max-width: 560px) {
+  .listRow {
+    min-height: 44px;
+  }
+  /* A phone gives a row's name two lines rather than cutting it to a word. */
+  .listLabel {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ── Quick actions ─────────────────────────────────────────────────────── */
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.action {
+  min-height: 40px;
+}
+@media (max-width: 560px) {
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .action {
+    min-height: 44px;
+  }
+}
+
+/* ── Period switch ─────────────────────────────────────────────────────── */
+
+.periods {
+  display: inline-flex;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bb-chip);
+}
+.period {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.period:hover {
+  color: var(--bb-ink);
+}
+.period[aria-pressed="true"] {
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  box-shadow: var(--bb-shadow-raise);
+}
+.period:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}
+@media (max-width: 560px) {
+  .period {
+    min-height: 40px;
+  }
+}
+
+/* ── The card look (`look="card"`): a white card, the icon in a soft square, count and label on one line ── */
+
+.tiles[data-look="card"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
+}
+.tile[data-look="card"] {
+  min-height: 0;
+  border-color: var(--bb-border);
+  background: var(--bb-surface);
+}
+.tile[data-look="card"] .tileLink {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
+}
+.tileWell {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--bb-overview-well, var(--bb-warn-wash));
+  color: var(--bb-overview-well-ink, var(--bb-warn));
+}
+.cardText {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.cardLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.cardLabel {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+  overflow-wrap: anywhere;
+}
+.tile[data-look="card"] .tileCount {
+  font-size: 26px;
+}
+.cardCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-overview-cta, var(--bb-accent));
+}
+
+/* A report's title with a small mark beside it (`badge`). */
+.reportTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.tiles[hidden] {
+  display: none;
+}

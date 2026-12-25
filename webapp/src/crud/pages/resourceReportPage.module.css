@@ -1,0 +1,106 @@
+/* A collection's report: figures in a row, a ranking beside the last periods, a link under them. */
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.centre {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.figureLabel {
+  color: var(--bb-muted);
+  font-size: 14px;
+}
+
+.figureValue {
+  color: var(--bb-ink);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 32px;
+}
+
+/* The note's pill: green when it reads well, red when it needs a look, plain otherwise. */
+.figureNote {
+  padding: 2px 8px;
+  border-radius: 100px;
+  background: var(--bb-surface-sunken);
+  color: var(--bb-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.figureNote[data-trend="up"] {
+  background: var(--bb-good-wash);
+  color: var(--bb-good);
+}
+
+.figureNote[data-trend="down"] {
+  background: var(--bb-bad-wash);
+  color: var(--bb-bad-strong);
+}
+
+.charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: start;
+  gap: 16px;
+}
+
+@media (max-width: 60em) {
+  .charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cardTitle {
+  margin: 0;
+  color: var(--bb-ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cardSub {
+  margin: -8px 0 0;
+  color: var(--bb-muted);
+  font-size: 12px;
+}
+
+.periods .cardSub:last-child {
+  margin-top: 0;
+}
+
+.columns {
+  height: 180px;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}

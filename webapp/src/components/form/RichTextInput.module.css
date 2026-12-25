@@ -1,0 +1,160 @@
+/**
+ * Notion-like editing surface: the page IS the editor.
+ *
+ * No frame, no toolbar, no input box — a bordered widget announces "form field"
+ * and puts a scrollbar around a paragraph, which is the opposite of writing. The
+ * chrome that remains is the chrome writing needs: a placeholder while empty, a
+ * caret, and block spacing that makes structure legible.
+ */
+.editor {
+  min-height: 120px;
+}
+
+.editor :global(.tiptap) {
+  outline: none;
+  color: var(--bb-text);
+  font-size: 14px;
+  /* Generous for reading, not for a form control — long-form text is what this
+     field holds. */
+  line-height: 1.65;
+}
+
+/* Placeholder — drawn on the first empty block only, so an empty document
+   invites a first line without labelling every blank paragraph below it. */
+.editor :global(.tiptap p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  color: var(--bb-faint);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Block rhythm. Margins collapse between siblings, so spacing is set once per
+   block rather than per pair. */
+.editor :global(.tiptap > * + *) {
+  margin-top: 0.6em;
+}
+
+.editor :global(.tiptap h1),
+.editor :global(.tiptap h2),
+.editor :global(.tiptap h3) {
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--bb-ink);
+  margin-top: 1.4em;
+  margin-bottom: 0.2em;
+}
+
+.editor :global(.tiptap h1) {
+  font-size: 24px;
+}
+.editor :global(.tiptap h2) {
+  font-size: 19px;
+}
+.editor :global(.tiptap h3) {
+  font-size: 16px;
+}
+
+/* The first block never gets a top margin — a heading opening the document
+   should sit where the cursor was, not a line and a half below it. */
+.editor :global(.tiptap > *:first-child) {
+  margin-top: 0;
+}
+
+.editor :global(.tiptap ul),
+.editor :global(.tiptap ol) {
+  padding-left: 1.4em;
+}
+
+.editor :global(.tiptap li p) {
+  margin: 0;
+}
+
+.editor :global(.tiptap blockquote) {
+  border-left: 2px solid var(--bb-rule);
+  padding-left: 0.9em;
+  color: var(--bb-dim);
+}
+
+.editor :global(.tiptap code) {
+  background: var(--bb-surface-sunken);
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+  font-family: var(--bb-mono);
+  font-size: 0.9em;
+}
+
+.editor :global(.tiptap pre) {
+  background: var(--bb-surface-sunken);
+  border-radius: 6px;
+  padding: 0.7em 0.9em;
+  overflow-x: auto;
+}
+
+.editor :global(.tiptap pre code) {
+  background: none;
+  padding: 0;
+}
+
+.editor :global(.tiptap hr) {
+  border: none;
+  border-top: 1px solid var(--bb-rule);
+  margin: 1.2em 0;
+}
+
+.editor :global(.tiptap a) {
+  color: var(--bb-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* With `toolbar` the field is framed, as a field with buttons over it is expected to be: the toolbar along its
+   top, the text below with room around it. */
+.editor[data-toolbar] {
+  border: 1px solid var(--bb-rule);
+  border-radius: var(--mantine-radius-md, 10px);
+  background: var(--bb-field, transparent);
+}
+
+.editor[data-toolbar][data-error] {
+  border-color: var(--mantine-color-error);
+}
+
+.editor[data-toolbar]:focus-within {
+  border-color: var(--bb-accent);
+}
+
+.editor[data-toolbar] :global(.tiptap) {
+  min-height: 120px;
+  padding: 10px 14px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--bb-rule);
+}
+
+.divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--bb-rule);
+}
+
+/* A picture in the text: never wider than the text, a hand over it to say it can be picked, a ring once picked. */
+.editor :global(.tiptap img) {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.editor :global(.tiptap img.ProseMirror-selectednode) {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}

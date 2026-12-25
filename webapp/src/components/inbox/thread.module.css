@@ -1,0 +1,610 @@
+/* A thread: the ground colour behind it, scrolling on its own, with the jump pill pinned over its foot. */
+.viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* A product may set its own thread ground (`--bb-thread-ground`), as it may the incoming bubble. */
+  background: var(--bb-thread-ground, var(--bb-ground));
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 16px 20px;
+}
+
+/* The quiet button that heads a thread holding only its latest page. */
+.earlier {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 8px;
+}
+
+.earlierButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--bb-r-pill);
+  background: transparent;
+  color: var(--bb-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.earlierButton:hover:not(:disabled) {
+  color: var(--bb-ink);
+  background: var(--bb-surface);
+}
+
+.earlierButton:disabled {
+  cursor: default;
+}
+
+.day {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0 8px;
+}
+
+.dayLabel {
+  padding: 2px 10px;
+  border-radius: var(--bb-r-pill);
+  background: var(--bb-surface);
+  box-shadow: 0 0 0 1px var(--bb-edge);
+  color: var(--bb-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.row {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.row[data-side="end"] {
+  justify-content: flex-end;
+}
+
+/* At most 72% of the thread, 16px corners with the one nearest the sender cut to 4px. A product sets the radius
+   (`--bb-r-bubble`) and the own bubble's fill and ink (`--bb-bubble-out`, `--bb-on-bubble-out`); each falls back
+   to what the kit always drew. */
+.bubble {
+  --bubble-r: var(--bb-r-bubble, 16px);
+  --bubble-tail: 4px;
+  position: relative;
+  max-width: min(72%, 560px);
+  padding: 8px 12px;
+  border-radius: var(--bubble-r) var(--bubble-r) var(--bubble-r) var(--bubble-tail);
+  background: var(--bb-bubble-in, var(--bb-surface));
+  box-shadow: 0 0 0 1px var(--bb-bubble-in-edge, var(--bb-edge));
+  color: var(--bb-ink);
+  font-size: 14px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bubble[data-side="end"] {
+  border-radius: var(--bubble-r) var(--bubble-r) var(--bubble-tail) var(--bubble-r);
+  background: var(--bb-bubble-out, var(--bb-ink));
+  box-shadow: none;
+  color: var(--bb-on-bubble-out, var(--bb-on-ink));
+}
+
+/* A run of bubbles from one sender (`position`): the gap closes, and only the last keeps the cut corner. */
+.row[data-position="first"] .bubble,
+.row[data-position="mid"] .bubble {
+  --bubble-tail: var(--bubble-r);
+}
+.row[data-position="mid"],
+.row[data-position="last"] {
+  margin-top: -2px;
+}
+.row[data-position="first"],
+.row[data-position="single"] {
+  margin-top: 4px;
+}
+
+.meta {
+  margin-top: 2px;
+  color: var(--bb-faint);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bubble[data-side="end"] .meta {
+  color: var(--bb-on-bubble-out-dim, var(--bb-on-ink-dim));
+}
+
+/* The time under the bubble (`metaOutside`), or a failed send's line: the row stacks, on the bubble's side. */
+.row[data-meta-outside],
+.row[data-delivery="failed"] {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.row[data-meta-outside][data-side="end"],
+.row[data-delivery="failed"][data-side="end"] {
+  align-items: flex-end;
+}
+.row[data-meta-outside] .bubble {
+  max-width: min(88%, 560px);
+}
+.meta[data-outside] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 6px;
+  color: var(--bb-faint);
+  font-size: 12px;
+}
+.meta svg {
+  flex: none;
+  vertical-align: -3px;
+}
+.seen {
+  color: var(--bb-accent);
+}
+
+/* A message on its way is dimmed; one that did not go keeps its text, with a red edge and a line to try again. */
+.row[data-delivery="sending"] .bubble {
+  opacity: 0.65;
+}
+.row[data-delivery="failed"] .bubble {
+  box-shadow: 0 0 0 1.5px var(--bb-bad);
+}
+.fail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+  color: var(--bb-bad);
+  font-size: 12px;
+  line-height: 16px;
+}
+.fail svg {
+  flex: none;
+}
+.retry {
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--bb-r-sm);
+  background: transparent;
+  color: var(--bb-bad);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.retry:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+
+/* The message a bubble answers: a quiet inset on the bubble, in the bubble's own ink. */
+.quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 0;
+  border-left: 3px solid color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: var(--bb-r-sm);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+button.quote {
+  cursor: pointer;
+}
+button.quote:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+.quoteFrom {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.quoteText {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  opacity: 0.78;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote[data-deleted] .quoteText {
+  font-style: italic;
+}
+
+.notice {
+  align-self: center;
+  max-width: 88%;
+  margin: 8px 0;
+  color: var(--bb-muted);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* An event with a tone is a small pill in that tone's wash and ink; an icon leads either form. */
+.notice[data-icon] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.notice[data-tone] {
+  padding: 2px 10px;
+  border-radius: var(--bb-r-pill);
+  background: var(--tone-bg);
+  color: var(--tone-fg);
+}
+.noticeIcon {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Typing: three dots in the other party's bubble. */
+.typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 13px 14px;
+  border-radius: var(--bb-r-bubble, 16px) var(--bb-r-bubble, 16px) var(--bb-r-bubble, 16px) 4px;
+  background: var(--bb-bubble-in, var(--bb-surface));
+  box-shadow: 0 0 0 1px var(--bb-bubble-in-edge, var(--bb-edge));
+}
+.typing i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bb-muted);
+  animation: typingDot 1.2s infinite both;
+}
+.typing i:nth-of-type(2) {
+  animation-delay: 0.15s;
+}
+.typing i:nth-of-type(3) {
+  animation-delay: 0.3s;
+}
+@keyframes typingDot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing i {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+/* A staff note: written for the team, never sent. Dashed edge in the note colours (`--bb-note-*`, which fall
+   back to the warning wash), full width, so it cannot pass for a bubble. */
+.note {
+  align-self: stretch;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1.5px dashed var(--bb-note-edge, var(--bb-warn-edge));
+  border-radius: var(--bb-r-md);
+  background: var(--bb-note-fill, var(--bb-warn-wash));
+  color: var(--bb-note-ink, var(--bb-ink));
+  font-size: 14px;
+  line-height: 20px;
+}
+/* The head wraps as a whole on a narrow thread: the label stays on one line, and the author and time drop to their
+   own line rather than squeeze the label into two or cut the hint. */
+.noteHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  margin-bottom: 2px;
+  color: var(--bb-note-label, var(--bb-warn));
+  font-size: 12px;
+  line-height: 16px;
+}
+.noteHead svg {
+  flex: none;
+}
+.noteLabel {
+  flex: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Sized by its own words, so the author wraps before the hint is cut; it is cut only when it alone is wider than
+   the line. */
+.noteHint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.noteBy {
+  margin-left: auto;
+  padding-left: 8px;
+  white-space: nowrap;
+}
+.noteBody {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* "Someone else is answering": a one-line strip. In a thread's `banner` slot it stands over the head and does not
+   scroll with the messages. */
+.banner {
+  flex: none;
+}
+.collision {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--bb-warn-edge);
+  background: var(--bb-warn-wash);
+  color: var(--bb-warn);
+  font-size: 13px;
+  line-height: 18px;
+}
+.collisionDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bb-warn);
+}
+.collisionText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.collisionAction {
+  flex: none;
+  margin-left: auto;
+}
+
+.jump {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bb-surface);
+  box-shadow: var(--bb-shadow-pop);
+  color: var(--bb-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jump:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+
+/* A message with a menu (`menu`): the frame around the row, the "⋯" button beside the bubble that shows on hover
+   and keyboard focus (never on a device that cannot hover), the reactions under the text, and the menu itself. */
+.frame {
+  display: flow-root;
+}
+
+.more {
+  position: absolute;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--bb-r-pill);
+  background: transparent;
+  color: var(--bb-muted);
+  font-size: 14px;
+  line-height: 1;
+  white-space: normal;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.bubble[data-side="start"] .more {
+  left: calc(100% + 4px);
+}
+
+.bubble[data-side="end"] .more {
+  right: calc(100% + 4px);
+}
+
+.frame:hover .more,
+.more:focus-visible,
+.more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.more:hover {
+  background: var(--bb-row-hover, var(--bb-surface-alt));
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}
+
+@media (hover: none) {
+  .more {
+    display: none;
+  }
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* A pill takes the bubble's own ink, so it reads on the other side's bubble and on one's own. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--bb-r-pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.pill:disabled {
+  cursor: default;
+}
+
+.pill[aria-pressed="true"] {
+  opacity: 1;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.pill:focus-visible,
+.menuReaction:focus-visible,
+.menuItem:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}
+
+.pillGlyph {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  max-width: 300px;
+}
+
+.menuPreview {
+  padding: 2px 4px 6px;
+  font-size: 12px;
+  color: var(--bb-muted);
+  overflow-wrap: anywhere;
+}
+
+.menuReactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 0 6px;
+  border-bottom: 1px solid var(--bb-rule);
+}
+
+.menuReaction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--bb-r-pill);
+  background: transparent;
+  color: var(--bb-ink);
+  cursor: pointer;
+}
+
+.menuReaction:hover {
+  background: var(--bb-row-hover, var(--bb-surface-alt));
+}
+
+.menuReaction[aria-pressed="true"] {
+  background: var(--bb-surface-alt);
+  box-shadow: inset 0 0 0 1.5px var(--bb-ink);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--bb-r-sm);
+  background: transparent;
+  color: var(--bb-ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover:not(:disabled),
+.menuItem:focus-visible {
+  background: var(--bb-row-hover, var(--bb-surface-alt));
+}
+
+.menuItem[data-danger] {
+  color: var(--bb-bad);
+}
+
+.menuItem:disabled {
+  color: var(--bb-faint);
+  cursor: default;
+}
+
+.menuItemIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}

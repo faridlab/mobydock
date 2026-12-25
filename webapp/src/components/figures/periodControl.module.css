@@ -1,0 +1,59 @@
+/* The period switch and, beside it, the stepper that names the span on screen. */
+.root {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.stepper {
+  min-width: 0;
+}
+
+/* The span on screen as a button that opens the period's calendar. */
+.span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-control, 8px);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  min-width: 0;
+}
+.span:hover {
+  border-color: var(--bb-border-strong);
+  background: var(--bb-surface-alt);
+}
+.span:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}
+
+.spanText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On a phone the switch and the stepper each take a row, and the span button takes what the arrows leave. */
+@media (max-width: 560px) {
+  .root {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .stepper {
+    width: 100%;
+  }
+  .span {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+  }
+}

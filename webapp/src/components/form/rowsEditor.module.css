@@ -1,0 +1,188 @@
+/*
+ * Rows of fields on one grid: the columns are tracks, the remove button is the last track, so every field in a
+ * column lines up whatever its neighbours hold. Under 440px of room (a phone, a squeezed pane) the header drops
+ * and each row becomes a small bordered block of its fields, with their labels shown.
+ */
+
+.root {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.header,
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  column-gap: 8px;
+  align-items: start;
+}
+
+/* Read-only: no remove track, the fields take the whole row. */
+.root[data-read-only] .header,
+.root[data-read-only] .row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cells {
+  display: grid;
+  grid-template-columns: var(--cols);
+  column-gap: 8px;
+  row-gap: 10px;
+  min-width: 0;
+}
+
+.headLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-ink-2);
+}
+
+/* A field's own label is read by assistive tech and shown only where there is no header over it. */
+.cellLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.removeSlot {
+  display: grid;
+  place-items: center;
+  height: 36px;
+}
+
+.cell {
+  min-width: 0;
+}
+
+.none {
+  margin: 0;
+  font-size: 13px;
+  color: var(--bb-dim);
+}
+
+.add {
+  align-self: flex-start;
+}
+
+@container (max-width: 440px) {
+  .header {
+    display: none;
+  }
+
+  /* A half column shares a line with the next half column; any other column takes the whole line. */
+  .cells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cells > * {
+    grid-column: 1 / -1;
+  }
+
+  .cells > [data-half] {
+    grid-column: auto;
+  }
+
+  .cellLabel {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0 0 4px;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  /*
+   * Each row is an item of its own: a small bordered block. The fields take its whole width, and the remove button
+   * sits in the block's top right corner, on the line of the first field's label, so no strip is left beside them.
+   */
+  .row {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 12px 12px;
+    border: 1px solid var(--bb-border);
+    border-radius: 12px;
+  }
+
+  .removeSlot {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    height: 40px;
+  }
+
+  /* The first field's label leaves room for the button beside it; its field keeps the whole width. */
+  .cells > :first-child:not([data-half]) .cellLabel {
+    max-width: calc(100% - 36px);
+  }
+}
+
+/* Rows of many fields stack sooner. */
+@container (max-width: 680px) {
+  .root[data-stack="wide"] .header {
+    display: none;
+  }
+
+  /* A half column shares a line with the next half column; any other column takes the whole line. */
+  .root[data-stack="wide"] .cells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .root[data-stack="wide"] .cells > * {
+    grid-column: 1 / -1;
+  }
+
+  .root[data-stack="wide"] .cells > [data-half] {
+    grid-column: auto;
+  }
+
+  .root[data-stack="wide"] .cellLabel {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0 0 4px;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  /*
+   * Each row is an item of its own: a small bordered block. The fields take its whole width, and the remove button
+   * sits in the block's top right corner, on the line of the first field's label, so no strip is left beside them.
+   */
+  .root[data-stack="wide"] .row {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 12px 12px;
+    border: 1px solid var(--bb-border);
+    border-radius: 12px;
+  }
+
+  .root[data-stack="wide"] .removeSlot {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    height: 40px;
+  }
+
+  /* The first field's label leaves room for the button beside it; its field keeps the whole width. */
+  .root[data-stack="wide"] .cells > :first-child:not([data-half]) .cellLabel {
+    max-width: calc(100% - 36px);
+  }
+}
+
+@media (max-width: 639px) {
+  .add {
+    min-height: 40px;
+  }
+}

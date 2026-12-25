@@ -1,0 +1,203 @@
+{
+  "_about": "Test vectors for writing and reading rupiah held as integer minor units (100 to the rupiah), in Indonesian. Every money formatter that writes rupiah for the same people runs this file unchanged, so two formatters stay equal by test, not by copying code. Data only. The written text is exact: a no-break space (U+00A0) between \"Rp\" and the digits, and the true minus (U+2212) before \"Rp\" on a negative amount. Change a vector here and in every kit's copy in one step; each copy is byte-equal.",
+  "format": {
+    "_about": "minor: the amount in minor units. text: the amount as written.",
+    "cases": [
+      {
+        "name": "zero",
+        "minor": 0,
+        "text": "Rp\u00a00"
+      },
+      {
+        "name": "one hundredth",
+        "minor": 1,
+        "text": "Rp\u00a00,01"
+      },
+      {
+        "name": "under one rupiah",
+        "minor": 99,
+        "text": "Rp\u00a00,99"
+      },
+      {
+        "name": "one rupiah",
+        "minor": 100,
+        "text": "Rp\u00a01"
+      },
+      {
+        "name": "under a thousand, no grouping",
+        "minor": 99900,
+        "text": "Rp\u00a0999"
+      },
+      {
+        "name": "a thousand groups with a dot",
+        "minor": 100000,
+        "text": "Rp\u00a01.000"
+      },
+      {
+        "name": "a whole amount has no decimals",
+        "minor": 2500000,
+        "text": "Rp\u00a025.000"
+      },
+      {
+        "name": "millions group every three digits",
+        "minor": 125000000,
+        "text": "Rp\u00a01.250.000"
+      },
+      {
+        "name": "hundredths are written in full, never rounded away",
+        "minor": 19600050,
+        "text": "Rp\u00a0196.000,50"
+      },
+      {
+        "name": "both digits of the hundredths are kept",
+        "minor": 1205,
+        "text": "Rp\u00a012,05"
+      },
+      {
+        "name": "a trailing zero in the hundredths is kept",
+        "minor": 1250,
+        "text": "Rp\u00a012,50"
+      },
+      {
+        "name": "a negative amount puts the sign before the symbol",
+        "minor": -2500000,
+        "text": "\u2212Rp\u00a025.000"
+      },
+      {
+        "name": "a negative amount with hundredths",
+        "minor": -1250,
+        "text": "\u2212Rp\u00a012,50"
+      },
+      {
+        "name": "a large amount",
+        "minor": 99999999999999,
+        "text": "Rp\u00a0999.999.999.999,99"
+      },
+      {
+        "name": "the largest safe integer",
+        "minor": 9007199254740991,
+        "text": "Rp\u00a090.071.992.547.409,91"
+      },
+      {
+        "name": "the smallest safe integer",
+        "minor": -9007199254740991,
+        "text": "\u2212Rp\u00a090.071.992.547.409,91"
+      }
+    ]
+  },
+  "notAnAmount": {
+    "_about": "Values that are not a safe integer of minor units. A formatter never throws on them and never writes digits: it writes \"Rp\", the no-break space and a dash. value is a number, or \"NaN\", \"Infinity\" or \"-Infinity\" as text (JSON has no such numbers).",
+    "cases": [
+      {
+        "name": "a fraction of a minor unit",
+        "value": 1.5,
+        "text": "Rp\u00a0\u2013"
+      },
+      {
+        "name": "not a number",
+        "value": "NaN",
+        "text": "Rp\u00a0\u2013"
+      },
+      {
+        "name": "infinity",
+        "value": "Infinity",
+        "text": "Rp\u00a0\u2013"
+      },
+      {
+        "name": "minus infinity",
+        "value": "-Infinity",
+        "text": "Rp\u00a0\u2013"
+      },
+      {
+        "name": "past the largest safe integer",
+        "value": 9007199254740992,
+        "text": "Rp\u00a0\u2013"
+      }
+    ]
+  },
+  "read": {
+    "_about": "What a person typed in a rupiah field, read as minor units, or null when it is not a whole, positive amount. Zero is read as 0; whether a form accepts zero is the form's own rule. A decimal, a sign and anything that is not a grouped amount is refused, never guessed at.",
+    "cases": [
+      {
+        "name": "digits only",
+        "text": "265000",
+        "minor": 26500000
+      },
+      {
+        "name": "grouped with dots",
+        "text": "265.000",
+        "minor": 26500000
+      },
+      {
+        "name": "with the symbol and a space",
+        "text": "Rp 265.000",
+        "minor": 26500000
+      },
+      {
+        "name": "with the symbol and no space",
+        "text": "Rp265.000",
+        "minor": 26500000
+      },
+      {
+        "name": "grouped with spaces",
+        "text": "Rp 265 000",
+        "minor": 26500000
+      },
+      {
+        "name": "spaces around",
+        "text": "  265.000  ",
+        "minor": 26500000
+      },
+      {
+        "name": "millions",
+        "text": "1.000.000",
+        "minor": 100000000
+      },
+      {
+        "name": "zero",
+        "text": "0",
+        "minor": 0
+      },
+      {
+        "name": "a decimal comma",
+        "text": "12,50",
+        "minor": null
+      },
+      {
+        "name": "a dot that does not group three digits",
+        "text": "12.5",
+        "minor": null
+      },
+      {
+        "name": "a comma used as a grouping mark",
+        "text": "1,000",
+        "minor": null
+      },
+      {
+        "name": "a minus sign",
+        "text": "-5000",
+        "minor": null
+      },
+      {
+        "name": "the symbol alone",
+        "text": "Rp",
+        "minor": null
+      },
+      {
+        "name": "nothing",
+        "text": "",
+        "minor": null
+      },
+      {
+        "name": "words",
+        "text": "abc",
+        "minor": null
+      },
+      {
+        "name": "past the largest safe integer",
+        "text": "99999999999999999999",
+        "minor": null
+      }
+    ]
+  }
+}

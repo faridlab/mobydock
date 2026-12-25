@@ -1,0 +1,53 @@
+/* A record's photos: square tiles in a row, the first marked as the main one, each with its cross in the corner
+   on a soft round backing so it reads over any photo. */
+
+.root {
+  min-width: 0;
+}
+
+.handle {
+  cursor: grab;
+  border-radius: 12px;
+}
+.handle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--bb-accent-wash);
+}
+
+.tile {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--bb-border);
+  background: var(--bb-field);
+}
+
+/* The photo itself is the button that opens it large. */
+.view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.view:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 3px var(--bb-accent-wash);
+}
+
+.primary {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+}
+
+.remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+.remove :global([data-remove]) {
+  background: color-mix(in srgb, var(--bb-surface) 85%, transparent);
+}

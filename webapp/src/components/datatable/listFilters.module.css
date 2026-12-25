@@ -1,0 +1,84 @@
+/* A filter button keeps to one line however long its value runs. */
+.button {
+  max-width: 260px;
+}
+/* A filter or the sort drawn as a select box (`ListLook.controls: "selects"`): a field's border, its words at
+   field size, the chevron at the far end. */
+.select {
+  width: 200px;
+  max-width: 100%;
+  border-color: var(--bb-border);
+  text-transform: none;
+  padding-inline: 12px;
+}
+.buttonText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A filter in force: its name and value, and its own ✕. */
+.chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  max-width: 100%;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--bb-border);
+  border-radius: 999px;
+  background: var(--bb-surface);
+  font-size: 12.5px;
+  color: var(--bb-ink);
+}
+.chipText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chipX {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--bb-dim);
+  cursor: pointer;
+}
+.chipX:hover {
+  background: var(--bb-chip);
+  color: var(--bb-ink);
+}
+.results {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The phone sheet itself is the shared `BottomSheet`; its rows are the list's own. */
+.sheetRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--bb-rule);
+  font-size: 14px;
+  color: var(--bb-text);
+}
+.sheetRow[data-on] {
+  color: var(--bb-ink);
+  font-weight: 600;
+}
+.phoneButton {
+  flex: 1 1 0;
+  min-width: 0;
+}

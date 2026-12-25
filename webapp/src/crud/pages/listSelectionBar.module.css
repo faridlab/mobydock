@@ -1,0 +1,34 @@
+/* The bar's controls keep their own width; on a screen too narrow for all of them the bar scrolls sideways
+   rather than cutting each button's words short. */
+.row > * {
+  flex: none;
+}
+
+/* The bar floats over the rows with the floating depth toasts use. Each time it appears it glows once in the
+   primary colour and fades to that shadow, so the eye catches it at the screen's foot; it never pulses again
+   while it stays up. */
+.bar {
+  box-shadow: var(--bb-shadow-float);
+  animation: appear-glow 900ms ease-out 1;
+}
+
+@keyframes appear-glow {
+  0% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--bb-primary-fill) 35%, transparent),
+      0 0 28px 6px color-mix(in srgb, var(--bb-primary-fill) 30%, transparent),
+      var(--bb-shadow-float);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--bb-primary-fill) 0%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--bb-primary-fill) 0%, transparent),
+      var(--bb-shadow-float);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+  }
+}

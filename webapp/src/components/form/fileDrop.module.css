@@ -1,0 +1,111 @@
+/* A file well: the same soft, dashed well as the image drop area, holding one chosen file until the form is sent. */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+
+.description {
+  font-size: 12px;
+  color: var(--bb-dim);
+  margin-bottom: 4px;
+}
+
+.zone {
+  border: 1.5px dashed var(--bb-border-strong);
+  border-radius: 14px;
+  background: var(--bb-field);
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+.zone:hover {
+  background: var(--bb-field-hover);
+}
+.zone:focus-visible {
+  outline: none;
+  border-color: var(--bb-accent);
+  box-shadow: 0 0 0 3px var(--bb-accent-wash);
+}
+.zone:global(.mantine-Dropzone-root)[data-accept] {
+  border-color: var(--bb-accent);
+  background: var(--bb-accent-wash);
+}
+.zone[data-error] {
+  border-color: var(--bb-bad);
+}
+.zone[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.inner {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.icon {
+  color: var(--bb-dim);
+  flex: none;
+}
+
+.prompt {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+}
+
+.limit {
+  font-size: 12px;
+  color: var(--bb-faint);
+}
+
+.chosen {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--bb-rule);
+  border-radius: 14px;
+  background: var(--bb-surface);
+}
+
+.chosenText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.size {
+  font-size: 12px;
+  color: var(--bb-dim);
+}
+
+.error {
+  font-size: 12px;
+  color: var(--bb-bad);
+}

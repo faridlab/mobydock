@@ -1,0 +1,29 @@
+/* The one remove control: a bare cross, quiet until pointed at, in a 40px round tap target. */
+.remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--bb-dim);
+  cursor: pointer;
+}
+
+.remove:hover:not(:disabled) {
+  background: var(--bb-field);
+  color: var(--bb-ink);
+}
+
+.remove:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.remove:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 1px;
+}

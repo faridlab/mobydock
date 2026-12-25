@@ -1,0 +1,62 @@
+/* The record drawer (`setPanelLook({ chrome: "drawer" })`): a header naming the record, its sections, its moves. */
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.drawerHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--bb-border);
+  flex: none;
+}
+.drawerTitles {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.drawerEyebrow {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--bb-muted);
+}
+.drawerTitle {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 28px;
+  color: var(--bb-ink);
+  overflow-wrap: break-word;
+}
+.drawerByline {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--bb-muted);
+}
+.drawerTools {
+  flex: none;
+}
+.drawerBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.drawerFoot {
+  display: flex;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--bb-border);
+  background: var(--bb-surface);
+  flex: none;
+}
+.drawerFoot:empty {
+  display: none;
+}

@@ -1,0 +1,288 @@
+/* A record action's dialog: what is done to which record, the figures it rests
+   on, what it does or what came of it, and the move, named. */
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--bb-rule);
+}
+/* A forward or neutral move asks calmly: the mark and the consequence line are neutral, never a warning. */
+.headMark {
+  --tint: var(--bb-veil);
+  --ink: var(--bb-muted);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--ink);
+}
+.headMark[data-tone="bad"] {
+  --tint: var(--bb-bad-wash);
+  --ink: var(--bb-bad);
+}
+.headMark[data-tone="good"] {
+  --tint: var(--bb-good-wash);
+  --ink: var(--bb-good);
+}
+.headText {
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+.subtitle {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 18px;
+}
+.record {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.initials {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--bb-chip);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bb-text);
+}
+.recordText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.recordText b {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recordText span {
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.facts[data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.facts[data-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bb-surface-alt);
+}
+.fact span {
+  font-size: 11.5px;
+  color: var(--bb-muted);
+}
+.fact b {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-ink);
+  /* A full rupiah figure is long; it wraps at its separators rather than being cut. */
+  overflow-wrap: anywhere;
+}
+.fact b[data-tone="bad"] {
+  color: var(--bb-bad);
+}
+.fact b[data-tone="warn"] {
+  color: var(--bb-warn);
+}
+.fact b[data-tone="good"] {
+  color: var(--bb-good);
+}
+
+.callout {
+  --tint: var(--bb-veil);
+  --ink: var(--bb-muted);
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--tint);
+}
+.callout > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink);
+}
+.callout[data-tone="bad"] {
+  --tint: var(--bb-bad-wash);
+  --ink: var(--bb-bad);
+}
+.callout[data-tone="good"] {
+  --tint: var(--bb-good-wash);
+  --ink: var(--bb-good);
+}
+.callout b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bb-ink);
+}
+.callout p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--bb-text);
+}
+.hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+.problem {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--bb-bad);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--bb-rule);
+  background: var(--bb-surface-alt);
+  border-radius: 0 0 var(--bb-r-card) var(--bb-r-card);
+}
+
+/* A screen's own confirm whose body is the brief: the same column and gaps. */
+.briefBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+/* ── The plain look (`setActionLook({ dialog: "plain" })`) ───────────────────── */
+
+/* The small confirm: a round mark beside the question and what it does, the buttons under them on the right. */
+.plain {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+}
+.plainRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.well {
+  --tint: var(--bb-accent-wash);
+  --ink: var(--bb-accent);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--ink);
+}
+.well[data-tone="good"] {
+  --tint: var(--bb-good-wash);
+  --ink: var(--bb-good);
+}
+.well[data-tone="warn"] {
+  --tint: var(--bb-warn-wash);
+  --ink: var(--bb-warn);
+}
+.well[data-tone="bad"] {
+  --tint: var(--bb-bad-wash);
+  --ink: var(--bb-bad);
+}
+.plainText {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.plainTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--bb-ink);
+  overflow-wrap: anywhere;
+}
+.plainBody {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--bb-muted);
+}
+.plainButtons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* With fields: the question as the header with its close button, the buttons in a footer on the right. */
+.plainHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--bb-rule);
+}
+.plainFoot {
+  display: flex;
+  /* Long labels take their own line on a phone instead of being cut. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--bb-rule);
+}

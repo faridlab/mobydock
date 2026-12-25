@@ -1,0 +1,169 @@
+/* The list pane of an inbox: its title and search, its tabs, and one row per conversation. */
+
+.listHead {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 16px 8px;
+}
+
+.listTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--bb-ink);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 28px;
+}
+
+.listAside {
+  color: var(--bb-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.listTabs {
+  flex: none;
+  padding: 0 16px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 68px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--bb-r-ctl);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--bb-row-hover);
+}
+
+.row[aria-selected="true"] {
+  background: var(--bb-row-on);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: -2px;
+}
+
+.rowText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rowTop,
+.rowBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rowName {
+  overflow: hidden;
+  color: var(--bb-ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* What goes before the name (a pin) sits on the name's line, so a long name still ends in an ellipsis. */
+.rowNameLead {
+  display: inline-flex;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.rowTime {
+  flex: none;
+  color: var(--bb-faint);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowMeta {
+  color: var(--bb-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.rowPreview {
+  overflow: hidden;
+  color: var(--bb-muted);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rowLead {
+  color: var(--bb-faint);
+}
+
+.row[data-unread] .rowName {
+  font-weight: 650;
+}
+
+.row[data-unread] .rowTime {
+  color: var(--bb-ink);
+  font-weight: 600;
+}
+
+.row[data-unread] .rowPreview {
+  color: var(--bb-ink-2);
+}
+
+/* Unread messages: the attention pill the list tabs use, near-black. A product recolours it with
+   --bb-conversation-unread-bg and --bb-conversation-unread-fg. */
+.unread {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bb-conversation-unread-bg, var(--bb-ink));
+  color: var(--bb-conversation-unread-fg, var(--bb-surface));
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.more {
+  align-self: center;
+  margin: 8px 0;
+}
+
+/* On a phone a row is taller, for a thumb. */
+@media (max-width: 639px) {
+  .row {
+    min-height: 72px;
+  }
+}

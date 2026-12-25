@@ -1,0 +1,101 @@
+/* The search palette: quiet section headings, roomy rows, a key footer. */
+/* Doubled so it outranks Mantine's own heading rule, which sets uppercase. */
+.group.group::before {
+  text-transform: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--bb-dim);
+}
+
+.action {
+  min-height: 38px;
+  border-radius: var(--bb-r-sm);
+  font-size: 14px;
+}
+
+/* The entry chosen with the keys reads like the sidebar's selected row: a soft grey, never a dark block. */
+.action[data-selected] {
+  background: var(--bb-row-on);
+  color: var(--bb-ink);
+}
+
+.description {
+  color: var(--bb-dim);
+}
+
+/* A locked screen: listed, its name muted; the lock stands at the end of the row. */
+.action[data-locked] {
+  color: var(--bb-muted);
+}
+
+/* Mantine's own selected rule colours a row's parts for its dark block; these keep them readable on grey. */
+.action.action[data-selected] .description.description {
+  color: var(--bb-dim);
+  opacity: 1;
+}
+
+.section {
+  color: var(--bb-text);
+}
+
+.action.action[data-selected] .section.section {
+  color: var(--bb-ink);
+  opacity: 1;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--bb-edge);
+  font-size: 12px;
+  color: var(--bb-dim);
+}
+
+.footerEnd {
+  margin-left: auto;
+}
+
+/* The key hints name keys a touch screen does not have. */
+@media (hover: none) {
+  .footer {
+    display: none;
+  }
+}
+
+/* The search as a field-shaped button: a sidebar's row of its own, opening the palette. */
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-sm);
+  background: var(--bb-header-search-bg);
+  color: var(--bb-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.searchBox:hover {
+  border-color: var(--bb-border-hover);
+  color: var(--bb-text);
+}
+
+.searchBoxText {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchBoxKeys {
+  display: inline-flex;
+  gap: 3px;
+}

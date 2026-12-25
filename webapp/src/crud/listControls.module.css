@@ -1,0 +1,233 @@
+/* The filter popover: a facet's title, then its values as tick rows with counts. */
+.facetTitle {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--bb-dim);
+  margin-bottom: 6px;
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--bb-text);
+}
+.option:hover {
+  background: var(--bb-chip);
+}
+.option[data-on] {
+  background: var(--bb-surface-sunken, var(--bb-chip));
+}
+.optionLabel {
+  flex: 1;
+  min-width: 0;
+}
+.count {
+  font-size: 12px;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  font-size: 12px;
+  color: var(--bb-muted);
+}
+.foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--bb-rule);
+  background: var(--bb-surface-alt);
+}
+
+/* A filter in force: the field in grey, its values in ink, and its own ✕. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--bb-border);
+  border-radius: 7px;
+  background: var(--bb-surface);
+  font-size: 12.5px;
+  color: var(--bb-ink);
+}
+.chipField {
+  color: var(--bb-muted);
+}
+.chipIs {
+  color: var(--bb-dim);
+}
+.chipValue {
+  font-weight: 500;
+}
+.addFilter {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px dashed var(--bb-border-hover);
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  cursor: pointer;
+}
+.addFilter:hover {
+  color: var(--bb-ink);
+  border-color: var(--bb-ink);
+}
+.chipX {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--bb-muted);
+  cursor: pointer;
+}
+.chipX:hover {
+  background: var(--bb-chip);
+  color: var(--bb-ink);
+}
+
+/* A group's heading row in a grouped list: the heading, and for a group too
+   large to read in place, the way to open it as its own list. */
+.groupHeadRow {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--bb-rule);
+  border-bottom: 1px solid var(--bb-rule-faint);
+  background: var(--bb-surface);
+}
+.groupOpen {
+  flex: none;
+  margin-right: 12px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+  cursor: pointer;
+}
+.groupOpen:hover {
+  color: var(--bb-ink);
+}
+.groupOpen:hover {
+  background: var(--bb-chip);
+}
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 16px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bb-ink);
+  text-align: left;
+}
+.groupHead:hover {
+  background: var(--bb-chip);
+}
+.groupChevron {
+  color: var(--bb-muted);
+  transition: transform 120ms ease;
+}
+.groupHead[data-open] .groupChevron {
+  transform: rotate(90deg);
+}
+.groupCount {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bb-chip);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--bb-muted);
+  font-variant-numeric: tabular-nums;
+}
+.groupMore {
+  display: block;
+  width: 100%;
+  padding: 9px 16px 11px 40px;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bb-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.groupMore:hover {
+  color: var(--bb-ink);
+}
+
+/* The Display popover: layout tiles, then one setting per row, then the
+   columns as chips that are on or off. */
+.layouts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 6px;
+}
+.layout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border: 1px solid var(--bb-border);
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: var(--bb-muted);
+}
+.layout:hover {
+  background: var(--bb-surface-alt);
+}
+.layout[data-on] {
+  border-color: var(--bb-ink);
+  color: var(--bb-ink);
+  background: var(--bb-surface-alt);
+}
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settingLabel {
+  font-size: 13px;
+  color: var(--bb-text);
+}
+.props {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--bb-rule);
+}
+.propChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prop {
+  padding: 3px 10px;
+  border: 1px solid var(--bb-border);
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--bb-faint);
+}
+.prop[data-on] {
+  color: var(--bb-ink);
+  background: var(--bb-surface-alt);
+}
+
+/* A resource's note after the list's count (`countNote`): set off by a middle dot, and only when it says something. */
+.countNote:not(:empty)::before {
+  content: " · ";
+}

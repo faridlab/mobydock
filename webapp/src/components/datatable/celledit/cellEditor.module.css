@@ -1,0 +1,126 @@
+/* The field a list cell turns into while it is being edited: the same soft well as every form field, smaller,
+   with a 2px indigo ring on focus. Indigo is the focus colour only; nothing else here uses it. */
+
+.frame {
+  position: relative;
+  min-width: 0;
+}
+
+/* The value the cell showed, kept in the layout (hidden) so the column never changes width under the editor. */
+.footprint {
+  visibility: hidden;
+}
+
+/* The editor floats over the footprint. Where it sits on the cell (centred, so a kind that needs more room than a
+   narrow column has grows evenly to both sides and covers only the gutter of the cells beside it, never their
+   values) is set in the frame, with its minimum width. */
+.float {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+}
+
+.frame .cellInput {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 10px;
+  border-color: transparent;
+  background-color: var(--bb-field);
+  font-size: 13px;
+  box-shadow: var(--bb-shadow-pop);
+}
+
+/* A value in a cell reads on one line, whatever the picker's own field would wrap to. */
+.frame button.cellInput {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.frame textarea.cellInput {
+  height: auto;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.frame .cellInput:is(:focus, :focus-within) {
+  border-color: transparent;
+  background-color: var(--bb-surface);
+  box-shadow: 0 0 0 2px var(--bb-accent);
+}
+
+.frame .cellInput[data-error],
+.frame .cellInput[data-error]:is(:focus, :focus-within) {
+  border-color: transparent;
+  background-color: var(--bb-surface);
+  box-shadow: 0 0 0 2px var(--bb-bad);
+}
+
+/* What a save was refused for, under the field, never in a toast. */
+.error {
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bb-surface);
+  box-shadow: var(--bb-shadow-pop);
+  color: var(--bb-bad);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  width: max-content;
+  max-width: 280px;
+}
+
+/* In the phone's edit sheet: a labelled row with a control a thumb can hit (44px). */
+.sheetField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sheetLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bb-ink-2);
+}
+
+.sheetField .sheetInput {
+  min-height: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.sheetField textarea.sheetInput {
+  height: auto;
+}
+
+.sheetField .sheetError {
+  color: var(--bb-bad);
+  font-size: 12.5px;
+}
+
+/* A cell's presenter that can be opened from the keyboard: a ring only for keyboard focus. */
+.opener {
+  display: inline-block;
+  min-width: 24px;
+  max-width: 100%;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.opener:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+
+.opener[data-readonly] {
+  cursor: default;
+}
+
+/* A yes/no field reads as the switch it is. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+}

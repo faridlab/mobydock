@@ -1,0 +1,121 @@
+/* A formatted text field: the same soft well and focus ring as the other inputs,
+   a quiet toolbar along its top, and room to write below it. */
+
+.field {
+  border: 1px solid transparent;
+  border-radius: var(--mantine-radius-md, 10px);
+  background: var(--bb-field);
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+.field:hover {
+  background: var(--bb-field-hover);
+}
+.field:focus-within {
+  background: var(--bb-surface);
+  border-color: var(--bb-accent);
+  box-shadow: 0 0 0 3px var(--bb-accent-wash);
+}
+.field[data-error] {
+  border-color: var(--bb-bad);
+  background: var(--bb-bad-wash);
+}
+.field[data-disabled] {
+  opacity: 0.6;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--bb-rule);
+}
+
+.divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--bb-rule);
+}
+
+/* A long text is held to 320px (`CAPPED_HEIGHT` in the component) and scrolls within; Expand lets it stand free. */
+.capped[data-capped] {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* The quiet line under a folded text: one small word to open or fold it. */
+.more {
+  display: block;
+  width: 100%;
+  padding: 6px 14px;
+  border: 0;
+  border-top: 1px solid var(--bb-rule);
+  border-radius: 0 0 var(--mantine-radius-md, 10px) var(--mantine-radius-md, 10px);
+  background: transparent;
+  color: var(--bb-ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.more:hover {
+  background: var(--bb-field-hover);
+  color: var(--bb-ink);
+}
+.more:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: -2px;
+}
+
+.body :global(.tiptap) {
+  min-height: 160px;
+  padding: 10px 14px 14px;
+  outline: none;
+  color: var(--bb-ink);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.body :global(.tiptap > * + *) {
+  margin-top: 0.55em;
+}
+
+.body :global(.tiptap p) {
+  margin: 0;
+}
+
+.body :global(.tiptap h2),
+.body :global(.tiptap h3) {
+  margin: 0.9em 0 0;
+  color: var(--bb-ink);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.body :global(.tiptap h2) {
+  font-size: 17px;
+}
+.body :global(.tiptap h3) {
+  font-size: 15px;
+}
+.body :global(.tiptap > :first-child) {
+  margin-top: 0;
+}
+
+.body :global(.tiptap ul),
+.body :global(.tiptap ol) {
+  margin: 0;
+  padding-left: 1.4em;
+}
+
+.body :global(.tiptap p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  color: var(--bb-faint);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
