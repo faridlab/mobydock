@@ -1,0 +1,26 @@
+name: Something is wrong
+description: Orcargo did something else than you expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Leave out passwords, addresses and names of your servers. A security problem goes to "Report a vulnerability", not here.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: The command you typed, and what it showed.
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The part of `orcargo.yaml` it is about
+      render: yaml
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: What `orcargo --version` and `docker compose version` say, and your system.
+    validations:
+      required: true

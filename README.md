@@ -318,6 +318,11 @@ ssh -L 127.0.0.1:7410:127.0.0.1:7410 shop-production
 - **Services without a health check** show as `no check`. Add a `healthcheck` in your Compose file to do better.
 - **A machine cannot report its own death.** Keep a monitor somewhere else as well.
 
+## Help
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to start, and the [roadmap](docs/roadmap.md) what is planned. A security problem goes
+[here](SECURITY.md), not into an issue.
+
 ## Licence
 
 [Apache 2.0](LICENSE); versions up to 0.3.0 were MIT. The licences of what the web page uses are in [webapp/page/licenses.md](webapp/page/licenses.md). The local development toolbox this repository held before is at the tag `old-toolbox`.
