@@ -1,11 +1,12 @@
 # A demo stack
 
-A tiny notes application, PostgreSQL, a migration, a real backup and a real restore. Three versions:
+A tiny notes application, PostgreSQL, a migration, a real backup and a real restore. Four versions:
 
 | Version | Migration |
 |---|---|
 | 1.0.0 | Makes the table of notes |
 | 1.1.0 | Adds an author column |
+| 1.1.1 | **Broken on purpose:** the migration works, but the application cannot read the table any more |
 | 1.2.0 | **Broken on purpose:** it deletes the notes, then fails |
 
 You need Docker with the Compose plugin, `curl` and [Orcargo](../../README.md#install). Nothing needs an
@@ -53,7 +54,14 @@ orcargo history
 
 After a good update you can also go back and keep the database, with `orcargo rollback --database keep`.
 
-## 4. A failure before the database is touched
+## 4. A version that starts but does not work
+
+```sh
+orcargo update 1.1.1               # the migration works; after one minute Orcargo gives up on the application
+orcargo rollback --database restore
+```
+
+## 5. A failure before the database is touched
 
 Make the backup fail, by putting a file where its folder belongs:
 
@@ -67,7 +75,7 @@ rm backups && mv backups.kept backups
 
 ```sh
 docker compose down --volumes      # this deletes the notes
-docker image rm orcargo-demo-app:1.0.0 orcargo-demo-app:1.1.0 orcargo-demo-app:1.2.0
+docker image rm orcargo-demo-app:1.0.0 orcargo-demo-app:1.1.0 orcargo-demo-app:1.1.1 orcargo-demo-app:1.2.0
 cd .. && rm -rf ~/orcargo-demo
 ```
 

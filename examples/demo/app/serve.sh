@@ -10,8 +10,8 @@ answer() {
 
 case $path in
   /health)
-    # Healthy means: the database answers and the tables are there.
-    if psql -qtAc 'SELECT count(*) FROM notes' >/dev/null 2>&1; then
+    # Healthy means: the database answers, and has the table and column this program reads.
+    if psql -qtAc 'SELECT body FROM notes LIMIT 1' >/dev/null 2>&1; then
       answer '200 OK' ok
     else
       answer '503 Service Unavailable' 'the database is not ready'

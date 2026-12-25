@@ -142,7 +142,8 @@ for name in app backup.sh compose.yaml env.example orcargo.yaml restore.sh; do
 done
 cd "$work/stack"
 sed "s/18737/$port/g" compose.yaml >edited && cat edited >compose.yaml
-sed "s/18737/$port/g" orcargo.yaml >edited && cat edited >orcargo.yaml
+# Long enough for a slow computer, and short enough to wait for a version that never gets healthy.
+sed -e "s/18737/$port/g" -e "s/wait: 1m/wait: 25s/" orcargo.yaml >edited && cat edited >orcargo.yaml
 rm edited
 cp env.example .env
 printf 'project %s, port %s, program %s\n' "$project" "$port" "$program"
@@ -172,6 +173,19 @@ expect "version served" 1.1.0 "$(page /version)"
 note third
 before=$'first\nsecond\nthird'
 applied=$'001-notes.sql\n002-author.sql'
+
+say "a version that never becomes healthy"
+orcargo 1 update 1.1.1 --yes
+expect "the migration ran" 1 "$(columns words)"
+expect "no health" 503 "$(curl --silent --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health" || true)"
+orcargo 1 status
+orcargo 0 rollback --database restore --yes
+expect "version served" 1.1.0 "$(page /version)"
+expect "health" ok "$(page /health)"
+expect "the column is back" 1 "$(columns body)"
+expect "every note is back" "$before" "$(notes)"
+
+say "ready for a broken migration"
 expect "notes before the broken update" "$before" "$(notes)"
 
 say "an update whose migration fails"
