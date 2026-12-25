@@ -51,7 +51,9 @@ pub(super) const STEPS: &[&str] = &[
         made INTEGER NOT NULL,
         seen INTEGER NOT NULL,
         confirmed INTEGER NOT NULL,
-        wrong INTEGER NOT NULL DEFAULT 0
+        -- Confirmations that were wrong, and those whose password is being computed.
+        wrong INTEGER NOT NULL DEFAULT 0,
+        trying INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     -- Browsers that signed in once, each with its own count of wrong tries.
     CREATE TABLE devices (

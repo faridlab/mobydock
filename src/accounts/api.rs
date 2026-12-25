@@ -148,6 +148,8 @@ struct Me {
     role: Role,
     authenticator: bool,
     must_set_up: bool,
+    /// Until when a link of the terminal for them works, which using another link does not end.
+    terminal_link_until: Option<Moment>,
     sessions: Vec<SessionInfo>,
 }
 
@@ -419,16 +421,23 @@ impl Accounts {
                 text(&Done {})
             }
             Endpoint::Me => {
-                let (me, must_set_up, sessions) = self.change(|change, now| {
-                    let (me, must_set_up) = change.me(by, now)?;
-                    Ok((me, must_set_up, change.sessions(by, now)?))
-                })?;
+                let (me, must_set_up, terminal_link_until, sessions) =
+                    self.change(|change, now| {
+                        let (me, must_set_up) = change.me(by, now)?;
+                        Ok((
+                            me,
+                            must_set_up,
+                            change.terminal_link(by, now)?,
+                            change.sessions(by, now)?,
+                        ))
+                    })?;
                 text(&Me {
                     id: me.id,
                     name: me.name,
                     role: me.role,
                     authenticator: me.authenticator,
                     must_set_up,
+                    terminal_link_until,
                     sessions,
                 })
             }

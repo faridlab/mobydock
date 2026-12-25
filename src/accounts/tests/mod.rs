@@ -9,6 +9,7 @@
 
 mod every;
 mod flows;
+mod shapes;
 
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
@@ -236,7 +237,6 @@ fn send(port: u16, method: &str, path: &str, bearer: Option<&str>, body: &str) -
 #[derive(Clone)]
 struct Member {
     id: i64,
-    name: String,
     token: String,
 }
 
@@ -308,10 +308,10 @@ impl World {
         let body = json!({ "code": code, "name": name, "password": PASSWORD });
         let reply = self.send("POST", "setup", None, &body.to_string());
         assert_eq!(reply.status, 200, "{}", reply.body);
-        self.member(name, reply.json()["token"].as_str().unwrap())
+        self.member(reply.json()["token"].as_str().unwrap())
     }
 
-    fn member(&self, name: &str, token: &str) -> Member {
+    fn member(&self, token: &str) -> Member {
         let now = Moment(self.now());
         let signed = self
             .accounts
@@ -320,7 +320,6 @@ impl World {
             .unwrap();
         Member {
             id: signed.person.0,
-            name: name.to_owned(),
             token: token.to_owned(),
         }
     }
@@ -331,7 +330,7 @@ impl World {
         let body = json!({ "code": invited["code"], "password": PASSWORD });
         let reply = self.send("POST", "link", None, &body.to_string());
         assert_eq!(reply.status, 200, "{}", reply.body);
-        self.member(name, reply.json()["token"].as_str().unwrap())
+        self.member(reply.json()["token"].as_str().unwrap())
     }
 
     /// A key of somebody, as its text and its number.

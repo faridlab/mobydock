@@ -62,9 +62,11 @@ Both are the same server and the same rules. They differ in one part: what answe
   make one owner.
 - **Passwords:** 12 to 256 characters, any of them, and not one of the well-known ones (those of 12 characters or more among the
   100,000 most used of SecLists). Stored as Argon2id (19 MiB, 2 rounds), with the cost beside it. A sign-in with a password that was
-  kept at another cost keeps it again at today's, so that after a raise all names take the same time again.
+  kept at another cost keeps it again at today's, so that after a raise all names take the same time again only after each person
+  has signed in once.
 - **A wrong try costs time.** One counter for each name counts wrong passwords and wrong codes together. It goes up in the
-  database before the check, so tries at the same moment do not pass, and back to zero only after a whole sign-in. After five, the
+  database before the check, so tries at the same moment do not pass. A right sign-in takes back only its own try, never the
+  count: a count can belong to more than one name. After five, the
   next try waits 1 second, then twice as long each time, up to 30 seconds. A count is forgotten after a day without a try.
 - **No typed name is kept.** A name is counted in one of 65,536 buckets: HMAC-SHA-256 of the typed text with a random key that is
   sealed in the database. A count for each name would need a limit and something to remove, and strangers could use that to remove
@@ -72,12 +74,14 @@ Both are the same server and the same rules. They differ in one part: what answe
 - **A stranger can only slow down strangers.** A browser that signed in once keeps a random token, stored as a hash, and has a
   counter of its own.
 - **What remains.** Somebody who tries a name all the time can hold out a browser that never signed in as it. A link (see below) gets
-  its person in all the same. A limit for each address belongs in the proxy in front, when there is one. A sign-in from a new browser
-  sets the count of that name back to zero, which somebody who watches the waits can notice.
+  its person in all the same. Three connections that sign in with invented names all the time can fill the places of strangers, and so
+  hold out every browser that never signed in, for all names; a link gets in all the same. A limit for each address belongs in the
+  proxy in front, when there is one.
 - **Names do not leak.** A name that does not exist costs the same time and follows the same rules.
 - **Sign-in cannot stop the panel.** Two passwords are computed at the same time and four may wait; more get `503`. A stranger (no
   session, known browser or working link) gets at most one of the two and two of the four, so strangers cannot fill what the others
-  need. The panel decides who is a stranger from what it checked itself. Of the 32 requests at a time, eight are kept for those who
+  need. One person holds at most two places, however many sessions and browsers they use. The panel decides who is a stranger from
+  what it checked itself. Of the 32 requests at a time, eight are kept for those who
   are signed in.
 - **No other website can send anything.** Everything that changes needs `Content-Type: application/json`, and an `Origin`, when there is
   one, must be the panel's own.
@@ -90,7 +94,8 @@ Both are the same server and the same rules. They differ in one part: what answe
   The page sends it in a header: a cookie would go to every port of this machine. "Last used" is written at most once an hour, so
   the 7 days can be up to an hour shorter.
 - **Important acts ask for the password again,** and the code when there is one, after 10 minutes: people, roles, making a key, the
-  authenticator, taking a stack off. This belongs to the session, and signing in counts. Five wrong ones end the session. Taking away
+  authenticator, taking a stack off. This belongs to the session, and signing in counts. Five wrong ones end the session; a right one
+  never does: no more are checked at once than may still be wrong, and one too many is told to try again. Taking away
   your own access (a key, another session) never asks. Changing your password always asks for the old one, and the code when there
   is one; wrong ones count in the same way.
 - **A clock that went back** shortens nothing: a confirmation from "later than now" counts for nothing, and a wrong try from "later
@@ -106,15 +111,22 @@ The first owner, an invitation (3 days) and a reset (30 minutes) are the same th
   the password ends no link, for the same reason.
 - A link ends with the person who made it, and their role is read again when it is used.
 - **Nothing changes until it is used** (but see "Locked out"). Then, in one transaction: the new password; the end of the
-  authenticator, of all sessions and keys, of the links that person made, and of the link itself; and a session for who used it.
+  authenticator, of all sessions and keys, of the links that person made, of those the page made for them, and of the link itself;
+  and a session for who used it. A link of the terminal that was not the one used still works; the page says until when.
   It signs in at once, so that nobody who tries the name can hold out who just chose a password.
 - **Shut out,** for an account in wrong hands: whoever manages the person ends at once their password, authenticator, sessions,
-  known browsers, keys and the links they made. Ending only sessions and keys would leave the password to who has it, and the
+  known browsers, keys, the links they made, and the links the page made for them. Ending only sessions and keys would leave the password to who has it, and the
   invitations they made. A reset link then lets the real person in.
 - **Locked out:** `orcargo reset-password <name>` on the machine shows such a link. It takes effect **at once**: in the transaction
   that makes the link, it ends the same things as "shut out". Who can run it already controls Docker, and a link that waits could be
   undone by who is in the account. This may leave no owner who can sign in until the link is used; the command says so, the terminal
-  can always make another link, and the setup link stays closed, because there are people.
+  can always make another link, and the setup link stays closed, because there are people. The command names the other owners who
+  can still sign in.
+- **When another owner is not to be trusted,** a reset of one account is not enough: a thief with the password of the only owner can
+  invite a second one, who then removes the first. `orcargo reset-password <name> --shut-out-others` is the way of the terminal that
+  always works. In one transaction: this name is an owner, made when nobody has it; everybody is shut out, not only owners, because
+  an operator controls Docker; every link ends, also the setup link; and a reset link for this name is shown. The people stay in
+  the list and get back in with new links.
 
 ## Keys for programs
 

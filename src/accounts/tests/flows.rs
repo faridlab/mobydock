@@ -35,7 +35,7 @@ fn a_sign_in_with_and_without_a_code_and_a_sign_out() {
     let ask = json!({ "name": "Ann", "password": PASSWORD });
     let signed = sign_in(&world, &ask);
     assert_eq!(signed.status, 200, "{}", signed.body);
-    let again = world.member("ann", signed.json()["token"].as_str().unwrap());
+    let again = world.member(signed.json()["token"].as_str().unwrap());
     let secret = world.authenticator(&ann);
     // Setting it up ended the other session.
     assert_eq!(status(&world, &again), 401);
@@ -50,7 +50,7 @@ fn a_sign_in_with_and_without_a_code_and_a_sign_out() {
     assert_eq!(signed.status, 200, "{}", signed.body);
     let used = sign_in(&world, &ask);
     assert_eq!(used.status, 401, "a code counts once");
-    let other = world.member("ann", signed.json()["token"].as_str().unwrap());
+    let other = world.member(signed.json()["token"].as_str().unwrap());
     world.ok("DELETE", "session", &other, &Value::Null);
     assert_eq!(status(&world, &other), 401);
     assert_eq!(status(&world, &ann), 200);
@@ -82,7 +82,7 @@ fn a_change_of_the_password_ends_the_other_sessions() {
     let world = World::empty();
     let ann = world.owner("ann");
     let signed = sign_in(&world, &json!({ "name": "ann", "password": PASSWORD }));
-    let other = world.member("ann", signed.json()["token"].as_str().unwrap());
+    let other = world.member(signed.json()["token"].as_str().unwrap());
     let body = json!({ "old": WRONG, "new": OTHER }).to_string();
     let wrong = world.send("POST", "me/password", Some(&ann.token), &body);
     assert_eq!(wrong.status, 403, "who is signed in keeps the session");
@@ -318,6 +318,14 @@ fn what_is_sent_is_not_repeated_in_a_refusal() {
     }
 }
 
+struct End<'a>(&'a AtomicBool);
+
+impl Drop for End<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// Strangers try passwords at the real cost and open connections that say nothing, and who is signed
 /// in is still served, also for what computes a password.
 #[test]
@@ -355,6 +363,8 @@ fn a_flood_of_strangers_leaves_who_is_signed_in_served() {
                 })
             })
             .collect();
+        // Ends the flood also when an assertion below fails, or the test would never end.
+        let _end = End(over);
         std::thread::sleep(std::time::Duration::from_millis(500));
         let body = json!({ "password": PASSWORD }).to_string();
         for _ in 0..20 {
@@ -370,4 +380,25 @@ fn a_flood_of_strangers_leaves_who_is_signed_in_served() {
         let turned_away: u32 = flood.into_iter().map(|t| t.join().unwrap()).sum();
         assert!(turned_away > 0, "the flood reached the limit");
     });
+}
+
+#[test]
+fn a_link_of_the_terminal_that_still_works_is_told_to_its_person() {
+    let world = World::empty();
+    let ann = world.owner("ann");
+    let bob = world.add(&ann, "bob", Admin);
+    let name = crate::people::Name::parse("bob").unwrap();
+    let now = crate::people::Moment(world.now());
+    world
+        .accounts
+        .with(|store| store.change(|change| change.reset_link(None, &name, now).map(drop)))
+        .unwrap();
+    // The reset ended their access; a link of the page lets them in, and leaves the other.
+    let path = format!("people/{}/link", bob.id);
+    let link = world.ok("POST", &path, &ann, &Value::Null);
+    let body = json!({ "code": link["code"], "password": OTHER }).to_string();
+    let reply = world.send("POST", "link", None, &body);
+    let again = world.member(reply.json()["token"].as_str().unwrap());
+    let me = world.ok("GET", "me", &again, &Value::Null);
+    assert_eq!(me["terminal_link_until"], world.now() + 30 * 60);
 }

@@ -150,6 +150,12 @@ enum Command {
         /// The port of `serve`
         #[arg(long, default_value_t = http::PORT)]
         port: u16,
+        /// Make this name the only one who gets in: everybody is shut out and needs a new link
+        #[arg(long)]
+        shut_out_others: bool,
+        /// Do not ask before shutting everybody out
+        #[arg(long, short, requires = "shut_out_others")]
+        yes: bool,
     },
     /// The stacks of this machine: list them, add one, remove one
     #[command(args_conflicts_with_subcommands = true)]
@@ -562,18 +568,34 @@ fn setup_link(port: u16) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `orcargo reset-password`.
-fn reset_password(name: &str, port: u16) -> anyhow::Result<ExitCode> {
+/// `orcargo reset-password`. With `take_back`, everybody else is shut out; `Some(true)` does not
+/// ask first.
+fn reset_password(name: &str, port: u16, take_back: Option<bool>) -> anyhow::Result<ExitCode> {
     only_to_a_terminal()?;
     let name = Name::parse(name)?;
     let data = store::data_folder_here()?;
     let machine = Local::new(PathBuf::new());
-    let reset = store::reset_password(
-        &mut store_of_panel(&data, port)?,
+    let mut store = store_of_panel(&data, port)?;
+    let mut terminal = Terminal::new(take_back == Some(true), &machine);
+    if take_back.is_some()
+        && !terminal.agrees(&format!(
+            "Only {name} will get in, as an owner; everybody else needs a new link."
+        ))
+    {
+        print("Nothing was changed.\n")?;
+        return Ok(ExitCode::from(2));
+    }
+    let act = if take_back.is_some() {
+        store::take_back_panel
+    } else {
+        store::reset_password
+    };
+    let reset = act(
+        &mut store,
         &name,
         port,
         |port| accounts::answers(&data, port),
-        Asker::at_terminal(&machine).as_ref(),
+        terminal.asker.as_ref(),
         Moment(machine.now()),
     )
     .map_err(|error| match error {
@@ -582,15 +604,32 @@ fn reset_password(name: &str, port: u16) -> anyhow::Result<ExitCode> {
         }
         error => error.into(),
     })?;
+    let ended = if take_back.is_some() {
+        "Everybody is shut out: passwords, authenticator apps, sessions, keys and links are ended."
+            .to_owned()
+    } else {
+        format!("The password, authenticator app, sessions and keys of {name} are ended now.")
+    };
     print(&format!(
-        "The password, authenticator app, sessions and keys of {name} are ended now.\n\
-         Open this link to choose a new password. It works once, for 30 minutes:\n\n  {}\n\n",
+        "{ended}\nOpen this link to choose a new password. It works once, for 30 minutes:\n\n  {}\n\n",
         reset.link.expose()
     ))?;
     if reset.no_owner_can_sign_in {
         print(
             "Until this link is used, no owner can sign in. If it gets lost, run this command again.\n",
         )?;
+    }
+    if !reset.other_owners.is_empty() {
+        let option = if port == http::PORT {
+            String::new()
+        } else {
+            format!(" --port {port}")
+        };
+        print(&format!(
+            "These owners can still sign in: {}. When one of them is not to be trusted, shut \
+             everybody else out with `orcargo reset-password {name} --shut-out-others{option}`.\n",
+            reset.other_owners.join(", ")
+        ))?;
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -856,7 +895,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         } => web(&stacks, env.as_deref(), port, open),
         Command::Serve { port } => serve_all(port),
         Command::SetupLink { port } => setup_link(port),
-        Command::ResetPassword { name, port } => reset_password(&name, port),
+        Command::ResetPassword {
+            name,
+            port,
+            shut_out_others,
+            yes,
+        } => reset_password(&name, port, shut_out_others.then_some(yes)),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
             number,

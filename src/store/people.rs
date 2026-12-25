@@ -174,7 +174,7 @@ impl Change<'_> {
     }
 
     /// Takes away everything that lets somebody in: their password and authenticator app, their
-    /// sessions, known browsers and keys, and the links they made.
+    /// sessions, known browsers and keys, the links they made, and those the page made for them.
     pub(super) fn take_access(&self, id: PersonId) -> Result<(), StoreError> {
         self.run(
             "UPDATE people SET password_hash = NULL, password_salt = NULL, password_memory = NULL,
@@ -187,6 +187,8 @@ impl Change<'_> {
             "DELETE FROM devices WHERE person = ?1",
             "DELETE FROM keys WHERE person = ?1",
             "DELETE FROM links WHERE maker = ?1",
+            // Those for them too, but for one of the terminal, which nothing on the page ends.
+            "DELETE FROM links WHERE person = ?1 AND maker IS NOT NULL",
         ] {
             self.run(sql, [id])?;
         }

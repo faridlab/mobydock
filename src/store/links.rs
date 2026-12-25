@@ -54,6 +54,9 @@ pub struct ResetLink {
     pub code: LinkCode,
     /// Whether no owner can sign in until a link is used.
     pub no_owner_can_sign_in: bool,
+    /// The names of the other owners who can still sign in. When one of them is not to be trusted,
+    /// [`Change::take_back_panel`] shuts them out.
+    pub other_owners: Vec<String>,
 }
 
 /// A link that works.
@@ -187,20 +190,76 @@ impl Change<'_> {
         name: &Name,
         now: Moment,
     ) -> Result<ResetLink, AccessError> {
-        let person = self
-            .one(
-                "SELECT number FROM people WHERE name = ?1",
-                [name.text()],
-                |row| row.get(0),
-            )?
-            .ok_or(AccessError::NotFound)?;
+        let person = self.numbered(name)?;
         self.take_access(person)?;
         let code = self.link(Some(person), None, now.after(RESET_FOR))?;
         self.record(now, by, What::LinkMade, name.text())?;
+        self.reset_made(code, person)
+    }
+
+    /// The way of the terminal that always works, whatever was done on the page: this name is an
+    /// owner, made when nobody has it; everybody is shut out, as by [`Change::reset_link`]; every
+    /// link ends; and the one that is made lets this name choose a password. The others stay in the
+    /// list, and get back in with new links.
+    ///
+    /// # Errors
+    /// When it cannot be done.
+    pub fn take_back_panel(
+        &self,
+        by: Option<&Asker>,
+        name: &Name,
+        now: Moment,
+    ) -> Result<ResetLink, AccessError> {
+        self.run(
+            "INSERT INTO people (name, role) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET role = excluded.role",
+            params![name.text(), Role::Owner],
+        )?;
+        let person = self.numbered(name)?;
+        for other in self.many("SELECT number FROM people", [], |row| row.get(0))? {
+            self.take_access(other)?;
+        }
+        self.run("DELETE FROM links", [])?;
+        let code = self.link(Some(person), None, now.after(RESET_FOR))?;
+        self.record(now, by, What::TakenBack, name.text())?;
+        self.reset_made(code, person)
+    }
+
+    fn numbered(&self, name: &Name) -> Result<PersonId, AccessError> {
+        self.one(
+            "SELECT number FROM people WHERE name = ?1",
+            [name.text()],
+            |row| row.get(0),
+        )?
+        .ok_or(AccessError::NotFound)
+    }
+
+    fn reset_made(&self, code: LinkCode, person: PersonId) -> Result<ResetLink, AccessError> {
+        let other_owners = self.many(
+            "SELECT name FROM people
+             WHERE role = ?1 AND password_hash IS NOT NULL AND number != ?2 ORDER BY name",
+            params![Role::Owner, person],
+            |row| row.get(0),
+        )?;
         Ok(ResetLink {
             code,
             no_owner_can_sign_in: !self.has_an_owner()?,
+            other_owners,
         })
+    }
+
+    /// Until when a link of the terminal for the one who asks works, when there is one. Using
+    /// another link leaves it, so the page says so.
+    ///
+    /// # Errors
+    /// `SignedOut`, or what could not be read.
+    pub fn terminal_link(&self, by: SessionId, now: Moment) -> Result<Option<Moment>, AccessError> {
+        let asker = self.session_of(by, now)?;
+        Ok(self.one(
+            "SELECT ends FROM links WHERE person = ?1 AND maker IS NULL AND ends > ?2",
+            params![asker.id, now],
+            |row| row.get(0),
+        )?)
     }
 
     /// Invites somebody with a role that the one who asks may give.
@@ -283,7 +342,7 @@ impl Store {
             None => Ok::<_, AccessError>(()),
             Some(_) => Err(AccessError::Link),
         })?;
-        let turn = gate.enter(Standing::Known)?;
+        let turn = gate.enter(Standing::Known(None))?;
         let hashed = turn.hash(password)?;
         drop(turn);
         self.change(|change| {
@@ -321,11 +380,9 @@ impl Store {
         now: Moment,
     ) -> Result<SessionStart, AccessError> {
         // Looked at first, so that nothing is computed for a code that does not work.
-        self.change(|change| match change.working(code, now)?.person {
-            Some(_) => Ok::<_, AccessError>(()),
-            None => Err(AccessError::Link),
-        })?;
-        let turn = gate.enter(Standing::Known)?;
+        let person =
+            self.change(|change| change.working(code, now)?.person.ok_or(AccessError::Link))?;
+        let turn = gate.enter(Standing::Known(Some(person)))?;
         let hashed = turn.hash(password)?;
         drop(turn);
         self.change(|change| {
@@ -335,7 +392,7 @@ impl Store {
             };
             change.take_access(person)?;
             change.set_password(person, &hashed)?;
-            // A link of the page leaves the one of the terminal, so it must be gone itself.
+            // A link of the terminal is not among what was taken away, so it must end here.
             change.end_links(Some(person), link.terminal)?;
             change.record(
                 now,

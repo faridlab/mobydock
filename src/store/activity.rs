@@ -69,6 +69,8 @@ what! {
     SignedOut = "signed_out",
     /// Somebody's password, sessions, keys and links were ended.
     ShutOut = "shut_out",
+    /// The terminal shut everybody out and made one name the owner.
+    TakenBack = "taken_back",
     /// A password was changed by its person.
     PasswordChanged = "password_changed",
     /// An authenticator app was set up.
