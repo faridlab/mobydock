@@ -11,6 +11,8 @@ export interface Service {
   state: string;
   health: string;
   since: string;
+  /** The ports of the machine it holds; left out when there are none. */
+  ports?: number[];
   outcome: Outcome;
 }
 
@@ -20,7 +22,7 @@ export interface Finding {
   detail: string;
 }
 
-/** What `mobydock status --json` prints. The program leaves `services` out when there are none. */
+/** What `status --json` and `check --json` print. `services` is left out when there are none. */
 export interface Report {
   name: string;
   environment: string;

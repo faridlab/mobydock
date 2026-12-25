@@ -1,0 +1,541 @@
+import { IconExternalLink } from "@tabler/icons-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ToneChip } from "@/components/desk/ToneChip";
+import { Callout } from "@/components/page/Callout";
+import { Card } from "@/components/page/Card";
+import { type Attempt, api, type Order, problemOf, type Stack } from "./api";
+import { JobWindow } from "./JobWindow";
+import { LogWindow } from "./LogWindow";
+import s from "./page.module.css";
+import { Button, Mark, Window } from "./parts";
+import { type Report, type Service, summary } from "./report";
+import { useLook } from "./useLook";
+
+/** How long the page waits before it looks again. */
+export const EVERY = 30_000;
+
+const clock = (at: Date) => at.toLocaleTimeString([], { hour12: false });
+const moment = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+type Open =
+  | { what: "job" }
+  | { what: "log"; name: string }
+  | { what: "check" }
+  | { what: "update" }
+  | { what: "rollback"; last: Attempt }
+  | { what: "sure"; order: Order; title: string; text: string; yes: string };
+
+/** One stack: how it is, and everything that can be done with it. */
+export function StackView({
+  number,
+  stack,
+  onChange,
+}: {
+  number: number;
+  stack: Stack;
+  onChange: () => void;
+}) {
+  const status = useLook(() => api.status(number), EVERY);
+  const usage = useLook(() => api.usage(number), EVERY);
+  const history = useLook(() => api.history(number), EVERY);
+  const job = useLook(() => api.job(number, Number.MAX_SAFE_INTEGER), 5_000);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const report = status.seen?.value;
+  const services = report?.services ?? [];
+  const attempts = history.seen?.value.attempts ?? [];
+  const last = attempts.at(-1);
+  const unfinished =
+    last !== undefined && last.ending !== "succeeded" && last.ending !== "restored";
+  const running = job.seen?.value.running ?? false;
+  const old = status.problem !== null;
+  // What was seen before a change ended says nothing about now.
+  const [ended, setEnded] = useState<Date | null>(null);
+  const waiting = ended !== null && (status.seen?.at ?? 0) < ended && !old;
+  // Nothing is offered on top of what may be old, or beside another change.
+  const held = running || old || waiting || !report;
+  const mayStart = !held && !unfinished;
+
+  useEffect(() => {
+    document.title = `${old ? "(?) " : report?.outcome === "fail" ? "(!) " : ""}${stack.name} ${stack.environment}`;
+  }, [old, report, stack]);
+
+  const begin = async (order: Order) => {
+    setProblem(null);
+    try {
+      await api.act(number, order);
+      setOpen({ what: "job" });
+    } catch (error) {
+      setOpen(null);
+      setProblem(problemOf(error));
+    }
+    job.again();
+  };
+  const lookAgain = () => {
+    status.again();
+    usage.again();
+    history.again();
+    job.again();
+    onChange();
+  };
+
+  // A change ends in this window, in a closed one, or on another page: look again in every case.
+  const refresh = useRef(lookAgain);
+  refresh.current = lookAgain;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) {
+      setEnded(new Date());
+      refresh.current();
+    }
+    wasRunning.current = running;
+  }, [running]);
+
+  return (
+    <div className={s.stack}>
+      <div className={s.bar}>
+        <p className={s.summary} role="status">
+          {old || waiting ? (
+            <ToneChip>Old</ToneChip>
+          ) : report ? (
+            <Mark outcome={report.outcome} />
+          ) : null}
+          <strong>{report && !waiting ? summary(report) : "Looking at the stack…"}</strong>
+          {status.seen ? <span className={s.quiet}>Seen at {clock(status.seen.at)}</span> : null}
+        </p>
+        <div className={s.actions}>
+          <Button onClick={lookAgain} disabled={status.looking}>
+            {status.looking ? "Looking…" : "Look again"}
+          </Button>
+          <Button onClick={() => setOpen({ what: "check" })}>Check</Button>
+          <Button onClick={() => void begin({ do: "start_all" })} disabled={!mayStart}>
+            Start all
+          </Button>
+          <Button
+            disabled={held}
+            onClick={() =>
+              setOpen({
+                what: "sure",
+                order: { do: "stop_all" },
+                title: `Stop all of ${stack.name}, ${stack.environment}?`,
+                text: "Nobody can use it until you start it again. The containers and their data stay.",
+                yes: "Stop all",
+              })
+            }
+          >
+            Stop all
+          </Button>
+          {stack.can_update ? (
+            <Button tone="main" disabled={held} onClick={() => setOpen({ what: "update" })}>
+              Update…
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {running && open?.what !== "job" ? (
+        <Callout
+          title={`${job.seen?.value.title ?? "A change"} is running`}
+          action={<Button onClick={() => setOpen({ what: "job" })}>Show it</Button>}
+        >
+          {job.seen?.value.question ? "It waits for your answer." : null}
+        </Callout>
+      ) : null}
+      {old ? (
+        <Callout tone="bad" title="This may no longer be true" role="alert">
+          {status.problem}
+        </Callout>
+      ) : null}
+      {problem ? (
+        <Callout tone="bad" title="Nothing was started" role="alert">
+          {problem}
+        </Callout>
+      ) : null}
+      {unfinished && !running && last ? (
+        <Callout
+          tone="bad"
+          title={`The ${last.kind === "install" ? "first start" : last.kind} to ${last.to} did not finish`}
+          action={
+            last.kind === "install" ? null : (
+              <Button disabled={held} onClick={() => setOpen({ what: "rollback", last })}>
+                Go back to {last.kind === "update" ? last.from : last.to}…
+              </Button>
+            )
+          }
+        >
+          {last.message || "It was interrupted."}
+          <br />
+          Update again or go back; until then nothing can be started by hand.
+        </Callout>
+      ) : null}
+
+      <div className={s.body} data-old={old || waiting || undefined}>
+        {services.length > 0 ? (
+          <Card title="Services" flush>
+            <ul className={s.rows}>
+              {services.map((one) => (
+                <ServiceRow
+                  key={`${one.service}/${one.container}`}
+                  one={one}
+                  usage={
+                    usage.problem
+                      ? undefined
+                      : usage.seen?.value.find((u) => u.name === one.container)
+                  }
+                  mayStart={mayStart}
+                  mayStop={!held}
+                  onLog={() => setOpen({ what: "log", name: one.container })}
+                  onAct={(what) => {
+                    const name = one.container || one.service;
+                    const order: Order = { do: what, name };
+                    if (what === "start") return void begin(order);
+                    setOpen({
+                      what: "sure",
+                      order,
+                      title: `${what === "stop" ? "Stop" : "Restart"} ${name}?`,
+                      text:
+                        what === "stop"
+                          ? "What depends on it may stop working until you start it again."
+                          : "It is away for a moment.",
+                      yes: what === "stop" ? "Stop" : "Restart",
+                    });
+                  }}
+                />
+              ))}
+            </ul>
+          </Card>
+        ) : null}
+        {report ? (
+          <Card title="Machine and application" flush>
+            <Findings report={report} />
+          </Card>
+        ) : null}
+        <Card
+          title="History"
+          flush
+          actions={
+            last?.kind === "update" && last.ending === "succeeded" && stack.can_update ? (
+              <Button disabled={held} onClick={() => setOpen({ what: "rollback", last })}>
+                Go back to {last.from}…
+              </Button>
+            ) : null
+          }
+        >
+          {history.problem ? (
+            <p className={s.empty}>{history.problem}</p>
+          ) : attempts.length === 0 ? (
+            <p className={s.empty}>
+              {stack.can_update
+                ? "Nothing was updated yet."
+                : "Updates are not set up for this environment. Add `update` and `version_setting` to mobydock.yaml."}
+            </p>
+          ) : (
+            <ul className={s.rows}>
+              {[...attempts].reverse().map((one) => (
+                <AttemptRow key={one.started} one={one} />
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      {open?.what === "job" ? (
+        <JobWindow
+          stack={number}
+          onClose={() => setOpen(null)}
+          onEnd={() => {
+            setEnded(new Date());
+            lookAgain();
+          }}
+        />
+      ) : open?.what === "log" ? (
+        <LogWindow stack={number} name={open.name} onClose={() => setOpen(null)} />
+      ) : open?.what === "check" ? (
+        <CheckWindow number={number} onClose={() => setOpen(null)} />
+      ) : open?.what === "update" ? (
+        <UpdateWindow stack={stack} onClose={() => setOpen(null)} onOrder={begin} />
+      ) : open?.what === "rollback" ? (
+        <RollbackWindow
+          stack={stack}
+          last={open.last}
+          onClose={() => setOpen(null)}
+          onOrder={begin}
+        />
+      ) : open?.what === "sure" ? (
+        <Window
+          title={open.title}
+          onClose={() => setOpen(null)}
+          footer={
+            <Button tone="danger" onClick={() => void begin(open.order)}>
+              {open.yes}
+            </Button>
+          }
+        >
+          <p>{open.text}</p>
+        </Window>
+      ) : null}
+    </div>
+  );
+}
+
+function ServiceRow({
+  one,
+  usage,
+  mayStart,
+  mayStop,
+  onLog,
+  onAct,
+}: {
+  one: Service;
+  usage: { cpu: string; memory: string } | undefined;
+  mayStart: boolean;
+  mayStop: boolean;
+  onLog: () => void;
+  onAct: (what: "start" | "stop" | "restart") => void;
+}) {
+  const name = one.container || one.service;
+  // A container that restarts again and again must be possible to stop.
+  const up = one.state === "running" || one.state === "restarting";
+  return (
+    <li className={s.row}>
+      <span className={s.mark}>
+        <Mark outcome={one.outcome} />
+      </span>
+      <span className={s.what}>
+        <span className={s.name}>{name}</span>
+        <span className={s.quiet}>
+          {[one.version, one.state, one.health, one.since]
+            .filter((w) => w && w !== "-")
+            .join(" · ")}
+        </span>
+        {usage ? (
+          <span className={s.quiet}>
+            {usage.cpu} of one core · {usage.memory}
+          </span>
+        ) : null}
+      </span>
+      <span className={s.actions}>
+        {up
+          ? one.ports?.map((port) => (
+              <a
+                key={port}
+                className={s.link}
+                href={`http://localhost:${port}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                :{port}
+                <IconExternalLink size={14} stroke={1.8} aria-hidden />
+              </a>
+            ))
+          : null}
+        {one.container ? (
+          <Button aria-label={`Log of ${name}`} onClick={onLog}>
+            Log
+          </Button>
+        ) : null}
+        {up ? (
+          <>
+            <Button
+              aria-label={`Restart ${name}`}
+              disabled={!mayStart}
+              onClick={() => onAct("restart")}
+            >
+              Restart
+            </Button>
+            <Button aria-label={`Stop ${name}`} disabled={!mayStop} onClick={() => onAct("stop")}>
+              Stop
+            </Button>
+          </>
+        ) : (
+          <Button aria-label={`Start ${name}`} disabled={!mayStart} onClick={() => onAct("start")}>
+            Start
+          </Button>
+        )}
+      </span>
+    </li>
+  );
+}
+
+function Findings({ report }: { report: Report }) {
+  return (
+    <ul className={s.rows}>
+      {report.findings.map((one) => (
+        <li key={`${one.label}/${one.detail}`} className={s.row}>
+          <span className={s.mark}>
+            <Mark outcome={one.outcome} />
+          </span>
+          <span className={s.what}>
+            <span className={s.name}>{one.label}</span>
+            <span className={s.quiet}>{one.detail}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const ENDINGS = {
+  succeeded: { word: "Worked", tone: "good" },
+  restored: { word: "Taken back", tone: "warn" },
+  failed: { word: "Failed", tone: "crit" },
+  open: { word: "Not finished", tone: "crit" },
+} as const;
+
+function AttemptRow({ one }: { one: Attempt }) {
+  const { word, tone } = ENDINGS[one.ending ?? "open"];
+  const what =
+    one.kind === "install"
+      ? `First start of ${one.to}`
+      : one.kind === "update"
+        ? `Update from ${one.from} to ${one.to}`
+        : `Back from ${one.from} to ${one.to}`;
+  return (
+    <li className={s.row}>
+      <span className={s.mark}>
+        <ToneChip tone={tone}>{word}</ToneChip>
+      </span>
+      <span className={s.what}>
+        <span className={s.name}>{what}</span>
+        <span className={s.quiet}>{moment(one.started)}</span>
+        {one.message ? <span className={s.quiet}>{one.message}</span> : null}
+      </span>
+    </li>
+  );
+}
+
+function CheckWindow({ number, onClose }: { number: number; onClose: () => void }) {
+  const { seen, problem, looking, again } = useLook(() => api.check(number), null);
+  return (
+    <Window
+      title="Is this machine ready for the stack?"
+      onClose={onClose}
+      footer={
+        <Button onClick={again} disabled={looking}>
+          {looking ? "Checking…" : "Check again"}
+        </Button>
+      }
+    >
+      {problem ? (
+        <Callout tone="bad" title="It could not be checked" role="alert">
+          {problem}
+        </Callout>
+      ) : null}
+      {seen && !problem ? (
+        <>
+          <p className={s.summary}>
+            <Mark outcome={seen.value.outcome} />
+            <strong>{summary(seen.value)}</strong>
+          </p>
+          <Findings report={seen.value} />
+        </>
+      ) : problem ? null : (
+        <p className={s.quiet}>Checking…</p>
+      )}
+    </Window>
+  );
+}
+
+/** The form of an image tag, as the program accepts it. */
+const VERSION = "[A-Za-z0-9_][A-Za-z0-9_.\\-]{0,127}";
+
+function UpdateWindow({
+  stack,
+  onClose,
+  onOrder,
+}: {
+  stack: Stack;
+  onClose: () => void;
+  onOrder: (order: Order) => Promise<void>;
+}) {
+  const [version, setVersion] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void onOrder({ do: "update", version: version.trim() });
+  };
+  return (
+    <Window
+      title={`Update ${stack.name}, ${stack.environment}`}
+      onClose={onClose}
+      footer={
+        <button type="submit" form="update" className={s.button} data-tone="main">
+          Update
+        </button>
+      }
+    >
+      <form id="update" onSubmit={submit} className={s.form}>
+        <label className={s.field}>
+          <span>To version</span>
+          <input
+            value={version}
+            onChange={(event) => setVersion(event.target.value)}
+            required
+            pattern={VERSION}
+            title="Letters, digits, dots, dashes and underscores"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        {stack.version ? <p className={s.quiet}>The env file names {stack.version} now.</p> : null}
+        <p>
+          Mobydock checks the machine, backs up, migrates and starts the new version with the steps
+          in mobydock.yaml. The stack may stop meanwhile. When it fails before the database can
+          change, the old version starts again by itself.
+        </p>
+      </form>
+    </Window>
+  );
+}
+
+function RollbackWindow({
+  stack,
+  last,
+  onClose,
+  onOrder,
+}: {
+  stack: Stack;
+  last: Attempt;
+  onClose: () => void;
+  onOrder: (order: Order) => Promise<void>;
+}) {
+  // An unfinished rollback goes on to where it was going.
+  const to = last.kind === "rollback" ? last.to : last.from;
+  const go = (database: "keep" | "restore" | null) => void onOrder({ do: "rollback", database });
+  return (
+    <Window title={`Go back to ${to}`} onClose={onClose}>
+      {last.before === null ? (
+        <>
+          <p>The update never reached the database, so only the version changes.</p>
+          <Button tone="danger" onClick={() => go(null)}>
+            Go back to {to}
+          </Button>
+        </>
+      ) : (
+        <>
+          <p>
+            Going back changes the program, not the data. The update may have changed the database,
+            so choose what happens to it.
+          </p>
+          <div className={s.choice}>
+            <strong>Keep the database as it is now</strong>
+            <p>Nothing is lost. Right only when {to} can work with the changed database.</p>
+            <Button onClick={() => go("keep")}>Go back, keep the data</Button>
+          </div>
+          <div className={s.choice}>
+            <strong>Put the database back to {moment(last.before)}</strong>
+            <p>
+              {stack.can_restore
+                ? "Everything written since then is lost. Mobydock asks once more."
+                : "Not possible here: mobydock.yaml has no `rollback.restore_database` steps."}
+            </p>
+            <Button tone="danger" disabled={!stack.can_restore} onClick={() => go("restore")}>
+              Go back, lose what is newer
+            </Button>
+          </div>
+        </>
+      )}
+    </Window>
+  );
+}
