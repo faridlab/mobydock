@@ -13,11 +13,15 @@ use thiserror::Error;
 
 use crate::machine::Files;
 use crate::report::{Finding, Outcome, Report};
+use crate::store::FOLDER_VARIABLE;
+use crate::trust::{self, Keeper, TrustError};
 use crate::update::Person;
 use files::{Contents, LABEL, MARK, SERVICE, SOCKET};
 
 /// How long the system's own programs may take.
 const ANSWER: Duration = Duration::from_secs(60);
+/// The group of a Mac's administrators.
+const MAC_ADMINS: u32 = 80;
 /// Where a program is looked for on any system.
 const FOLDERS: [&str; 6] = [
     "/usr/local/sbin",
@@ -88,6 +92,9 @@ pub enum ServiceError {
         "{0} has a character that a file of the system cannot hold, such as a quote, `$` or `\\`"
     )]
     Unwritable(&'static str),
+    /// Somebody else could put another thing where the service looks.
+    #[error("{0}")]
+    Replaceable(String),
     /// Somebody else's file has the name.
     #[error(
         "{} is there and was not made by orcargo; move it away first. Nothing was changed",
@@ -300,6 +307,146 @@ fn docker(host: &Host, machine: &dyn Files) -> Option<PathBuf> {
         .cloned()
 }
 
+/// Who may be able to change what the service runs and reads.
+fn keeper(host: &Host, manager: Manager) -> Keeper {
+    match manager {
+        Manager::System => Keeper {
+            user: 0,
+            group: None,
+        },
+        Manager::User => Keeper {
+            user: host.user,
+            group: None,
+        },
+        // Homebrew leaves its folders writable by the administrators. Each of them can use `sudo`,
+        // and so can change anything of this user anyway.
+        Manager::Agent => Keeper {
+            user: host.user,
+            group: Some(MAC_ADMINS),
+        },
+    }
+}
+
+/// The folders that every service gets in `PATH`.
+fn usual(system: System) -> Vec<&'static str> {
+    let mac = (system == System::Mac).then_some("/opt/homebrew/bin");
+    mac.into_iter().chain(FOLDERS).collect()
+}
+
+/// One thing the service would use that others could replace, with what to do about it.
+fn replaceable(
+    machine: &dyn Files,
+    keeper: Keeper,
+    what: &str,
+    path: &Path,
+    instead: &str,
+) -> Result<(), (Outcome, String)> {
+    let look = |path: &Path| machine.entry(path);
+    let Err(error) = trust::kept(path, keeper, look) else {
+        return Ok(());
+    };
+    let who = if keeper.user == 0 {
+        "root"
+    } else {
+        "you or root"
+    };
+    let (outcome, why) = match error {
+        TrustError::Owner { path, owner } => (
+            Outcome::Fail,
+            format!("{} belongs to user number {owner}", path.display()),
+        ),
+        TrustError::Writable { path, mode } => (
+            Outcome::Fail,
+            format!(
+                "group or others can write {} (rights {mode:o}; `chmod go-w` takes that away)",
+                path.display()
+            ),
+        ),
+        TrustError::Shared(path) => (
+            Outcome::Fail,
+            format!("everybody can write in {}", path.display()),
+        ),
+        TrustError::Kind(path) => (
+            Outcome::Fail,
+            format!("{} leads round in links", path.display()),
+        ),
+        TrustError::File { path, source } => (
+            Outcome::Unknown,
+            format!("cannot look at {}: {source}", path.display()),
+        ),
+    };
+    Err((
+        outcome,
+        format!("not only {who} can replace {what}: {why}. {instead}"),
+    ))
+}
+
+/// Everything the service would use that others could replace: the program it runs, the `docker`
+/// of an unusual folder that comes first in `PATH`, and a data folder that was named.
+fn dangers(
+    machine: &dyn Files,
+    host: &Host,
+    program: &Path,
+    docker: Option<&Path>,
+    data: Option<&Path>,
+) -> Vec<(Outcome, String)> {
+    let manager = Manager::of(host);
+    let keeper = keeper(host, manager);
+    let installed = Path::new("/usr/local/bin/orcargo");
+    let copy = if manager == Manager::System && program == installed {
+        "Give what is named to root: `chown root:root`, and `chmod go-w`".to_owned()
+    } else if manager == Manager::System {
+        format!(
+            "Copy it as root, `install -m 755 {} /usr/local/bin/orcargo`, and run that one",
+            program.display()
+        )
+    } else {
+        "Keep the program where only you or root can write, such as /usr/local/bin".to_owned()
+    };
+    let usual = usual(host.system);
+    let docker = docker.filter(|folder| !usual.iter().any(|one| Path::new(one) == *folder));
+    let docker = docker.map(|folder| folder.join("docker"));
+    let checks = [
+        ("the program", Some(program), copy.as_str()),
+        (
+            "`docker`",
+            docker.as_deref(),
+            "Run this with a PATH whose `docker` is in a folder that only they can write",
+        ),
+        (
+            "the data folder",
+            data,
+            "Keep the data in such a folder, or unset ORCARGO_DATA",
+        ),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(what, path, instead)| {
+            replaceable(machine, keeper, what, path?, instead).err()
+        })
+        .collect()
+}
+
+/// The dangers of an install from this run.
+fn dangers_of_install(
+    machine: &dyn Files,
+    host: &Host,
+    docker: Option<&Path>,
+) -> Vec<(Outcome, String)> {
+    let named = host
+        .carried
+        .iter()
+        .any(|(name, _)| *name == FOLDER_VARIABLE);
+    let data = named.then_some(host.data.as_path());
+    dangers(
+        machine,
+        host,
+        &lasting(machine, &host.program),
+        docker,
+        data,
+    )
+}
+
 /// The files as they should be.
 fn wanted(
     host: &Host,
@@ -308,8 +455,7 @@ fn wanted(
     docker: Option<&Path>,
 ) -> Result<Vec<File>, ServiceError> {
     let manager = Manager::of(host);
-    let mac = (host.system == System::Mac).then_some("/opt/homebrew/bin");
-    let mut folders: Vec<&str> = mac.into_iter().chain(FOLDERS).collect();
+    let mut folders = usual(host.system);
     // A usual folder keeps its place; another one comes first, so its `docker` is the one that runs.
     if let Some(docker) = docker {
         let docker = docker.to_str().filter(|folder| !folder.contains(':'));
@@ -399,14 +545,25 @@ pub fn install(
     let manager = Manager::of(host);
     let docker = docker(host, machine);
     let files = wanted(host, machine, port, docker.as_deref())?;
+    let dangers = dangers_of_install(machine, host, docker.as_deref());
     if print {
         show_files(person, &files);
         notes(host, person, docker.as_deref());
+        for (_, danger) in dangers {
+            person.show(&format!("WARNING, `install` would refuse: {danger}."));
+        }
         return Ok(());
     }
     manager.usable(host, machine)?;
     if docker.is_none() {
         return Err(ServiceError::NoDocker);
+    }
+    if !dangers.is_empty() {
+        let dangers: Vec<String> = dangers.into_iter().map(|(_, danger)| danger).collect();
+        return Err(ServiceError::Replaceable(format!(
+            "{}. Nothing was changed",
+            dangers.join(". ")
+        )));
     }
     let mut same = true;
     let mut old_port = None;
@@ -609,7 +766,7 @@ pub fn status(host: &Host, machine: &dyn Files) -> Result<Report, ServiceError> 
             Some(port) => Finding::new("port", Outcome::Ok, format!("127.0.0.1:{port}")),
             None => Finding::new("port", Outcome::Unknown, "the file names none"),
         });
-        findings.push(program(machine, &texts));
+        findings.extend(used(host, machine, &texts));
         findings.push(Finding::new("log", Outcome::Ok, manager.log(host)));
     }
     Ok(Report::new(
@@ -684,29 +841,63 @@ fn running(host: &Host, machine: &dyn Files, manager: Manager, findings: &mut Ve
     }
 }
 
-/// The program the service starts, and its version.
-fn program(machine: &dyn Files, texts: &[String]) -> Finding {
+/// The program the service starts, with its version, and whether others could replace what the
+/// service uses. A program that they could replace is not started to ask for its version.
+fn used(host: &Host, machine: &dyn Files, texts: &[String]) -> Vec<Finding> {
     let Some(program) = texts.iter().find_map(|text| files::program_of(text)) else {
-        return Finding::new("program", Outcome::Unknown, "the file names none");
-    };
-    let shown = program.display();
-    if !machine.exists(&program) {
-        let gone = format!("{shown} is gone; install again");
-        return Finding::new("program", Outcome::Fail, gone);
-    }
-    let version = program
-        .to_str()
-        .map(|program| command(machine, program, &["--version"]));
-    match version {
-        Some(Ok(version)) => Finding::new(
-            "program",
-            Outcome::Ok,
-            format!("{shown} ({})", version.trim()),
-        ),
-        _ => Finding::new(
+        return vec![Finding::new(
             "program",
             Outcome::Unknown,
-            format!("{shown}; it gave no version"),
-        ),
-    }
+            "the file names none",
+        )];
+    };
+    let variable = |name| texts.iter().find_map(|text| files::variable_of(text, name));
+    let path = variable("PATH");
+    let first = path.as_deref().and_then(|path| path.split(':').next());
+    let data = variable(FOLDER_VARIABLE);
+    let shown = program.display();
+    let of_program = replaceable(
+        machine,
+        keeper(host, Manager::of(host)),
+        "the program",
+        &program,
+        "",
+    );
+    let mut findings = vec![if !machine.exists(&program) {
+        let gone = format!("{shown} is gone; install again");
+        Finding::new("program", Outcome::Fail, gone)
+    } else if of_program.is_err() {
+        // The reason is in the next line.
+        let not_run = format!("{shown}; not started to ask for its version");
+        Finding::new("program", Outcome::Fail, not_run)
+    } else {
+        let version = program
+            .to_str()
+            .map(|program| command(machine, program, &["--version"]));
+        match version {
+            Some(Ok(version)) => Finding::new(
+                "program",
+                Outcome::Ok,
+                format!("{shown} ({})", version.trim()),
+            ),
+            _ => Finding::new(
+                "program",
+                Outcome::Unknown,
+                format!("{shown}; it gave no version"),
+            ),
+        }
+    }];
+    let dangers = dangers(
+        machine,
+        host,
+        &program,
+        first.map(Path::new),
+        data.as_deref().map(Path::new),
+    );
+    findings.extend(
+        dangers
+            .into_iter()
+            .map(|(outcome, danger)| Finding::new("safety", outcome, danger.trim_end())),
+    );
+    findings
 }

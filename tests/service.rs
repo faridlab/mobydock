@@ -17,6 +17,7 @@ use orcargo::asker::Asker;
 use orcargo::machine::{Files, Machine, Output, RunError};
 use orcargo::report::Outcome;
 use orcargo::service::{self, Host, ServiceError, System};
+use orcargo::trust::{Entry, Kind};
 use orcargo::update::Person;
 
 const SOCKET: &str = "/etc/systemd/system/orcargo.socket";
@@ -38,6 +39,10 @@ struct World {
     mute: Cell<bool>,
     port_taken: Cell<bool>,
     lingers: Cell<bool>,
+    /// Names whose owner, group or rights are not those of root with 755.
+    rights: RefCell<BTreeMap<PathBuf, (u32, u32, u32)>>,
+    /// Programs that were asked for their version.
+    started: RefCell<Vec<String>>,
 }
 
 impl World {
@@ -56,6 +61,13 @@ impl World {
 
     fn file(&self, path: &str) -> Option<String> {
         self.files.borrow().get(Path::new(path)).cloned()
+    }
+
+    /// Gives a name another owner, group and rights.
+    fn own(&self, path: &str, owner: u32, group: u32, mode: u32) {
+        self.rights
+            .borrow_mut()
+            .insert(path.into(), (owner, group, mode));
     }
 
     fn told(&self) -> Vec<String> {
@@ -97,7 +109,10 @@ impl Machine for World {
                 stdout: "  state = running\n".to_owned(),
                 stderr: "Could not find service".to_owned(),
             }),
-            (_, Some("--version")) => answer(true, "orcargo 9.9.9"),
+            (_, Some("--version")) => {
+                self.started.borrow_mut().push(program.to_owned());
+                answer(true, "orcargo 9.9.9")
+            }
             _ => {
                 match words.first().copied() {
                     Some("enable") => self.enabled.set(true),
@@ -196,6 +211,28 @@ impl Files for World {
         Ok(text
             .strip_prefix("-> ")
             .map_or_else(|| path.to_owned(), PathBuf::from))
+    }
+
+    /// What has no file of its own is a folder, when a file is in it or it was given rights.
+    fn entry(&self, path: &Path) -> io::Result<Entry> {
+        let files = self.files.borrow();
+        let rights = self.rights.borrow().get(path).copied();
+        let kind = match files.get(path) {
+            Some(text) => text
+                .strip_prefix("-> ")
+                .map_or(Kind::File, |target| Kind::Link(target.into())),
+            None if rights.is_some() || files.keys().any(|file| file.starts_with(path)) => {
+                Kind::Folder
+            }
+            None => return Err(io::ErrorKind::NotFound.into()),
+        };
+        let (owner, group, mode) = rights.unwrap_or((0, 0, 0o755));
+        Ok(Entry {
+            owner,
+            group,
+            mode,
+            kind,
+        })
     }
 }
 
@@ -528,4 +565,139 @@ fn the_unit_names_the_link_of_homebrew_not_the_folder_of_the_version() {
         service.contains("ExecStart=\"/brew/bin/orcargo\" serve"),
         "{service}"
     );
+}
+
+/// Root's service, and the service of user 1000.
+const BOTH: [u32; 2] = [0, 1000];
+
+fn refused(host: &Host, world: &World) -> String {
+    let error = install(host, world, 7410).err().unwrap();
+    assert!(matches!(error, ServiceError::Replaceable(_)), "{error}");
+    assert_eq!(world.told(), Vec::<String>::new());
+    error.to_string()
+}
+
+#[test]
+fn a_program_of_another_owner_or_that_a_group_can_write_is_refused() {
+    for user in BOTH {
+        let host = host(System::Linux, user);
+        for (path, owner, mode, why) in [
+            (
+                "/usr/local/bin/orcargo",
+                2000,
+                0o755,
+                "belongs to user number 2000",
+            ),
+            ("/usr/local", 2000, 0o755, "belongs to user number 2000"),
+            ("/usr/local/bin", 0, 0o775, "can write /usr/local/bin"),
+            (
+                "/usr/local/bin/orcargo",
+                0,
+                0o757,
+                "can write /usr/local/bin/orcargo",
+            ),
+            ("/usr", 0, 0o1777, "everybody can write in /usr"),
+        ] {
+            let world = World::new();
+            world.own(path, owner, 50, mode);
+            let said = refused(&host, &world);
+            assert!(said.contains(why), "{user}: {said}");
+        }
+        // Root's own, and for a user also their own.
+        let world = World::new();
+        world.own("/usr/local/bin/orcargo", user, user, 0o755);
+        install(&host, &world, 7410).unwrap();
+    }
+    // What belongs to the user who installs is not good enough for root's service.
+    let world = World::new();
+    world.own("/usr/local/bin/orcargo", 1000, 1000, 0o755);
+    let said = refused(&host(System::Linux, 0), &world);
+    assert!(said.contains("not only root"), "{said}");
+    assert!(said.contains("chown root:root"), "{said}");
+    // One that is elsewhere is copied there.
+    let mut elsewhere = host(System::Linux, 0);
+    elsewhere.program = "/home/ann/orcargo".into();
+    world.put("/home/ann/orcargo", "");
+    world.own("/home/ann", 1000, 1000, 0o700);
+    let said = refused(&elsewhere, &world);
+    assert!(
+        said.contains("install -m 755 /home/ann/orcargo /usr/local/bin/orcargo"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_link_into_a_folder_that_others_can_write_is_refused() {
+    for user in BOTH {
+        let mut host = host(System::Linux, user);
+        host.program = "/usr/bin/orcargo".into();
+        let world = World::new();
+        world.put("/usr/bin/orcargo", "-> ../../srv/tools/orcargo");
+        world.put("/srv/tools/orcargo", "");
+        install(&host, &world, 7410).unwrap();
+        world.told();
+        world.own("/srv/tools", 0, 50, 0o775);
+        let said = refused(&host, &world);
+        assert!(said.contains("can write /srv/tools"), "{said}");
+    }
+}
+
+#[test]
+fn only_a_user_of_a_mac_accepts_what_the_administrators_can_write() {
+    let mac = host(System::Mac, 501);
+    let world = World::new();
+    world.own("/usr/local/bin", 501, 80, 0o775);
+    install(&mac, &world, 7410).unwrap();
+    // Another group, or everybody, is not accepted.
+    for (group, mode) in [(20, 0o775), (80, 0o777)] {
+        let world = World::new();
+        world.own("/usr/local/bin", 501, group, mode);
+        refused(&mac, &world);
+    }
+    // Linux has no such group.
+    let world = World::new();
+    world.own("/usr/local/bin", 1000, 80, 0o775);
+    refused(&host(System::Linux, 1000), &world);
+}
+
+#[test]
+fn an_unusual_docker_and_a_named_data_folder_are_checked_too() {
+    for user in BOTH {
+        let mut host = host(System::Linux, user);
+        host.path = vec!["/opt/tools".into()];
+        host.data = "/srv/data".into();
+        host.carried = vec![("ORCARGO_DATA", "/srv/data".to_owned())];
+        let world = World::new();
+        world.put("/opt/tools/docker", "");
+        world.put("/srv/data/orcargo.db", "");
+        install(&host, &world, 7410).unwrap();
+        world.told();
+        world.own("/opt/tools", 2000, 2000, 0o755);
+        world.own("/srv/data", 0, 50, 0o770);
+        let said = refused(&host, &world);
+        assert!(said.contains("replace `docker`"), "{said}");
+        assert!(said.contains("replace the data folder"), "{said}");
+        // `--print` shows the files and says the same.
+        let mut person = Answers::default();
+        let port = NonZeroU16::new(7410).unwrap();
+        service::install(&host, &world, &mut person, port, true).unwrap();
+        assert!(person.shown.contains("ExecStart="), "{}", person.shown);
+        assert!(person.shown.contains("WARNING"), "{}", person.shown);
+    }
+}
+
+#[test]
+fn status_tells_of_what_became_replaceable_and_does_not_start_that_program() {
+    for user in BOTH {
+        let (host, world) = (host(System::Linux, user), World::new());
+        world.lingers.set(true);
+        install(&host, &world, 7410).unwrap();
+        world.own("/usr/local/bin/orcargo", 2000, 2000, 0o755);
+        let report = service::status(&host, &world).unwrap();
+        let text = report.text();
+        assert_eq!(report.outcome, Outcome::Fail, "{text}");
+        assert!(text.contains("belongs to user number 2000"), "{text}");
+        assert!(!text.contains("9.9.9"), "{text}");
+        assert_eq!(*world.started.borrow(), Vec::<String>::new());
+    }
 }

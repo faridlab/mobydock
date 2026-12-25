@@ -11,6 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
+use crate::trust::Entry;
+
 /// What a program left behind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Output {
@@ -148,6 +150,12 @@ pub trait Files: Machine {
     /// # Errors
     /// When it leads nowhere.
     fn real_path(&self, path: &Path) -> std::io::Result<PathBuf>;
+
+    /// Who owns a name and who may write it; a link is not followed.
+    ///
+    /// # Errors
+    /// When the system cannot say.
+    fn entry(&self, path: &Path) -> std::io::Result<Entry>;
 }
 
 /// A program to start. It gets the variables of this one, without the passphrase of the stored
@@ -431,6 +439,10 @@ impl Files for Local {
 
     fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
         path.canonicalize()
+    }
+
+    fn entry(&self, path: &Path) -> std::io::Result<Entry> {
+        crate::trust::entry(path)
     }
 }
 

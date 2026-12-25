@@ -38,6 +38,14 @@ not make, and `remove` removes only its own. The data folder, with the list of s
 | Linux, as another user | The same two in `~/.config/systemd/user` | `journalctl --user -u orcargo` |
 | macOS | A `LaunchAgent` in `~/Library/LaunchAgents` | `~/Library/Logs/orcargo.log` |
 
+**Only the one who runs the service, or root, may be able to replace what it runs.** `install` refuses a program that somebody
+else could change: the file, every folder above it, and where its links lead must belong to that user or root, and neither the
+group nor others may write them. For the system service all of it must be root's: a program of your own user, such as one from
+Homebrew on Linux, is copied first, `sudo install -m 755 "$(command -v orcargo)" /usr/local/bin/orcargo`. The same holds for a
+`docker` in an unusual folder, and for `ORCARGO_DATA`. On a Mac the group of the administrators (`admin`) may write too, as
+Homebrew leaves its folders so, and each administrator can use `sudo` anyway. `--print` shows the warning, and `status` tells
+when it became so later; such a program is then not started to ask for its version. Access lists beside the rights are not read.
+
 **Install as the user whose stacks it shows.** Each user has a list of their own: with `sudo` it is root's.
 
 - **With systemd, the system holds the port,** also while the panel restarts, so no other program can take it and receive what

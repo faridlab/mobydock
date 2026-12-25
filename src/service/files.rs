@@ -194,6 +194,17 @@ pub(super) fn port_of(text: &str) -> Option<u16> {
     value.split_once("</string>")?.0.parse().ok()
 }
 
+/// The value that a service unit or an agent of ours gives a variable.
+pub(super) fn variable_of(text: &str, name: &str) -> Option<String> {
+    let unit = format!("Environment=\"{name}=");
+    if let Some(line) = text.lines().find_map(|line| line.strip_prefix(&unit)) {
+        return Some(line.strip_suffix('"')?.replace("%%", "%"));
+    }
+    let (_, after) = text.split_once(&format!("<key>{name}</key>"))?;
+    let (_, value) = after.split_once("<string>")?;
+    Some(unescape(value.split_once("</string>")?.0))
+}
+
 /// The program that a service unit or an agent of ours starts.
 pub(super) fn program_of(text: &str) -> Option<PathBuf> {
     if let Some(line) = text
@@ -221,10 +232,12 @@ mod tests {
         };
         let unit = service(&contents, true).unwrap();
         assert_eq!(program_of(&unit).unwrap(), program);
+        assert_eq!(variable_of(&unit, "PATH").unwrap(), "/usr/bin");
         assert_eq!(port_of(&socket(8123)), Some(8123));
         let agent = agent(&contents, Path::new("/tmp/log")).unwrap();
         assert_eq!(program_of(&agent).unwrap(), program);
         assert_eq!(port_of(&agent), Some(8123));
+        assert_eq!(variable_of(&agent, "PATH").unwrap(), "/usr/bin");
     }
 
     #[test]

@@ -309,6 +309,8 @@ Builds and backups will run the same way.
 
 `orcargo service` writes the files of systemd or launchd, marked as its own, and touches no other.
 
+- **What a service runs can only be replaced by who runs it, or root** (`trust::kept`, the rule for settings files, followed
+  through every link). Else another user of the machine would get that user's rights, root's included.
 - **A socket unit holds the port,** and the service restarts without a last try: systemd closes the socket of a service that it
   gave up on. Five seconds between two starts keep a broken one cheap.
 - **`KillMode=process`** (launchd: `AbandonProcessGroup`) leaves a running change alone.
