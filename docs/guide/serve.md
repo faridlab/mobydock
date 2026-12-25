@@ -65,7 +65,8 @@ Homebrew leaves its folders so, and each administrator can use `sudo` anyway. `-
 when it became so later; such a program is then not started to ask for its version. Access lists beside the rights are not read.
 
 **Nobody sees the terminal of a service,** so make the first account with `orcargo setup-link`, as the same user as the service:
-`sudo orcargo setup-link` for the system service. When you installed with `ORCARGO_DATA`, give it here too.
+`sudo orcargo setup-link` for the system service. When you installed with `ORCARGO_DATA`, give it here too, written after
+`sudo`, which drops it otherwise: `sudo ORCARGO_DATA=/the/folder orcargo setup-link`. The same holds for `reset-password`.
 
 **Install as the user whose stacks it shows.** Each user has a list of their own: with `sudo` it is root's.
 
@@ -88,14 +89,15 @@ when it became so later; such a program is then not started to ask for its versi
 
 ### The passphrase of stored secrets
 
-`install` never writes `ORCARGO_SECRET` into a file it makes. When you use one, give it to the system service yourself:
-`systemctl edit orcargo.service`, and add
+`install` never writes `ORCARGO_SECRET` into a file it makes. When you use one, give it to the system service yourself,
+**before the first `install`**: the panel chooses its key when it first starts on a data folder, a passphrase or a key file, and
+keeps to it. Run `sudo systemctl edit --force orcargo.service` (`--force`, as the service is not there yet), and add
 
 ```ini
 [Service]
 EnvironmentFile=/etc/orcargo/secret.env
 ```
 
-with `ORCARGO_SECRET=...` in that file, which belongs to root with rights `600`. Your addition stays through a new install and a
-`remove`. systemd's `LoadCredential` does not work, as Orcargo reads the passphrase from the variable only. On a Mac there is no
+with `ORCARGO_SECRET=...` in that file, which belongs to root with rights `600`. Then run `sudo orcargo service install`. Your
+addition stays through a new install and a `remove`. `setup-link` and `reset-password` do not need the variable. systemd's `LoadCredential` does not work, as Orcargo reads the passphrase from the variable only. On a Mac there is no
 safe way to give it to the `LaunchAgent`.

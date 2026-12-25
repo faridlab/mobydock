@@ -10,7 +10,8 @@ orcargo setup-link     # or, beside a panel that runs already, such as a service
 ```
 
 Open the link in your browser and choose a name and a password of 12 characters or more. It works once, for 30 minutes. Run the
-command as the panel's user, with the same `ORCARGO_DATA`; it finds the running panel and its port there. A link is shown in a
+command as the panel's user, with the same `ORCARGO_DATA`; it finds the running panel and its port there. For a service
+installed as root that is `sudo orcargo setup-link`, with `ORCARGO_DATA` written after `sudo` when you use it. A link is shown in a
 terminal only, never in a pipe or a log; over SSH use `ssh -t`.
 
 After that you sign in on the page. After a few wrong tries the next one has to wait, and the page counts the seconds down.
@@ -59,6 +60,8 @@ orcargo reset-password ann --shut-out-others    # when another account cannot be
 The first ends the password, authenticator app, sessions and keys of `ann` **at once**, and shows a link with which `ann` chooses a
 new password. It names the other owners who can still sign in. The second makes `ann` the only one who gets in, as an owner:
 everybody else is shut out and needs a new link from `ann`. It asks first; `--yes` skips the question.
+
+Run them as `setup-link` is run: as the panel's user, so with `sudo` for a service installed as root.
 
 Who can run these controls Docker on the machine already.
 

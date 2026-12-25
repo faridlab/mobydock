@@ -626,7 +626,9 @@ fn first_account(host: &Host, manager: Manager) -> String {
         .iter()
         .any(|(name, _)| *name == FOLDER_VARIABLE)
     {
-        format!(" and the same {FOLDER_VARIABLE}")
+        format!(
+            ", with the same {FOLDER_VARIABLE} (`sudo` drops it unless it is written after `sudo`)"
+        )
     } else {
         String::new()
     };
@@ -768,10 +770,7 @@ pub fn status(host: &Host, machine: &dyn Files) -> Result<Report, ServiceError> 
                 texts.push(text);
                 continue;
             }
-            Ok(Found::Nothing) => (
-                Outcome::Fail,
-                "no; `orcargo service install` does".to_owned(),
-            ),
+            Ok(Found::Nothing) => (Outcome::Fail, not_installed(host, machine, manager)),
             Ok(Found::Foreign) => (
                 Outcome::Fail,
                 format!("{} was not made by orcargo", path.display()),
@@ -799,6 +798,22 @@ pub fn status(host: &Host, machine: &dyn Files) -> Result<Report, ServiceError> 
         Vec::new(),
         findings,
     ))
+}
+
+/// What to say when the files are not there. A user is not sent to install a second panel beside
+/// the one of the whole machine.
+fn not_installed(host: &Host, machine: &dyn Files, manager: Manager) -> String {
+    let of_the_machine = manager == Manager::User
+        && Manager::System
+            .paths(host)
+            .iter()
+            .any(|path| matches!(found(machine, path), Ok(Found::Ours(_))));
+    if of_the_machine {
+        "not for your user; this machine has one installed as root: `sudo orcargo service status`"
+    } else {
+        "no; `orcargo service install` does"
+    }
+    .to_owned()
 }
 
 /// Whether it starts with the machine, holds the port and runs.

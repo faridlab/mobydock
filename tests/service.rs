@@ -707,3 +707,14 @@ fn status_tells_of_what_became_replaceable_and_does_not_start_that_program() {
         assert_eq!(*world.started.borrow(), Vec::<String>::new());
     }
 }
+
+#[test]
+fn a_user_is_pointed_to_the_service_of_the_whole_machine() {
+    let world = World::new();
+    install(&host(System::Linux, 0), &world, 7410).unwrap();
+    let text = service::status(&host(System::Linux, 1000), &world)
+        .unwrap()
+        .text();
+    assert!(text.contains("`sudo orcargo service status`"), "{text}");
+    assert!(!text.contains("service install"), "{text}");
+}

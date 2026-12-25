@@ -573,10 +573,16 @@ fn only_to_a_terminal() -> anyhow::Result<()> {
 
 /// The open store of the panel that runs on this data folder, and the port it listens on.
 fn store_of_panel(data: &Path) -> anyhow::Result<(Store, u16)> {
-    let stopped =
-        "the panel does not run on this data folder, so no link is made; start `orcargo serve`";
-    let store = Store::existing(data)?.context(stopped)?;
-    let port = lock::panel_port(data)?.context(stopped)?;
+    let stopped = || {
+        format!(
+            "no panel runs on the data folder {}, so no link is made. Run this as the user that runs \
+             the panel, with the same ORCARGO_DATA (`sudo orcargo ...` for a service installed as \
+             root), or start `orcargo serve`",
+            data.display()
+        )
+    };
+    let store = Store::existing(data)?.with_context(stopped)?;
+    let port = lock::panel_port(data)?.with_context(stopped)?;
     Ok((store, port))
 }
 
