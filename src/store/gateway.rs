@@ -25,10 +25,7 @@ pub struct Added {
 }
 
 /// A value that this program did not write, such as a name it refuses.
-fn odd(
-    column: usize,
-    why: impl Into<Box<dyn std::error::Error + Send + Sync>>,
-) -> rusqlite::Error {
+fn odd(column: usize, why: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, Type::Text, why.into())
 }
 
@@ -57,7 +54,7 @@ fn held(connection: &Connection) -> rusqlite::Result<Vec<Held>> {
         .query_map([], |row| {
             Ok(Held {
                 name: name(row, 0)?,
-                stack: Number(row.get(1)?),
+                stack: row.get::<_, Option<i64>>(1)?.map(Number),
                 service: row.get(2)?,
                 port: row.get(3)?,
                 upstreams: serde_json::from_str(&row.get::<_, String>(4)?)
@@ -120,8 +117,8 @@ impl Change<'_> {
             .map_err(|source| self.error(source))
     }
 
-    /// Writes who holds each name, in the place of what was there. A stack that was taken off the
-    /// list meanwhile gets nothing.
+    /// Writes who holds each name, in the place of what was there. A name of a stack that was taken
+    /// off the list meanwhile is kept as free.
     ///
     /// # Errors
     /// When the database cannot be used.
@@ -133,10 +130,10 @@ impl Change<'_> {
                     .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
                 self.transaction.execute(
                     "INSERT INTO names (name, stack, service, port, upstreams)
-                     SELECT ?1, number, ?3, ?4, ?5 FROM stacks WHERE number = ?2",
+                     VALUES (?1, (SELECT number FROM stacks WHERE number = ?2), ?3, ?4, ?5)",
                     params![
                         one.name.as_str(),
-                        one.stack.0,
+                        one.stack.map(|stack| stack.0),
                         one.service,
                         one.port,
                         upstreams
@@ -153,23 +150,24 @@ impl Change<'_> {
 mod tests {
     use super::super::tests::Scratch;
     use super::*;
-    use crate::gateway::plan::{DockerName, Upstream};
+    use crate::gateway::plan::Upstream;
 
     fn held_of(name: &Name, stack: Number) -> Held {
         Held {
             name: name.clone(),
-            stack,
+            stack: Some(stack),
             service: "web".to_owned(),
             port: NonZeroU16::new(80).unwrap(),
             upstreams: vec![Upstream {
-                container: DockerName::parse("shop-web-1").unwrap(),
-                network: DockerName::parse("shop_default").unwrap(),
+                container: "abc".to_owned(),
+                address: std::net::Ipv4Addr::new(172, 20, 0, 2),
+                network: "shop_default".to_owned(),
             }],
         }
     }
 
     #[test]
-    fn a_name_is_added_once_and_goes_with_its_stack() {
+    fn a_name_is_added_once_and_becomes_free_with_its_stack() {
         let scratch = Scratch::new("addresses");
         let mut store = Store::create(&scratch.data()).unwrap();
         let name = Name::parse("shop.localhost").unwrap();
@@ -192,9 +190,9 @@ mod tests {
         assert_eq!(store.added_addresses().unwrap()[0].service, "web");
         store.change(|change| change.remove_stack(stack)).unwrap();
         assert_eq!(store.added_addresses().unwrap(), []);
-        assert_eq!(store.held_names().unwrap(), []);
-        // One whose stack is gone meanwhile is left out, not an error.
+        assert_eq!(store.held_names().unwrap()[0].stack, None);
+        // One whose stack is gone meanwhile is kept as free, not an error.
         store.change(|change| change.hold_names(&held)).unwrap();
-        assert_eq!(store.held_names().unwrap(), []);
+        assert_eq!(store.held_names().unwrap()[0].stack, None);
     }
 }

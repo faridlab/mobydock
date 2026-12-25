@@ -91,6 +91,8 @@ what! {
     AddressAdded = "address_added",
     /// An added address was taken away.
     AddressRemoved = "address_removed",
+    /// A free name was given to a stack.
+    NameGiven = "name_given",
 }
 
 impl What {

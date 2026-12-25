@@ -45,7 +45,25 @@ pub struct Options {
     pub port: Port,
     /// What runs when it is told to stop, before its port closes.
     pub stopping: Box<dyn FnOnce() + Send>,
+    /// Keeps the gateway up to date, on a thread of its own.
+    pub gateway: Option<Gateway>,
 }
+
+/// What the thread of the gateway wakes up for, besides the time.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// Docker said that a container or a network came or went.
+    Happened,
+    /// The program that says so has ended.
+    Ended,
+    /// `serve` stops.
+    Stop,
+}
+
+/// Runs until it is woken with [`Wake::Stop`]. It gets what wakes it, how to wake itself, and where
+/// to write what it did.
+pub type Gateway =
+    Box<dyn FnOnce(&mpsc::Receiver<Wake>, &mpsc::Sender<Wake>, &mut dyn FnMut(&str)) + Send>;
 
 /// Who opened the port that is served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +96,7 @@ where
         accounts,
         port,
         stopping,
+        gateway,
     } = options;
     // Before the first request is answered: another program could have held the port while this one
     // was down, and received the sessions that browsers sent.
@@ -86,7 +105,7 @@ where
             .start(port == Port::Own)
             .map_err(io::Error::other)?;
     }
-    let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch));
+    let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch).names_in(data.clone()));
     let (stop, stopped) = mpsc::channel::<()>();
     let supervisor = {
         let panel = panel.clone();
@@ -94,11 +113,35 @@ where
             .name("alerts".to_owned())
             .spawn(move || supervise(&data, &panel, &machine, reread, &stopped))?
     };
+    let gateway = gateway
+        .map(|follow| {
+            let (tell, wake) = mpsc::channel();
+            let own = tell.clone();
+            std::thread::Builder::new()
+                .name("gateway".to_owned())
+                .spawn(move || follow(&wake, &own, &mut |line| log(&format!("gateway: {line}"))))
+                .map(|thread| (tell, thread))
+        })
+        .transpose()?;
     let result = http::serve_until_signal(listener, panel, identity, accounts, stopping);
     drop(stop);
+    if let Some((tell, thread)) = gateway {
+        // It has ended already when nobody listens.
+        drop(tell.send(Wake::Stop));
+        // It stops the program it follows; a command of Docker that hangs is not waited for.
+        finish(&thread);
+    }
     // It ends every watcher before it ends itself. Its panic was written by the hook.
     drop(supervisor.join());
     result
+}
+
+/// Waits a little for a thread that was told to end.
+fn finish(thread: &JoinHandle<()>) {
+    let until = Instant::now() + LAST;
+    while !thread.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The thread that watches one stack.

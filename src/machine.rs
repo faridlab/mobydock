@@ -131,6 +131,22 @@ pub trait Machine {
     fn now(&self) -> u64;
 }
 
+/// What `serve` needs besides, to hear what happens: a program that runs for as long as it is
+/// wanted.
+pub trait Follow: Machine {
+    /// Starts a program and gives every line it writes to `line`, on another thread, and `None`
+    /// once it has ended. Dropping what comes back stops the program.
+    ///
+    /// # Errors
+    /// When it is missing or cannot be started.
+    fn follow(
+        &self,
+        program: &str,
+        args: &[&str],
+        line: Box<dyn FnMut(Option<String>) + Send>,
+    ) -> Result<Box<dyn Send>, RunError>;
+}
+
 /// What `service` needs besides, to add and take away files of its own.
 pub trait Files: Machine {
     /// Makes a folder, and those above it that are missing.
@@ -428,6 +444,53 @@ impl Machine for Local {
     }
 }
 
+/// A program that is stopped when this is dropped.
+struct Followed(std::process::Child);
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        // It may have ended by itself; either way it is collected here.
+        drop(self.0.kill());
+        drop(self.0.wait());
+    }
+}
+
+impl Follow for Local {
+    fn follow(
+        &self,
+        program: &str,
+        args: &[&str],
+        mut line: Box<dyn FnMut(Option<String>) + Send>,
+    ) -> Result<Box<dyn Send>, RunError> {
+        let mut child = self::program(program)
+            .args(args)
+            .current_dir(&self.folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|source| match source.kind() {
+                std::io::ErrorKind::NotFound if self.folder.is_dir() => {
+                    RunError::Missing(program.to_owned())
+                }
+                _ => RunError::Failed {
+                    program: program.to_owned(),
+                    source,
+                },
+            })?;
+        let (sender, lines) = mpsc::channel();
+        stream_lines(child.stdout.take(), sender);
+        let followed = Followed(child);
+        std::thread::spawn(move || {
+            for text in lines {
+                line(Some(text));
+            }
+            line(None);
+        });
+        Ok(Box::new(followed))
+    }
+}
+
 impl Files for Local {
     fn make_folder(&self, path: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(path)
@@ -483,6 +546,24 @@ mod tests {
             .feed("cat", &[], "one\ntwo", Duration::from_secs(5))
             .unwrap();
         assert_eq!(output.stdout, "one\ntwo");
+    }
+
+    #[test]
+    fn a_followed_program_gives_its_lines_until_it_is_dropped() {
+        let machine = Local::new(std::env::temp_dir());
+        let (sender, lines) = mpsc::channel();
+        let followed = machine
+            .follow(
+                "sh",
+                &["-c", "echo one; echo two; exec sleep 600"],
+                Box::new(move |line| drop(sender.send(line))),
+            )
+            .unwrap();
+        let next = || lines.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(next().as_deref(), Some("one"));
+        assert_eq!(next().as_deref(), Some("two"));
+        drop(followed);
+        assert_eq!(next(), None);
     }
 
     #[test]

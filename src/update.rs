@@ -10,6 +10,7 @@ use thiserror::Error;
 use crate::asker::Asker;
 use crate::compose;
 use crate::config::{Stack, UpdateConfig};
+use crate::gateway::way;
 use crate::history::{self, Ending, Event, History, HistoryError, Kind};
 use crate::machine::Machine;
 use crate::probe::{self, message_of};
@@ -49,6 +50,9 @@ pub enum UpdateError {
     /// The env file cannot be read.
     #[error("{0}")]
     Settings(String),
+    /// The gateway is in a network that Compose would have to make anew.
+    #[error("{0}; nothing was changed")]
+    Gateway(String),
     /// The env file cannot be written.
     #[error("cannot change the env file: {0}")]
     Write(std::io::Error),
@@ -147,6 +151,18 @@ impl<'a> Change<'a> {
             ending,
             message: message.to_owned(),
         })
+    }
+
+    /// Writes that a change starts. The gateway first leaves a network that Compose is about to
+    /// make anew: with it there, `up` would stop the app and then fail.
+    fn begin(&mut self, event: &Event) -> Result<(), UpdateError> {
+        let left = way::make(self.stack, self.machine).map_err(UpdateError::Gateway)?;
+        for network in left {
+            self.person.show(&format!(
+                "The gateway left the network {network}, which Compose may have to make anew."
+            ));
+        }
+        Ok(self.write(event)?)
     }
 
     /// Writes the version in the env file.
@@ -359,7 +375,7 @@ pub fn update(
         (Some(last), Some(_)) => last.first,
         _ => started,
     };
-    change.write(&Event::Started {
+    change.begin(&Event::Started {
         time: started,
         kind: Kind::Update,
         from: from.clone(),
@@ -435,7 +451,7 @@ pub fn install(
         return Err(UpdateError::Refused);
     }
     let now = machine.now();
-    change.write(&Event::Started {
+    change.begin(&Event::Started {
         time: now,
         kind: Kind::Install,
         from: version.clone(),
@@ -609,7 +625,7 @@ pub fn rollback(
         return Err(UpdateError::Refused);
     }
 
-    change.write(&Event::Started {
+    change.begin(&Event::Started {
         time: machine.now(),
         kind: Kind::Rollback,
         from,

@@ -171,6 +171,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
     let data = world.folder.data();
     let accounts = Arc::new(Accounts::with_gate(&data, number, Gate::cheap(), || T).unwrap());
     let options = serve::Options {
+        gateway: None,
         data,
         reread: Duration::from_secs(1),
         launch: Box::new(|_, _, _, _| unreachable!()),

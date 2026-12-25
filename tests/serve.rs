@@ -224,6 +224,7 @@ fn start(folders: &Folders, world: &Arc<World>) -> u16 {
     let listener = http::listen(0).unwrap();
     let port = listener.local_addr().unwrap().port();
     let options = serve::Options {
+        gateway: None,
         data: folders.data(),
         reread: Duration::from_millis(50),
         launch: Box::new(|_, _, _, _| unreachable!("nothing is changed here")),

@@ -9,6 +9,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::gateway::name::Name;
+use crate::gateway::plan::PER_STACK;
 
 use crate::units::{Bytes, Length};
 
@@ -251,8 +252,18 @@ impl Environment {
                 return Err(ConfigError::ServerFolder(environment()));
             }
         }
+        if self.routes.len() > PER_STACK {
+            return Err(ConfigError::Routes {
+                environment: environment(),
+                reason: format!("a stack has at most {PER_STACK} names"),
+            });
+        }
         for (at, route) in self.routes.iter().enumerate() {
-            let twice = self.routes.iter().take(at).any(|one| one.name == route.name);
+            let twice = self
+                .routes
+                .iter()
+                .take(at)
+                .any(|one| one.name == route.name);
             let reason = if route.service.is_empty() {
                 Some(format!("`{}` names no service", route.name))
             } else if twice {

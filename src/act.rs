@@ -5,6 +5,7 @@ use thiserror::Error;
 
 use crate::compose;
 use crate::config::Stack;
+use crate::gateway::way;
 use crate::history::{History, HistoryError};
 use crate::machine::Machine;
 use crate::probe::{self, message_of};
@@ -55,6 +56,16 @@ pub enum ActError {
     Docker(String),
 }
 
+/// Has the gateway leave a network that Compose is about to make anew.
+fn make_way(stack: &Stack, machine: &dyn Machine, person: &mut dyn Person) -> Result<(), ActError> {
+    for network in way::make(stack, machine).map_err(ActError::Docker)? {
+        person.show(&format!(
+            "The gateway left the network {network}, which Compose may have to make anew."
+        ));
+    }
+    Ok(())
+}
+
 /// Does it, and shows the command.
 ///
 /// # Errors
@@ -75,6 +86,7 @@ pub fn run(
     }
     let (verb, name) = match action {
         Action::StartAll => {
+            make_way(stack, machine, person)?;
             person.show("> docker compose up -d");
             return compose::up(stack, machine).map_err(docker);
         }
@@ -94,6 +106,7 @@ pub fn run(
     }
     let project = compose::project(stack, machine).map_err(docker)?;
     if verb == "start" && project.services.contains_key(name) {
+        make_way(stack, machine, person)?;
         person.show(&format!("> docker compose up -d {name}"));
         return compose::up_one(stack, machine, name).map_err(docker);
     }

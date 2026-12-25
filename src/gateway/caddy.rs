@@ -1,5 +1,6 @@
 //! The configuration of Caddy, as JSON built from checked values. No effects here.
 
+use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
 
 use serde_json::{json, Value};
@@ -8,9 +9,12 @@ use super::name::Name;
 use super::plan::Upstream;
 
 /// Where Caddy takes new configurations: a socket inside its container, not a port.
-pub const ADMIN: &str = "unix//run/caddy-admin.sock";
+pub const SOCKET: &str = "/run/caddy-admin.sock";
 /// The header that says an answer is the gateway's own, not the app's.
 pub const OWN: &str = "Orcargo-Gateway";
+/// Headers in which a visitor could claim to come from somewhere else. Caddy writes
+/// `X-Forwarded-For` itself and takes none from a visitor.
+const CLAIMED: [&str; 3] = ["Forwarded", "X-Real-IP", "True-Client-IP"];
 
 /// One name and where it leads.
 #[derive(Debug)]
@@ -21,190 +25,151 @@ pub struct Route<'a> {
     pub upstreams: &'a [Upstream],
     /// The port inside them.
     pub port: NonZeroU16,
-    /// While a change of its stack runs: the moment, in seconds since 1970, after which the gateway
-    /// stops saying so by itself.
-    pub updating_until: Option<u64>,
 }
 
-/// A small page. It names no stack, service or address. The styles are on the elements: braces in a
-/// body could be read by Caddy as a value to fill in.
-fn page(sentence: &str) -> String {
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>Not available</title></head>\
-         <body style=\"font:1.1rem/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 1rem\">\
-         <p>{sentence}</p></body></html>"
-    )
-}
+/// The one page of the gateway. It names no stack, service or address. The styles are on the
+/// elements: braces in a body could be read by Caddy as a value to fill in.
+const PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+    <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+    <title>Not available</title></head>\
+    <body style=\"font:1.1rem/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 1rem\">\
+    <p>This page is not available at the moment. It should be back soon; please try again in a few minutes.</p>\
+    </body></html>";
 
-fn own_answer(status: u16, sentence: &str) -> Value {
+fn unavailable(status: u16) -> Value {
     let mut headers = json!({
         "Content-Type": ["text/html; charset=utf-8"],
         "Cache-Control": ["no-store"],
+        "Retry-After": ["60"],
     });
     if let Some(headers) = headers.as_object_mut() {
         headers.insert(OWN.to_owned(), json!(["unavailable"]));
-        if status == 503 {
-            headers.insert("Retry-After".to_owned(), json!(["60"]));
-        }
     }
-    json!({
-        "handler": "static_response",
-        "status_code": status,
-        "headers": headers,
-        "body": page(sentence),
-    })
+    json!({"handler": "static_response", "status_code": status, "headers": headers, "body": PAGE})
 }
-
-const UNAVAILABLE: &str =
-    "This page is not available at the moment. Please try again in a few minutes.";
-const UPDATING: &str = "This app is being updated and will be back soon.";
 
 fn handle(route: &Route<'_>) -> Value {
     let handler = if route.upstreams.is_empty() {
-        own_answer(503, UNAVAILABLE)
+        unavailable(503)
     } else {
         let dial: Vec<Value> = route
             .upstreams
             .iter()
-            .map(|up| json!({"dial": format!("{}:{}", up.container.as_str(), route.port)}))
+            .map(|up| json!({"dial": format!("{}:{}", up.address, route.port)}))
             .collect();
-        // Only a connection that could not be made is tried again, so no request is sent twice.
-        let retries = dial.len() - 1;
+        let others = dial.len() - 1;
         json!({
             "handler": "reverse_proxy",
             "upstreams": dial,
-            "load_balancing": {"selection_policy": {"policy": "round_robin"}, "retries": retries},
-            "transport": {"protocol": "http", "dial_timeout": "3s"},
+            // A connection that could not be made is tried on another container. A request that was
+            // sent is never sent again: no method is one that may be.
+            "load_balancing": {
+                "selection_policy": {"policy": "round_robin"},
+                "retries": others,
+                "retry_match": [{"method": ["NEVER"]}],
+            },
+            "headers": {"request": {"delete": CLAIMED}},
+            "transport": {"protocol": "http", "dial_timeout": "3s", "response_header_timeout": "60s"},
             // A new configuration does not end the open WebSockets at once.
             "stream_close_delay": "1h",
         })
     };
-    json!({"match": [{"host": [route.name]}], "handle": [handler], "terminal": true})
+    let name = route.name.as_str();
+    // Browsers may send a name with a dot at its end.
+    let hosts = [name.to_owned(), format!("{name}.")];
+    json!({"match": [{"host": hosts}], "handle": [handler], "terminal": true})
 }
 
-/// The whole configuration.
+/// The whole configuration, listening on the one address where visitors come in.
 #[must_use]
-pub fn config(routes: &[Route<'_>]) -> String {
+pub fn config(listen: Ipv4Addr, routes: &[Route<'_>]) -> Value {
     let mut all: Vec<Value> = routes.iter().map(handle).collect();
-    all.push(json!({"handle": [own_answer(404, "There is nothing at this address.")]}));
-    // What answers when the gateway itself could not get an answer. An error that the app sends is
-    // no such error, and is passed on as it is.
-    let failed = "{http.error.status_code} >= 502";
-    let mut errors: Vec<Value> = routes
-        .iter()
-        .filter_map(|route| {
-            let until = route.updating_until?;
-            let expression = format!("{failed} && {{time.now.unix}} < {until}");
-            Some(json!({
-                "match": [{"host": [route.name], "expression": expression}],
-                "handle": [own_answer(503, UPDATING)],
-                "terminal": true,
-            }))
-        })
-        .collect();
-    errors.push(json!({
-        "match": [{"expression": failed}],
-        "handle": [own_answer(503, UNAVAILABLE)],
-    }));
+    // A name nobody has: without this Caddy answers 200, and a wrong name looks healthy.
+    all.push(json!({"handle": [{"handler": "static_response", "status_code": 421}]}));
+    // What answers when the gateway could get no answer. An error that the app sends is no such
+    // error, and is passed on as it is.
+    let errors = json!([
+        {"match": [{"expression": "{http.error.status_code} == 504"}], "handle": [unavailable(504)], "terminal": true},
+        {"match": [{"expression": "{http.error.status_code} >= 502"}], "handle": [unavailable(503)]},
+    ]);
     json!({
-        "admin": {"listen": ADMIN},
+        "admin": {"listen": format!("unix/{SOCKET}")},
+        // What Caddy would write about a request holds the address of the visitor.
+        "logging": {"logs": {"default": {"exclude": ["http.log.access", "http.log.error"]}}},
         "apps": {"http": {"servers": {"web": {
-            "listen": [":80"],
+            "listen": [format!("{listen}:80")],
+            // Certificates are never made by a rule of Caddy's own: it would make a root
+            // certificate for local names.
             "automatic_https": {"disable": true},
             "routes": all,
             "errors": {"routes": errors},
         }}}},
     })
-    .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::plan::DockerName;
 
-    fn up(container: &str) -> Upstream {
+    fn up(last: u8) -> Upstream {
         Upstream {
-            container: DockerName::parse(container).unwrap(),
-            network: DockerName::parse("n").unwrap(),
+            container: "id".to_owned(),
+            address: Ipv4Addr::new(172, 20, 0, last),
+            network: "n".to_owned(),
         }
     }
 
-    fn read(routes: &[Route<'_>]) -> Value {
-        serde_json::from_str(&config(routes)).unwrap()
-    }
-
     #[test]
-    fn a_name_leads_to_its_containers_and_nowhere_else() {
-        let (shop, blog) = (
-            Name::parse("shop.localhost").unwrap(),
-            Name::parse("blog.localhost").unwrap(),
-        );
-        let ups = [up("a-web-1"), up("a-web-2")];
-        let port = NonZeroU16::new(8080).unwrap();
-        let config = read(&[
-            Route {
-                name: &shop,
-                upstreams: &ups,
-                port,
-                updating_until: Some(900),
-            },
-            Route {
-                name: &blog,
-                upstreams: &[],
-                port,
-                updating_until: None,
-            },
-        ]);
-        assert_eq!(config["admin"]["listen"], ADMIN);
-        let server = &config["apps"]["http"]["servers"]["web"];
-        let proxy = &server["routes"][0]["handle"][0];
-        assert_eq!(server["routes"][0]["match"][0]["host"][0], "shop.localhost");
-        assert_eq!(proxy["upstreams"][0]["dial"], "a-web-1:8080");
-        assert_eq!(proxy["upstreams"][1]["dial"], "a-web-2:8080");
-        assert_eq!(proxy["load_balancing"]["retries"], 1);
-        // A name without a container answers by itself, and so does a name nobody has.
-        assert_eq!(server["routes"][1]["handle"][0]["status_code"], 503);
-        assert_eq!(server["routes"][2]["handle"][0]["status_code"], 404);
-    }
-
-    #[test]
-    fn an_app_that_does_not_answer_gets_a_page_that_ends_by_itself() {
+    fn a_name_leads_to_addresses_and_nowhere_else() {
         let shop = Name::parse("shop.localhost").unwrap();
-        let port = NonZeroU16::new(80).unwrap();
-        let ups = [up("a-web-1")];
-        let config = read(&[Route {
-            name: &shop,
-            upstreams: &ups,
-            port,
-            updating_until: Some(900),
-        }]);
-        let errors = &config["apps"]["http"]["servers"]["web"]["errors"]["routes"];
-        let updating = errors[0]["match"][0]["expression"].as_str().unwrap();
-        assert!(updating.ends_with("{time.now.unix} < 900"), "{updating}");
-        for one in [&errors[0]["handle"][0], &errors[1]["handle"][0]] {
-            assert_eq!(one["status_code"], 503);
-            assert_eq!(one["headers"]["Retry-After"][0], "60");
-            let body = one["body"].as_str().unwrap();
-            assert!(!body.contains(['{', '}']), "{body}");
-            for inside in ["shop", "a-web", "8080", "localhost"] {
-                assert!(!body.contains(inside), "{body}");
-            }
-        }
-        assert!(errors[1]["handle"][0]["body"]
-            .as_str()
+        let blog = Name::parse("blog.localhost").unwrap();
+        let ups = [up(2), up(3)];
+        let port = NonZeroU16::new(8080).unwrap();
+        let config = config(
+            Ipv4Addr::new(10, 0, 0, 2),
+            &[
+                Route {
+                    name: &shop,
+                    upstreams: &ups,
+                    port,
+                },
+                Route {
+                    name: &blog,
+                    upstreams: &[],
+                    port,
+                },
+            ],
+        );
+        assert_eq!(config["admin"]["listen"], "unix//run/caddy-admin.sock");
+        let server = &config["apps"]["http"]["servers"]["web"];
+        assert_eq!(server["listen"], json!(["10.0.0.2:80"]));
+        assert_eq!(server["automatic_https"]["disable"], true);
+        assert_eq!(
+            server["routes"][0]["match"][0]["host"],
+            json!(["shop.localhost", "shop.localhost."])
+        );
+        let proxy = &server["routes"][0]["handle"][0];
+        assert_eq!(proxy["upstreams"][0]["dial"], "172.20.0.2:8080");
+        assert_eq!(proxy["upstreams"][1]["dial"], "172.20.0.3:8080");
+        assert_eq!(proxy["load_balancing"]["retries"], 1);
+        assert_eq!(proxy["transport"]["response_header_timeout"], "60s");
+        assert!(proxy["headers"]["request"]["delete"]
+            .as_array()
             .unwrap()
-            .contains("try again"));
-        // Without a change that runs, only the plain page is there.
-        let plain = read(&[Route {
-            name: &shop,
-            upstreams: &ups,
-            port,
-            updating_until: None,
-        }]);
-        let errors = &plain["apps"]["http"]["servers"]["web"]["errors"]["routes"];
-        assert_eq!(errors.as_array().unwrap().len(), 1);
+            .contains(&json!("X-Real-IP")));
+        assert_eq!(proxy["stream_close_delay"], "1h");
+        // A name without a container answers by itself; a name nobody has gets no text.
+        assert_eq!(server["routes"][1]["handle"][0]["status_code"], 503);
+        assert_eq!(
+            server["routes"][2]["handle"][0],
+            json!({"handler": "static_response", "status_code": 421})
+        );
+        for (at, status) in [(0, 504), (1, 503)] {
+            let page = &server["errors"]["routes"][at]["handle"][0];
+            assert_eq!(page["status_code"], status);
+            assert_eq!(page["headers"]["Cache-Control"][0], "no-store");
+            let body = page["body"].as_str().unwrap();
+            assert!(!body.contains(['{', '}']), "{body}");
+        }
     }
 }

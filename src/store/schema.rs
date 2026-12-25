@@ -118,10 +118,11 @@ pub(super) const STEPS: &[&str] = &[
         service TEXT NOT NULL,
         port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535)
     ) STRICT;
-    -- Who holds each name, and the containers it led to when they were last seen (JSON).
+    -- Who holds each name, and the containers it led to when they were last seen (JSON). No stack:
+    -- the name became free, and waits for a person to say who gets it.
     CREATE TABLE names (
         name TEXT PRIMARY KEY,
-        stack INTEGER NOT NULL REFERENCES stacks ON DELETE CASCADE,
+        stack INTEGER REFERENCES stacks ON DELETE SET NULL,
         service TEXT NOT NULL,
         port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
         upstreams TEXT NOT NULL
@@ -223,7 +224,7 @@ mod tests {
                  INSERT INTO key_check VALUES (1, 'file', x'', x'01');",
             )
             .unwrap();
-        migrate(&mut connection, path, STEPS).unwrap();
+        migrate(&mut connection, path, &STEPS[..2]).unwrap();
         for (table, rows) in [("stacks", 1), ("key_check", 1), ("people", 0), ("panel", 1)] {
             assert_eq!(count(&connection, table).unwrap(), rows, "{table}");
         }

@@ -132,6 +132,17 @@ pub struct Project {
     /// The services that take part, without those of a profile that is off.
     #[serde(default)]
     pub services: BTreeMap<String, ServiceSpec>,
+    /// The networks, by their names in the file.
+    #[serde(default)]
+    pub networks: BTreeMap<String, NetworkSpec>,
+}
+
+/// One network of the Compose file.
+#[derive(Debug, Default, Deserialize)]
+pub struct NetworkSpec {
+    /// The name Docker has for it.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// One service of the Compose file.
@@ -145,6 +156,9 @@ pub struct ServiceSpec {
     /// `host`, `bridge`, `service:<name>` and so on; empty when the service has networks of the file.
     #[serde(default)]
     pub network_mode: String,
+    /// Its networks, by their names in the file.
+    #[serde(default)]
+    pub networks: BTreeMap<String, serde_json::Value>,
 }
 
 /// A port a service opens on the machine.
@@ -201,6 +215,19 @@ fn override_file(file: &Path, machine: &dyn Machine) -> Option<PathBuf> {
     .find(|path| machine.exists(path))
 }
 
+/// What `up -d` would do, in Compose's words, without doing it.
+///
+/// # Errors
+/// The message of Docker. It can hold values of settings.
+pub(crate) fn would_up(stack: &Stack, machine: &dyn Machine) -> Result<String, String> {
+    let output = compose_output(stack, machine, &["--dry-run", "up", "-d"], START_LIMIT)?;
+    if output.success {
+        Ok(output.stdout + &output.stderr)
+    } else {
+        Err(output.stderr)
+    }
+}
+
 /// Runs `docker compose` for the stack and gives its result, or its message when it fails.
 fn compose(
     stack: &Stack,
@@ -208,6 +235,20 @@ fn compose(
     args: &[&str],
     limit: Duration,
 ) -> Result<String, String> {
+    let output = compose_output(stack, machine, args, limit)?;
+    if output.success {
+        Ok(output.stdout)
+    } else {
+        Err(output.stderr)
+    }
+}
+
+fn compose_output(
+    stack: &Stack,
+    machine: &dyn Machine,
+    args: &[&str],
+    limit: Duration,
+) -> Result<Output, String> {
     let file = stack.path(&stack.settings.compose_file);
     let file = file.to_string_lossy();
     let env_file = stack
@@ -226,14 +267,9 @@ fn compose(
         all.extend(["--env-file", env_file]);
     }
     all.extend(args);
-    let output = machine
+    machine
         .run("docker", &all, limit)
-        .map_err(|error| error.to_string())?;
-    if output.success {
-        Ok(output.stdout)
-    } else {
-        Err(output.stderr)
-    }
+        .map_err(|error| error.to_string())
 }
 
 /// The containers of the stack, also the stopped ones.

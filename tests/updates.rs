@@ -29,6 +29,19 @@ struct Server {
     /// Nothing was ever started here.
     empty: Cell<bool>,
     volumes: Cell<&'static str>,
+    gateway: Cell<Gateway>,
+}
+
+/// The gateway of the machine, as far as an update meets it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gateway {
+    None,
+    /// In the network of the stack, which the Compose file leaves as it is.
+    Joined,
+    /// In it, and the Compose file asks for another one.
+    InTheWay,
+    /// The same, and it cannot be taken out.
+    Stuck,
 }
 
 impl Server {
@@ -47,6 +60,7 @@ impl Server {
             in_shell: Cell::new(false),
             empty: Cell::new(false),
             volumes: Cell::new(""),
+            gateway: Cell::new(Gateway::None),
         }
     }
 
@@ -88,6 +102,32 @@ impl Machine for Server {
                 stderr: String::new(),
             })
         };
+        if line.starts_with("docker inspect --type container") {
+            return Ok(Output {
+                success: self.gateway.get() != Gateway::None,
+                stdout: "orcargo-gateway,shop_default,\n".to_owned(),
+                stderr: String::new(),
+            });
+        }
+        if line.starts_with("docker network ls") {
+            return good("shop_default\n".to_owned());
+        }
+        if line.contains("--dry-run up -d") {
+            return good(if self.gateway.get() == Gateway::Joined {
+                " Container app Running \n".to_owned()
+            } else {
+                " Container app Stopping \n Network shop_default Removing \n".to_owned()
+            });
+        }
+        if line.starts_with("docker network disconnect") {
+            assert_eq!(line, "docker network disconnect shop_default orcargo-gateway");
+            self.done.borrow_mut().push("leave".to_owned());
+            return Ok(Output {
+                success: self.gateway.get() != Gateway::Stuck,
+                stdout: String::new(),
+                stderr: "cannot".to_owned(),
+            });
+        }
         if line.contains("docker info") {
             good(r#"{"ServerVersion":"27","MemTotal":1,"DockerRootDir":"/"}"#.to_owned())
         } else if line.contains("config --format") {
@@ -577,4 +617,26 @@ fn an_update_needs_something_that_runs() {
         UpdateError::Nothing
     ));
     assert_eq!(server.did(), "");
+}
+
+#[test]
+fn the_gateway_leaves_a_network_compose_has_to_make_anew_before_anything_changes() {
+    let server = Server::new();
+    server.gateway.set(Gateway::InTheWay);
+    update_to(&server, "1.1").unwrap();
+    assert!(server.did().starts_with("leave, "), "{}", server.did());
+
+    // One the file leaves alone stays joined.
+    let server = Server::new();
+    server.gateway.set(Gateway::Joined);
+    update_to(&server, "1.1").unwrap();
+    assert!(!server.did().contains("leave"), "{}", server.did());
+
+    // When it cannot leave, `up` would stop the app and fail: so nothing is started at all.
+    let server = Server::new();
+    server.gateway.set(Gateway::Stuck);
+    let error = update_to(&server, "1.1").unwrap_err();
+    assert!(error.to_string().ends_with("nothing was changed"), "{error}");
+    assert_eq!(server.did(), "leave");
+    assert_eq!(server.written_version(), "1.0");
 }

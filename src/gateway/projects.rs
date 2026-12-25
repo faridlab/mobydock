@@ -1,0 +1,176 @@
+//! What Docker Compose says about each stack that has an address. It is asked on a thread of its own
+//! and only when a file of the stack changed, so that one that is slow holds up no other.
+
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash as _, Hasher as _};
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::plan::{Project, Service};
+use crate::compose;
+use crate::config::Stack;
+use crate::machine::Machine;
+use crate::probe::{self, message_of};
+use crate::store::Number;
+
+/// After a success, asked again after this long, for what a Compose file takes from other files.
+const AGAIN: Duration = Duration::from_mins(5);
+/// After a failure, sooner.
+const AGAIN_AFTER_FAILURE: Duration = Duration::from_secs(30);
+
+type Answer = Result<Project, String>;
+
+struct Slot {
+    /// The settings and files that were asked about.
+    key: u64,
+    asked: Instant,
+    answer: Option<Answer>,
+    waiting: Option<Receiver<Answer>>,
+}
+
+impl Slot {
+    fn take(&mut self, got: Result<Answer, TryRecvError>) {
+        match got {
+            Ok(answer) => self.answer = Some(answer),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.answer = Some(Err("asking Docker Compose broke off".to_owned()));
+            }
+        }
+        self.waiting = None;
+    }
+}
+
+/// What is known about the stacks.
+pub struct Projects<M> {
+    machine: Box<dyn Fn(&Stack) -> M + Send>,
+    slots: HashMap<i64, Slot>,
+}
+
+/// Changes when a setting of the stack, or a file Compose reads for it, changes.
+fn key(stack: &Stack, machine: &dyn Machine) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    format!("{stack:?}").hash(&mut hasher);
+    let file = stack.path(&stack.settings.compose_file);
+    let beside = [
+        "compose.override.yaml",
+        "compose.override.yml",
+        "docker-compose.override.yaml",
+        "docker-compose.override.yml",
+        ".env",
+    ]
+    .map(|name| file.with_file_name(name));
+    let env_file = stack
+        .settings
+        .env_file
+        .as_ref()
+        .map(|path| stack.path(path));
+    for path in beside.into_iter().chain([file]).chain(env_file) {
+        machine.read(&path).ok().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// A path without its `.` and `..`, as Compose writes the folder of a project.
+fn plain(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => drop(plain.pop()),
+            part => plain.push(part),
+        }
+    }
+    plain
+}
+
+fn ask(stack: &Stack, machine: &dyn Machine) -> Answer {
+    let settings = probe::settings(stack, machine)?;
+    let project =
+        compose::project(stack, machine).map_err(|error| message_of(&settings, &error))?;
+    let file = plain(&stack.path(&stack.settings.compose_file));
+    let networks = project.networks;
+    let services = project
+        .services
+        .into_iter()
+        .map(|(name, service)| {
+            let networks = service
+                .networks
+                .into_keys()
+                .filter_map(|key| Some(networks.get(&key)?.name.clone()))
+                .collect();
+            let service = Service {
+                on_host: service.network_mode == "host",
+                networks,
+            };
+            (name, service)
+        })
+        .collect();
+    Ok(Project {
+        name: project.name,
+        folder: file.parent().map(Path::to_owned).unwrap_or_default(),
+        services,
+    })
+}
+
+impl<M: Machine + Send + 'static> Projects<M> {
+    /// Nothing is known yet. `machine` gives the machine in the folder of a stack.
+    pub fn new(machine: impl Fn(&Stack) -> M + Send + 'static) -> Self {
+        Self {
+            machine: Box::new(machine),
+            slots: HashMap::new(),
+        }
+    }
+
+    /// Takes what has answered, and asks again when something changed. It does not wait.
+    pub fn look(&mut self, number: Number, stack: Arc<Stack>) {
+        let machine = (self.machine)(&stack);
+        let key = key(&stack, &machine);
+        let slot = self.slots.entry(number.0).or_insert(Slot {
+            key,
+            asked: Instant::now(),
+            answer: None,
+            waiting: None,
+        });
+        if let Some(waiting) = &slot.waiting {
+            slot.take(waiting.try_recv());
+        }
+        let again = match &slot.answer {
+            Some(Err(_)) => AGAIN_AFTER_FAILURE,
+            _ => AGAIN,
+        };
+        let due = slot.answer.is_none() || slot.key != key || slot.asked.elapsed() >= again;
+        if slot.waiting.is_none() && due {
+            let (sender, receiver) = mpsc::channel();
+            let thread = std::thread::Builder::new().name(format!("compose {number}"));
+            // Nobody listens when the stack is gone meanwhile.
+            let asked = thread.spawn(move || drop(sender.send(ask(&stack, &machine))));
+            if let Err(error) = asked {
+                slot.answer = Some(Err(format!("cannot ask Docker Compose: {error}")));
+                return;
+            }
+            slot.key = key;
+            slot.asked = Instant::now();
+            slot.waiting = Some(receiver);
+        }
+    }
+
+    /// Waits for every question that is out. Each one ends by itself, after the time Compose gets.
+    pub fn wait(&mut self) {
+        for slot in self.slots.values_mut() {
+            if let Some(waiting) = &slot.waiting {
+                let got = waiting.recv().map_err(|_| TryRecvError::Disconnected);
+                slot.take(got);
+            }
+        }
+    }
+
+    /// The last answer about a stack.
+    #[must_use]
+    pub fn answer(&self, number: Number) -> Option<Result<Project, String>> {
+        self.slots.get(&number.0)?.answer.clone()
+    }
+}

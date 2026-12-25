@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::fs::File;
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -239,6 +240,8 @@ pub(crate) struct StackChanges {
 pub struct Panel<M> {
     sites: RwLock<Vec<Arc<Site<M>>>>,
     launch: Launch,
+    /// Where the gateway says who holds each name.
+    data: Option<PathBuf>,
 }
 
 /// How the alerts of a stack stand.
@@ -287,6 +290,7 @@ impl<M: Machine + Sync> Panel<M> {
         Self {
             sites: RwLock::new(sites),
             launch,
+            data: None,
         }
     }
 
@@ -297,9 +301,17 @@ impl<M: Machine + Sync> Panel<M> {
         let panel = Self {
             sites: RwLock::new(Vec::new()),
             launch,
+            data: None,
         };
         panel.update(list, machine);
         panel
+    }
+
+    /// Lets `check` say when another stack holds a name, from the data folder.
+    #[must_use]
+    pub fn names_in(mut self, data: PathBuf) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Takes over what the list says now. What was learned about a stack that did not change stays.
@@ -396,7 +408,11 @@ impl<M: Machine + Sync> Panel<M> {
         };
         match (ask.method, what) {
             ("GET", "status") => ready.status(&site.look),
-            ("GET", "check") => text_of(&check::run(&ready.stack, &ready.machine)),
+            ("GET", "check") => text_of(&check::run_with_names(
+                &ready.stack,
+                &ready.machine,
+                self.data.as_deref(),
+            )),
             ("GET", "usage") => ready.usage(),
             ("GET", "history") => ready.history(ask.query),
             ("GET", "logs") => ready.logs(ask.query),
