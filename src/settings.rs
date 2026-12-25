@@ -1,0 +1,195 @@
+//! The env file of a stack: which settings are there, never what they hold.
+
+use std::collections::BTreeMap;
+
+/// Values shorter than this are not hidden: hiding `1` or `on` would make every message unreadable.
+const SHORTEST_HIDDEN: usize = 4;
+
+/// The settings of an env file. The values never leave this type.
+#[derive(Default)]
+pub struct Settings(BTreeMap<String, String>);
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Settings").field(&self.0.keys()).finish()
+    }
+}
+
+/// How the settings differ from the example.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Difference {
+    /// Named in the example, absent here.
+    pub missing: Vec<String>,
+    /// Filled in the example, empty here.
+    pub empty: Vec<String>,
+    /// Still holding a text such as `<your key>` or `change-me`.
+    pub placeholder: Vec<String>,
+}
+
+impl Settings {
+    /// Reads the text of an env file. As in Compose, the last line of a name wins.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut settings = BTreeMap::new();
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            let line = line.trim_start();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            if line.starts_with('#') {
+                continue;
+            }
+            let Some((name, rest)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value(rest.trim_start(), &mut lines);
+            settings.insert(name.trim_end().to_owned(), value);
+        }
+        Self(settings)
+    }
+
+    /// Compares with the example the product ships.
+    #[must_use]
+    pub fn compare(&self, example: &Self) -> Difference {
+        let mut difference = Difference::default();
+        for (name, sample) in &example.0 {
+            match self.0.get(name) {
+                None => difference.missing.push(name.clone()),
+                Some(value) if value.is_empty() && !sample.is_empty() => {
+                    difference.empty.push(name.clone());
+                }
+                Some(_) => {}
+            }
+        }
+        difference.placeholder = self
+            .0
+            .iter()
+            .filter(|(_, value)| is_placeholder(value))
+            .map(|(name, _)| name.clone())
+            .collect();
+        difference
+    }
+
+    /// Replaces every value of the settings in a text, so messages of other programs can be shown.
+    #[must_use]
+    pub fn hide(&self, text: &str) -> String {
+        let mut values: Vec<&str> = self
+            .0
+            .values()
+            .flat_map(|value| value.lines())
+            .map(str::trim)
+            .filter(|value| value.len() >= SHORTEST_HIDDEN)
+            .collect();
+        // Longest first, so a value inside another one leaves nothing of the longer one behind.
+        values.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
+        values.iter().fold(text.to_owned(), |text, value| {
+            text.replace(value, "[hidden]")
+        })
+    }
+}
+
+/// One value, without its quotes. A quoted value may go on over several lines.
+fn value(rest: &str, lines: &mut std::str::Lines<'_>) -> String {
+    let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+        let end = rest.find(" #").unwrap_or(rest.len());
+        let value = rest.get(..end).unwrap_or(rest).trim_end();
+        return if value.starts_with('#') {
+            String::new()
+        } else {
+            value.to_owned()
+        };
+    };
+    let mut value = String::new();
+    let mut line = rest.strip_prefix(quote).unwrap_or(rest);
+    loop {
+        let mut escaped = false;
+        for c in line.chars() {
+            if c == quote && !escaped {
+                return value;
+            }
+            escaped = c == '\\' && !escaped && quote == '"';
+            value.push(c);
+        }
+        let Some(next) = lines.next() else {
+            return value;
+        };
+        value.push('\n');
+        line = next;
+    }
+}
+
+fn is_placeholder(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    (value.starts_with('<') && value.ends_with('>'))
+        || [
+            "change-me",
+            "changeme",
+            "change_me",
+            "replace-me",
+            "replace_me",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_forms_compose_reads() {
+        let settings = Settings::parse(
+            "# comment\nA=one\nexport B = \"two # not a comment\"\nC='three' # comment\nD=four # comment\nE=\nA=last\nF=\"a\nb\"\nG=after\nH= # empty\nnot a setting\n",
+        );
+        let expected = [
+            ("A", "last"),
+            ("B", "two # not a comment"),
+            ("C", "three"),
+            ("D", "four"),
+            ("E", ""),
+            ("F", "a\nb"),
+            ("G", "after"),
+            ("H", ""),
+        ];
+        assert_eq!(
+            settings.0,
+            expected
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect()
+        );
+    }
+
+    #[test]
+    fn names_what_differs_from_the_example() {
+        let example =
+            Settings::parse("URL=https://example.com\nKEY=\nPASSWORD=<a password>\nMAIL=x");
+        let settings = Settings::parse("URL=\nPASSWORD=<a password>\nMAIL=change-me\nEXTRA=1");
+        assert_eq!(
+            settings.compare(&example),
+            Difference {
+                missing: vec!["KEY".to_owned()],
+                empty: vec!["URL".to_owned()],
+                placeholder: vec!["MAIL".to_owned(), "PASSWORD".to_owned()],
+            }
+        );
+    }
+
+    #[test]
+    fn hides_every_value_also_over_several_lines() {
+        let settings =
+            Settings::parse("A=secret\nB=secret-long\nC=\"first line\nsecond line\"\nD=on");
+        assert_eq!(
+            settings.hide("got secret-long, secret, second line; on"),
+            "got [hidden], [hidden], [hidden]; on"
+        );
+    }
+
+    #[test]
+    fn debug_shows_names_only() {
+        let shown = format!("{:?}", Settings::parse("KEY=secret"));
+        assert!(
+            shown.contains("KEY") && !shown.contains("secret"),
+            "{shown}"
+        );
+    }
+}

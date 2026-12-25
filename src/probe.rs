@@ -1,0 +1,248 @@
+//! Questions that both `check` and `status` ask.
+
+use std::time::Duration;
+
+use crate::config::Stack;
+use crate::machine::Machine;
+use crate::report::{Finding, Outcome};
+use crate::settings::Settings;
+use crate::units::Bytes;
+
+const QUICK: Duration = Duration::from_secs(15);
+const COMMAND: Duration = Duration::from_secs(120);
+const LONGEST_MESSAGE: usize = 300;
+
+/// What Docker says about the machine it runs on.
+#[derive(Debug)]
+pub struct Engine {
+    /// Its version.
+    pub version: String,
+    /// The memory it can use.
+    pub memory: Bytes,
+    /// Where it keeps images and volumes.
+    pub folder: String,
+}
+
+/// Asks the Docker engine who it is.
+///
+/// # Errors
+/// Why Docker cannot be reached.
+pub fn engine(machine: &dyn Machine) -> Result<Engine, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Info {
+        #[serde(default)]
+        server_version: String,
+        #[serde(default)]
+        mem_total: u64,
+        #[serde(default)]
+        docker_root_dir: String,
+    }
+    let output = machine
+        .run("docker", &["info", "--format", "{{json .}}"], QUICK)
+        .map_err(|error| error.to_string())?;
+    let info: Option<Info> = serde_json::from_str(&output.stdout).ok();
+    match info {
+        Some(info) if output.success && !info.server_version.is_empty() => Ok(Engine {
+            version: info.server_version,
+            memory: Bytes(info.mem_total),
+            folder: info.docker_root_dir,
+        }),
+        _ => Err(if output.stderr.trim().is_empty() {
+            "Docker does not answer".to_owned()
+        } else {
+            output.stderr
+        }),
+    }
+}
+
+/// The free space where Docker keeps its data, or beside the stack when Docker runs in a virtual
+/// machine whose disk is not visible from here.
+pub fn disk(
+    stack: &Stack,
+    machine: &dyn Machine,
+    engine: Option<&Engine>,
+    least: Option<Bytes>,
+) -> Finding {
+    const LABEL: &str = "disk";
+    let docker = engine
+        .map(|engine| engine.folder.as_str())
+        .filter(|folder| !folder.is_empty() && machine.exists(folder.as_ref()));
+    let folder = docker.map_or_else(
+        || stack.folder.to_string_lossy().into_owned(),
+        ToOwned::to_owned,
+    );
+    let output = match machine.run("df", &["-Pk", &folder], QUICK) {
+        Ok(output) => output,
+        Err(error) => return Finding::new(LABEL, Outcome::Unknown, error.to_string()),
+    };
+    let Some((free, used)) = parse_df(&output.stdout) else {
+        return Finding::new(
+            LABEL,
+            Outcome::Unknown,
+            format!("cannot read the disk of {folder}"),
+        );
+    };
+    let outcome = match least {
+        Some(least) if free < least => Outcome::Fail,
+        None if used >= 90 => Outcome::Warn,
+        _ => Outcome::Ok,
+    };
+    let mut detail = format!("{used}% used, {free} free");
+    if let (Outcome::Fail, Some(least)) = (outcome, least) {
+        detail = format!("{detail}; at least {least} is needed");
+    }
+    if docker.is_none() {
+        detail.push_str(" (the disk of this folder; Docker's own disk is not visible from here)");
+    }
+    Finding::new(LABEL, outcome, detail)
+}
+
+/// The free space and the used percentage. Read from the right: a disk name can hold spaces.
+fn parse_df(text: &str) -> Option<(Bytes, u8)> {
+    let words: Vec<&str> = text.lines().nth(1)?.split_whitespace().collect();
+    let percent = words.iter().position(|word| {
+        word.strip_suffix('%')
+            .is_some_and(|n| n.parse::<u8>().is_ok())
+    })?;
+    let used = words.get(percent)?.strip_suffix('%')?.parse().ok()?;
+    let free: u64 = words.get(percent.checked_sub(1)?)?.parse().ok()?;
+    Some((Bytes(free.checked_mul(1024)?), used))
+}
+
+/// Runs a command of the product; it is good when it succeeds.
+pub fn command(machine: &dyn Machine, settings: &Settings, label: &str, line: &str) -> Finding {
+    // The label can be the command itself, and a command can hold the value of a setting.
+    let label = settings.hide(label);
+    match machine.run("sh", &["-c", line], COMMAND) {
+        Ok(output) if output.success => Finding::new(label, Outcome::Ok, "succeeded"),
+        Ok(output) => {
+            let message = if output.stderr.trim().is_empty() {
+                &output.stdout
+            } else {
+                &output.stderr
+            };
+            Finding::new(
+                label,
+                Outcome::Fail,
+                format!("failed: {}", message_of(settings, message)),
+            )
+        }
+        Err(error) => Finding::new(label, Outcome::Fail, error.to_string()),
+    }
+}
+
+/// Asks a web address; it is good when the answer is a success code.
+pub fn address(machine: &dyn Machine, url: &str) -> Finding {
+    let args = [
+        "--silent",
+        "--show-error",
+        "--output",
+        "/dev/null",
+        "--max-time",
+        "10",
+        "--proto",
+        "=http,https",
+        "--write-out",
+        "%{http_code}",
+        "--url",
+        url,
+    ];
+    let label = "address";
+    match machine.run("curl", &args, QUICK) {
+        Ok(output) if output.success && output.stdout.starts_with('2') => Finding::new(
+            label,
+            Outcome::Ok,
+            format!("{url} answers {}", output.stdout),
+        ),
+        Ok(output) if output.success => Finding::new(
+            label,
+            Outcome::Fail,
+            format!("{url} answers {}", output.stdout),
+        ),
+        Ok(output) => Finding::new(
+            label,
+            Outcome::Fail,
+            format!("{url} does not answer: {}", output.stderr.trim()),
+        ),
+        Err(error @ crate::machine::RunError::Missing(_)) => {
+            Finding::new(label, Outcome::Unknown, error.to_string())
+        }
+        Err(error) => Finding::new(label, Outcome::Fail, error.to_string()),
+    }
+}
+
+/// The last lines of a message of another program, on one line, without values of settings and
+/// without the codes that change colours or move the cursor.
+#[must_use]
+pub fn message_of(settings: &Settings, text: &str) -> String {
+    let clean = settings.hide(&without_escapes(text));
+    let lines: Vec<&str> = clean
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let last = lines
+        .iter()
+        .skip(lines.len().saturating_sub(3))
+        .copied()
+        .collect::<Vec<_>>();
+    let line = last.join(" | ");
+    let length = line.chars().count();
+    if length > LONGEST_MESSAGE {
+        let end: String = line.chars().skip(length - LONGEST_MESSAGE).collect();
+        format!("…{end}")
+    } else {
+        line
+    }
+}
+
+fn without_escapes(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.next() == Some('[') {
+                // The sequence ends at its first letter.
+                chars.by_ref().find(char::is_ascii_alphabetic);
+            }
+        } else if c == '\n' || !c.is_control() {
+            clean.push(c);
+        }
+    }
+    clean
+}
+
+/// Reads the env file of the stack. Without one named, nothing can be hidden or compared.
+///
+/// # Errors
+/// Why the file cannot be read.
+pub fn settings(stack: &Stack, machine: &dyn Machine) -> Result<Settings, String> {
+    let Some(path) = &stack.settings.env_file else {
+        return Ok(Settings::default());
+    };
+    machine
+        .read(&stack.path(path))
+        .map(|text| Settings::parse(&text))
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_disk_also_when_its_name_has_spaces() {
+        let text = "Filesystem 1024-blocks Used Available Capacity Mounted on\n//nas/my share 1000 410 590 41% /mnt/my disk\n";
+        assert_eq!(parse_df(text), Some((Bytes(604_160), 41)));
+        assert_eq!(parse_df("df: no such file\n"), None);
+    }
+
+    #[test]
+    fn a_message_is_short_clean_and_without_values() {
+        let settings = Settings::parse("KEY=hunter2222");
+        let text = "one\ntwo\n\u{1b}[31mthree hunter2222\u{1b}[0m\n\nfour\u{7}\n";
+        assert_eq!(message_of(&settings, text), "two | three [hidden] | four");
+        assert!(message_of(&settings, &"x".repeat(1_000)).chars().count() <= LONGEST_MESSAGE + 1);
+    }
+}
