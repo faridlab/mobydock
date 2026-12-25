@@ -16,6 +16,8 @@ import {
 import { JobWindow } from "./JobWindow";
 import { LogWindow } from "./LogWindow";
 import s from "./page.module.css";
+import { AddressLink } from "./panel/AddressLinks";
+import type { Address } from "./panel/states";
 import { who } from "./panel/who";
 import { Button, Mark, moment, Window } from "./parts";
 import { hiddenOnce, type Report, type Service, summary } from "./report";
@@ -38,6 +40,7 @@ type Open =
 export function StackView({
   number,
   stack,
+  addresses = [],
   onChange,
   mayOperate = true,
   change,
@@ -45,6 +48,8 @@ export function StackView({
 }: {
   number: number;
   stack: Stack;
+  /** The names that lead to it. */
+  addresses?: Address[];
   onChange: () => void;
   /** False for who may only look: nothing that changes the stack is offered, and no text of programs. */
   mayOperate?: boolean;
@@ -138,6 +143,15 @@ export function StackView({
 
   return (
     <div className={s.stack}>
+      {addresses.length > 0 ? (
+        <ul className={s.addresses} aria-label="Addresses">
+          {addresses.map((one) => (
+            <li key={one.name}>
+              <AddressLink one={one} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className={s.bar}>
         <p className={s.summary} role="status">
           {old || waiting ? (

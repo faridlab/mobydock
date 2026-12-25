@@ -2,12 +2,15 @@ import { type FormEvent, useState } from "react";
 import { Callout } from "@/components/page/Callout";
 import { api, setKey } from "./api";
 import s from "./page.module.css";
+import { addressesOf } from "./panel/states";
 import { StackView } from "./StackView";
 import { useLook } from "./useLook";
 
 /** Every stack this Orcargo serves, one at a time. */
 export function App() {
   const stacks = useLook(api.stacks, null);
+  // Only a page of the list of stacks has them.
+  const names = useLook(api.addresses, 30_000);
   const [chosen, setChosen] = useState<number | null>(null);
   const all = stacks.seen?.value ?? [];
   const stack = all.find((one) => one.number === chosen) ?? all[0];
@@ -43,7 +46,13 @@ export function App() {
         </Callout>
       ) : null}
       {stack && !stack.problem ? (
-        <StackView key={stack.number} number={stack.number} stack={stack} onChange={stacks.again} />
+        <StackView
+          key={stack.number}
+          number={stack.number}
+          stack={stack}
+          addresses={addressesOf(names.seen?.value.addresses, stack.number)}
+          onChange={stacks.again}
+        />
       ) : null}
     </main>
   );

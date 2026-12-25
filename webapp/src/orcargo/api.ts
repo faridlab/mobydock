@@ -1,3 +1,4 @@
+import type { Names } from "./panel/states";
 import type { Asker } from "./panel/types";
 import type { Report } from "./report";
 
@@ -242,6 +243,7 @@ function ask<T>(path: string, body?: unknown): Promise<T> {
 
 export const api = {
   stacks: () => ask<Stack[]>("stacks"),
+  addresses: () => ask<Names>("addresses"),
   status: (stack: number) => ask<Report>(`stacks/${stack}/status`),
   check: (stack: number) => ask<Report>(`stacks/${stack}/check`),
   usage: (stack: number) => ask<Usage[]>(`stacks/${stack}/usage`),

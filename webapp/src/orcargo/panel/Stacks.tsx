@@ -9,17 +9,21 @@ import { running, wrong } from "../report";
 import { EVERY, StackView } from "../StackView";
 import { type Look, useLook } from "../useLook";
 import { ActWindow } from "./ActWindow";
+import { AddressLink } from "./AddressLinks";
 import { go, type Route } from "./route";
 import { atLeast } from "./session";
+import { type Address, addressesOf } from "./states";
 import type { Me, Watch } from "./types";
 
 /** Every stack, and at a glance which one is not well. */
 export function Stacks({
   stacks,
   problems,
+  addresses,
 }: {
   stacks: Look<Stack[]>;
   problems: Watch[] | undefined;
+  addresses: Address[] | undefined;
 }) {
   const all = stacks.seen?.value;
   // What each row found: what needs fixing comes first. Rows of the same kind keep the order of the list.
@@ -55,6 +59,7 @@ export function Stacks({
                   stack={one}
                   alerts={problems?.find((watch) => watch.number === one.number)?.problems.length}
                   onRank={onRank}
+                  addresses={addressesOf(addresses, one.number)}
                   onGone={stacks.again}
                 />
               ))}
@@ -80,10 +85,12 @@ function StackRow({
   stack,
   alerts,
   onRank,
+  addresses,
   onGone,
 }: {
   stack: Stack;
   alerts: number | undefined;
+  addresses: Address[];
   onRank: (number: number, rank: number) => void;
   onGone: () => void;
 }) {
@@ -130,6 +137,14 @@ function StackRow({
             <span className={s.quiet}>{old ? status.problem : report ? wrong(report) : null}</span>
           </>
         )}
+        {addresses[0] ? (
+          <span className={s.above}>
+            <AddressLink one={addresses[0]} />
+            {addresses.length > 1 ? (
+              <span className={s.quiet}> and {addresses.length - 1} more</span>
+            ) : null}
+          </span>
+        ) : null}
         {alerts ? (
           <span className={s.quiet}>
             The alerts see {alerts} {alerts === 1 ? "problem" : "problems"}.
@@ -178,11 +193,13 @@ export function StackPage({
   me,
   route,
   stacks,
+  addresses,
   onTakenOff,
 }: {
   me: Me;
   route: Extract<Route, { screen: "stack" }>;
   stacks: Look<Stack[]>;
+  addresses: Address[] | undefined;
   onTakenOff: (number: number) => void;
 }) {
   const stack = stacks.seen?.value.find((one) => one.number === route.number);
@@ -213,6 +230,7 @@ export function StackPage({
           key={stack.number}
           number={stack.number}
           stack={stack}
+          addresses={addressesOf(addresses, stack.number)}
           onChange={stacks.again}
           mayOperate={atLeast(me.role, "operator")}
           change={route.change}

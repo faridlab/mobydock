@@ -1154,3 +1154,209 @@ describe("answers that come in parts", () => {
     expect(screen.getByText(".orcargo/dev/jobs/7.jsonl")).toBeTruthy();
   });
 });
+
+const address = (name: string, more: object = {}) => ({
+  name,
+  url: `http://${name}`,
+  stack: { number: 3, name: "shop", environment: "dev" },
+  service: "app",
+  port: 8080,
+  from: "added",
+  id: 7,
+  state: "works",
+  ...more,
+});
+const names = (addresses: object[], gateway: object = { state: "running", port: 80 }) => ({
+  format: 1,
+  gateway,
+  addresses,
+  notes: [],
+});
+const row = (name: string) =>
+  within(screen.getByRole("listitem", { name: new RegExp(`^${name},`) }));
+
+describe("addresses", () => {
+  const ALL = [
+    address("a.localhost"),
+    address("b.localhost", { state: "stopped", from: "settings_file", id: undefined }),
+    address("c.localhost", {
+      state: "name_taken",
+      from: "settings_file",
+      id: undefined,
+      taken_by: { number: 4, name: "blog", environment: "dev" },
+    }),
+    address("d.localhost", { state: "name_free", from: "settings_file", id: undefined }),
+    address("e.localhost", { state: "no_service" }),
+    address("f.localhost", { state: "not_answering" }),
+    address("g.localhost", { state: "not_reachable", detail: "an operator can read why" }),
+    address("h.localhost", { state: "waiting" }),
+    address("i.localhost", { state: "refused" }),
+    address("j.localhost", { state: "too_many" }),
+    address("k.localhost", { state: "gateway_down" }),
+    address("l.localhost", { state: "unknown" }),
+    address("m.localhost", {
+      state: "waits_for_dns",
+      detail: "no record leads here yet",
+      record: "A shop.example.com 203.0.113.7",
+    }),
+  ];
+
+  it("show a viewer every state in words, and nothing that changes something", async () => {
+    server["GET addresses"] = names(ALL);
+    await signedIn("viewer", "#/addresses");
+    await screen.findByText("Works");
+    for (const [name, word] of [
+      ["a", "Works"],
+      ["b", "Stack stopped"],
+      ["c", "Name taken"],
+      ["d", "Name free"],
+      ["e", "No such service"],
+      ["f", "App does not answer"],
+      ["g", "Out of reach"],
+      ["h", "Waits"],
+      ["i", "Refused"],
+      ["j", "Too many names"],
+      ["k", "Gateway not running"],
+      ["l", "Not known"],
+      ["m", "Waits for dns"],
+    ] as const) {
+      expect(row(`${name}.localhost`).getByText(word)).toBeTruthy();
+    }
+    expect(row("c.localhost").getByText(/blog dev has this name/)).toBeTruthy();
+    expect(row("b.localhost").getByText(/change it there/)).toBeTruthy();
+    // What another stack has, or nobody, is not a link.
+    expect(row("c.localhost").queryByRole("link", { name: /c\.localhost/ })).toBeNull();
+    expect(
+      row("a.localhost")
+        .getByRole("link", { name: /a\.localhost/ })
+        .getAttribute("href"),
+    ).toBe("http://a.localhost");
+    // A state the page does not know is shown with its text, never as good, with what to copy.
+    const later = row("m.localhost");
+    expect(later.getByText("no record leads here yet")).toBeTruthy();
+    expect((later.getByLabelText("Record to make") as HTMLInputElement).value).toBe(
+      "A shop.example.com 203.0.113.7",
+    );
+    expect(later.getByText("Waits for dns").getAttribute("data-tone")).toBe("warn");
+    for (const name of [/Add an address/, /^Remove/, /^Give/, /^Look at/]) none(name);
+  });
+
+  it("say how to install the gateway when there is none", async () => {
+    server["GET addresses"] = names([], { state: "not_installed", port: 0 });
+    await signedIn("admin", "#/addresses");
+    await screen.findByText("Not installed");
+    expect((screen.getByLabelText(/Run this in a terminal/) as HTMLInputElement).value).toBe(
+      "orcargo gateway install",
+    );
+    expect(screen.getByText("No address yet")).toBeTruthy();
+  });
+
+  it("let an operator look again, and no more", async () => {
+    server["GET addresses"] = names([
+      address("a.localhost"),
+      address("f.localhost", { state: "not_answering", id: 9 }),
+    ]);
+    server["POST addresses/9/look"] = names([]);
+    await signedIn("operator", "#/addresses");
+    fireEvent.click(await screen.findByRole("button", { name: "Look at f.localhost again" }));
+    await waitFor(() => expect(sent("POST addresses/9/look")).toHaveLength(1));
+    for (const name of [/Add an address/, /^Remove/, /^Look at a/]) none(name);
+  });
+
+  it("let an admin add one, choosing from what is there and checking the name", async () => {
+    server["GET addresses"] = names([
+      address("taken.localhost", { stack: { number: 4, name: "blog", environment: "dev" } }),
+    ]);
+    server["GET stacks/3/services"] = [
+      { name: "net", ports: [], on_host: true },
+      { name: "app", ports: [8080, 9000], on_host: false },
+      { name: "api", ports: [], on_host: false },
+    ];
+    server["POST addresses"] = { id: 1, next: "It is given to the gateway." };
+    await signedIn("admin", "#/addresses");
+    await screen.findByText("Works");
+    click("Add an address…");
+    const form = dialog();
+    const value = (label: string | RegExp) =>
+      (form.getByLabelText(label) as HTMLInputElement).value;
+    await waitFor(() => expect(value("Service")).toBe("app"));
+    expect(value("Port inside the container")).toBe("8080");
+    type("Service", "api", form);
+    expect(value("Port inside the container")).toBe("");
+    type("Service", "app", form);
+    const name = form.getByLabelText("Name") as HTMLInputElement;
+    for (const [written, said] of [
+      ["shop", /has to end in \.localhost/],
+      ["a_b.localhost", /Between dots/],
+      ["Taken.LocalHost.", /blog dev has this name already/],
+    ] as const) {
+      type("Name", written, form);
+      expect(form.getByText(said)).toBeTruthy();
+      expect(name.validity.valid).toBe(false);
+    }
+    type("Name", "Shop.localhost", form);
+    expect(name.validity.valid).toBe(true);
+    fireEvent.submit(name.closest("form") as HTMLFormElement);
+    await screen.findByText("It is given to the gateway.");
+    expect(sent("POST addresses")[0]?.body).toEqual({
+      stack: 3,
+      name: "shop.localhost",
+      service: "app",
+      port: 8080,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("remove one after asking, and ask for the password when the server does", async () => {
+    server["GET addresses"] = names([address("a.localhost")]);
+    let confirmed = false;
+    server["DELETE addresses/7"] = () =>
+      confirmed
+        ? { next: "The name stops answering." }
+        : new Response('{"needs":"confirm"}', { status: 403 });
+    server["POST me/confirm"] = () => {
+      confirmed = true;
+      return {};
+    };
+    await signedIn("admin", "#/addresses");
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove a\.localhost/ }));
+    expect(sent("DELETE addresses/7")).toHaveLength(0);
+    expect(dialog().getByText(/Nothing of the stack is touched/)).toBeTruthy();
+    click("Remove");
+    await screen.findByText("Give your password again");
+    type("Password", "a long password", dialog());
+    click("Go on");
+    await screen.findByText("The name stops answering.");
+    expect(sent("DELETE addresses/7")).toHaveLength(2);
+  });
+
+  it("give a free name to the stack that waits for it", async () => {
+    server["GET addresses"] = names([
+      address("d.localhost", { state: "name_free", id: undefined }),
+    ]);
+    server["POST addresses/give"] = { next: "It leads there soon." };
+    await signedIn("admin", "#/addresses");
+    fireEvent.click(await screen.findByRole("button", { name: "Give d.localhost to shop dev" }));
+    click("Give it");
+    await screen.findByText("It leads there soon.");
+    expect(sent("POST addresses/give")[0]?.body).toEqual({ stack: 3, name: "d.localhost" });
+  });
+
+  it("are links on the list of stacks and on the page of a stack", async () => {
+    server["GET addresses"] = names([
+      address("shop.localhost"),
+      address("api.localhost", { state: "stopped" }),
+      address("blog.localhost", { state: "name_taken" }),
+    ]);
+    await signedIn("viewer");
+    const link = await screen.findByRole("link", { name: /shop\.localhost/ });
+    expect(link.getAttribute("href")).toBe("http://shop.localhost");
+    expect(screen.getByText("and 1 more")).toBeTruthy();
+    cleanup();
+    await signedIn("viewer", "#/stacks/3");
+    const list = await screen.findByRole("list", { name: "Addresses" });
+    expect(within(list).getAllByRole("link")).toHaveLength(2);
+    expect(within(list).getByText("(stack stopped)")).toBeTruthy();
+    expect(within(list).queryByText(/blog\.localhost/)).toBeNull();
+  });
+});
