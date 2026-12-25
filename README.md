@@ -13,9 +13,11 @@ ready, how the stack is doing, and brings it safely to another version.
 | `mobydock install <version>` | The first start on a new server | Yes |
 | `mobydock deploy <version>` | From a laptop: send the files of a version, and update or install on the server | Yes |
 | `mobydock watch` | Look every minute, and tell a Telegram chat when a problem starts and when it is over | Sends messages |
+| `mobydock web` | The same as `status`, as a page in a browser on this machine | No |
 
 It is young: `update` and `rollback` were rehearsed on a copy of a production stack, failures included, but not yet on a
-real server. Rehearse with your own stack first. A web page is planned: see [docs/design.md](docs/design.md).
+real server. Rehearse with your own stack first. How it is
+meant to work is in [docs/design.md](docs/design.md).
 
 ```text
 shop  production
@@ -249,6 +251,24 @@ of the bot or chat, needs `systemctl restart mobydock`. With another scheduler, 
 - **A server cannot report its own death.** Let something on another machine look at your address too.
 - Telegram receives the names of your stack and services, and the short messages `mobydock status` shows.
 
+## In a browser
+
+`mobydock web --env production` shows what `status` shows, on phone and desktop, and looks again every minute while the page
+is in view. It has no buttons that change anything.
+
+It answers on `127.0.0.1` only. To see a server from your computer, open an SSH tunnel:
+
+```sh
+ssh -L 7410:127.0.0.1:7410 shop-production     # then open http://127.0.0.1:7410
+```
+
+- **There is no sign-in.** Everyone with an account on that machine can open the page. It shows the names of your services and
+  the short messages of `status`; settings stay hidden there as well.
+- **Do not put it behind your reverse proxy.** It refuses every name but `127.0.0.1` and `localhost`, so that another website
+  cannot read it through your browser.
+- **When Mobydock stops, the page says so** and marks what it still shows as old.
+- `--port` takes another port. A change in `mobydock.yaml` needs a restart. The JSON is at `/status.json`.
+
 ## Good to know
 
 - **Exit codes:** 0 when all is well, 1 when something must be fixed or a change failed, 2 when Mobydock could not
@@ -264,4 +284,4 @@ of the bot or chat, needs `systemctl restart mobydock`. With another scheduler, 
 
 ## Licence
 
-[MIT](LICENSE). The local development toolbox this repository held before is at the tag `old-toolbox`.
+[MIT](LICENSE). The licences of what the web page uses are in [webapp/page/licenses.md](webapp/page/licenses.md). The local development toolbox this repository held before is at the tag `old-toolbox`.

@@ -1,0 +1,150 @@
+/* In the full app Mantine sets these; this page does without it. */
+:global(body) {
+  margin: 0;
+  background: var(--bb-ground);
+  font-family: var(--bb-font);
+}
+.page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 40px 20px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.names {
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  font-size: var(--bb-page-title);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--bb-ink);
+  overflow-wrap: anywhere;
+}
+.environment {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--bb-text);
+}
+.again {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--bb-border-strong);
+  border-radius: var(--bb-r-ctl);
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.again:hover {
+  border-color: var(--bb-border-hover);
+}
+.again:focus-visible {
+  outline: 2px solid var(--bb-accent);
+  outline-offset: 2px;
+}
+.again:disabled {
+  color: var(--bb-text);
+  cursor: default;
+}
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.body[data-old] {
+  filter: grayscale(1);
+}
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--bb-ink);
+}
+.summary strong {
+  font-weight: 600;
+}
+.at,
+.first {
+  color: var(--bb-text);
+}
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--bb-rule);
+}
+.mark {
+  flex: 0 0 104px;
+}
+.what {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bb-ink);
+  overflow-wrap: anywhere;
+}
+.detail {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--bb-text);
+  overflow-wrap: anywhere;
+}
+.version {
+  flex: 0 1 auto;
+  max-width: 40%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 639px) {
+  .page {
+    padding: 24px 16px 40px;
+  }
+  .title {
+    font-size: var(--bb-page-title-phone);
+  }
+  .row {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 12px 16px;
+  }
+  .mark {
+    flex: 0 0 auto;
+  }
+  .what {
+    order: 3;
+    flex: 1 0 100%;
+  }
+}
