@@ -77,9 +77,12 @@ Docker 27, Compose 5 and Caddy 2.11 on 2026-12-26; what follows comes from that.
   status` name the error and `gateway leave <stack>`. An `up` that failed that way has already cut the containers off their network,
   and every later `up` fails too: `docker compose down`, then `up`, repairs it. Before joining a network, the gateway asks Compose
   (a dry run of `up`) whether it is about to make it anew, so `serve` does not join it again in between. A step of an update can
-  change the Compose file, so Orcargo asks again before each step and before each `up` of its own. One line of a step that fetches
+  change the Compose file, so Orcargo asks again before each step and before each `up` of its own. From that question until the step
+  is over it holds a file of the stack (`.orcargo/<environment>/step.lock`), and the gateway joins no network of a stack whose file is
+  held: else it could join between the question and the `up`. Between two steps, and while Orcargo waits for health, it may join, so
+  `health.url` can be a name that the gateway serves. One line of a step that fetches
   and starts at once stays open: its failure then names the repair. *Proof:* an update that changes the network works, also when
-  the change arrives with a step.
+  the change arrives with a step, and while `serve` and other `gateway` commands run without a pause.
 
 ## How a change is applied
 

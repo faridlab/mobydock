@@ -3,11 +3,13 @@
 //! joins it again once Compose has made it. Nothing here needs the data folder.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use super::docker;
 use crate::compose;
 use crate::config::Stack;
-use crate::machine::Machine;
+use crate::lock;
+use crate::machine::{Held, Machine};
 use crate::probe::{self, message_of};
 
 /// The networks that `up` would take away, from what a dry run says.
@@ -52,7 +54,7 @@ pub fn joined_of(stack: &Stack, machine: &dyn Machine) -> Result<Vec<String>, St
 }
 
 /// What making way for an `up` came to.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub struct Way {
     /// The networks the gateway left.
     pub left: Vec<String>,
@@ -60,7 +62,13 @@ pub struct Way {
     pub stayed: Vec<String>,
     /// Whether the gateway is in a network of this stack, or was until now.
     pub near: bool,
+    /// Keeps the gateway from joining a network of this stack. To be kept until the `up`, or the
+    /// step, is over; between two steps the gateway may join, so health can be asked by a name.
+    pub hold: Option<Held>,
 }
+
+/// How long to wait for a gateway that joins a network at this moment.
+const JOINING: Duration = Duration::from_secs(10);
 
 /// Leaves the networks that stand in the way of the next `up` of this stack. Where Compose cannot
 /// say which those are, it tries to leave all of the stack's, and the gateway joins them again;
@@ -69,7 +77,14 @@ pub struct Way {
 /// # Errors
 /// When a network that `up` would make anew could not be left, so `up` must not run.
 pub fn make(stack: &Stack, machine: &dyn Machine) -> Result<Way, String> {
-    let mut way = Way::default();
+    // Held before anything is looked at: else the gateway could join after that, and before `up`.
+    // Where it cannot be held, a change runs as it does without it: that is rarely a harm, and
+    // stopping here could leave the app stopped.
+    let hold = machine.hold(&lock::step_file(stack), JOINING);
+    let mut way = Way {
+        hold: hold.unwrap_or_default(),
+        ..Way::default()
+    };
     // Without a gateway, or one that is in no network of another, this is one question.
     if docker::joined(machine).is_empty() {
         return Ok(way);

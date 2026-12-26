@@ -5,11 +5,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use orcargo::config::{self, Stack};
 use orcargo::history::{Ending, History};
-use orcargo::machine::{Machine, Output, RunError};
+use orcargo::machine::{Held, Machine, Output, RunError};
 use orcargo::update::{self, Database, Person, UpdateError};
 
 const START: u64 = 1_800_000_000;
@@ -30,6 +32,18 @@ struct Server {
     empty: Cell<bool>,
     volumes: Cell<&'static str>,
     gateway: Cell<Gateway>,
+    /// Whether the gateway is kept out of the networks now, and what was done without that.
+    held: Arc<AtomicBool>,
+    open: RefCell<Vec<String>>,
+}
+
+/// Lets the gateway in again.
+struct Hold(Arc<AtomicBool>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
 }
 
 /// The gateway of the machine, as far as an update meets it.
@@ -69,6 +83,8 @@ impl Server {
             empty: Cell::new(false),
             volumes: Cell::new(""),
             gateway: Cell::new(Gateway::None),
+            held: Arc::default(),
+            open: RefCell::default(),
         }
     }
 
@@ -90,6 +106,13 @@ impl Server {
         *self.running.borrow_mut() = self.written_version();
     }
 
+    /// Writes down what runs while the gateway could join a network.
+    fn note(&self, line: &str) {
+        if !self.held.load(Ordering::Relaxed) {
+            self.open.borrow_mut().push(line.to_owned());
+        }
+    }
+
     fn did(&self) -> String {
         self.done.borrow().join(", ")
     }
@@ -100,6 +123,11 @@ impl Server {
 }
 
 impl Machine for Server {
+    fn hold(&self, path: &Path, _: Duration) -> std::io::Result<Option<Held>> {
+        assert!(path.ends_with("step.lock"), "{}", path.display());
+        self.held.store(true, Ordering::Relaxed);
+        Ok(Some(Box::new(Hold(Arc::clone(&self.held)))))
+    }
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
         let line = format!("{program} {}", args.join(" "));
         let running = self.running.borrow().clone();
@@ -188,6 +216,7 @@ impl Machine for Server {
                 r#"{{"Name":"app","Service":"app","Image":"shop:{running}","State":"{state}","Health":"{health}"}}"#
             ))
         } else if line.ends_with("up -d") {
+            self.note(&line);
             self.up();
             good(String::new())
         } else if line.contains("df -Pk") {
@@ -206,6 +235,7 @@ impl Machine for Server {
         show: &mut dyn FnMut(&str),
     ) -> Result<bool, RunError> {
         self.clock.set(self.clock.get() + 60);
+        self.note(line);
         self.done.borrow_mut().push(line.to_owned());
         show("working with topsecret, made for 1.0.0");
         if line.contains(*self.breaks.borrow()) {
@@ -700,6 +730,22 @@ fn a_network_that_somebody_else_left_first_does_not_fail_an_update() {
     server.gateway.set(Gateway::Outrun);
     update_to(&server, "1.1").unwrap();
     assert_eq!(server.written_version(), "1.1");
+}
+
+#[test]
+fn the_gateway_is_kept_out_while_a_step_runs_and_let_in_to_ask_for_health() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Pulled);
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(*server.open.borrow(), [""; 0]);
+    // Health may be asked by a name that the gateway serves.
+    assert!(!server.held.load(Ordering::Relaxed));
+
+    // The same for `up` without a step of its own, as after a failure.
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "backup";
+    update_to(&server, "1.1").unwrap_err();
+    assert_eq!(*server.open.borrow(), [""; 0]);
 }
 
 #[test]

@@ -118,6 +118,16 @@ pub trait Machine {
     /// Whether another program holds this file locked now.
     fn locked(&self, path: &Path) -> bool;
 
+    /// Holds a file against other programs until the answer is dropped, or this program ends; waits
+    /// at most `wait` for one that holds it. Nothing when it stays held. A pretend machine has no
+    /// other programs, so there it always works.
+    ///
+    /// # Errors
+    /// When the file cannot be opened or locked.
+    fn hold(&self, _path: &Path, _wait: Duration) -> std::io::Result<Option<Held>> {
+        Ok(Some(Box::new(())))
+    }
+
     /// Lets time pass.
     fn wait(&self, time: Duration);
 
@@ -130,6 +140,9 @@ pub trait Machine {
     /// Seconds since 1970.
     fn now(&self) -> u64;
 }
+
+/// A file that is held until this is dropped.
+pub type Held = Box<dyn Send>;
 
 /// What `serve` needs besides, to hear what happens: a program that runs for as long as it is
 /// wanted.
@@ -452,6 +465,25 @@ impl Machine for Local {
             .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
     }
 
+    fn hold(&self, path: &Path, wait: Duration) -> std::io::Result<Option<Held>> {
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false).mode(0o600);
+        let file = options.open(path)?;
+        let since = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(Box::new(file))),
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+                Err(std::fs::TryLockError::WouldBlock) if since.elapsed() >= wait => {
+                    return Ok(None)
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+
     fn wait(&self, time: Duration) {
         std::thread::sleep(time);
     }
@@ -633,6 +665,18 @@ mod tests {
         file.lock().unwrap();
         assert!(machine.locked(&path));
         drop(file);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_held_by_one_until_it_is_dropped() {
+        let path = std::env::temp_dir().join(format!("orcargo-hold-{}", std::process::id()));
+        let machine = Local::new(std::env::temp_dir());
+        let held = machine.hold(&path, Duration::ZERO).unwrap();
+        assert!(held.is_some());
+        assert!(machine.hold(&path, Duration::ZERO).unwrap().is_none());
+        drop(held);
+        assert!(machine.hold(&path, Duration::ZERO).unwrap().is_some());
         std::fs::remove_file(&path).unwrap();
     }
 
