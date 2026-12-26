@@ -15,34 +15,49 @@ mod shapes;
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::Accounts;
+use crate::addresses::Addresses;
 use crate::asker::Role;
 use crate::config::{self, Stack};
+use crate::gateway::name::Name;
+use crate::gateway::plan::Held;
 use crate::http::{self, Identity};
 use crate::machine::{Machine, Output, RunError};
 use crate::panel::Panel;
 use crate::people::{Gate, Moment, SessionToken};
+use crate::store::Number;
 
 /// When the tests begin.
 const T: u64 = 1_800_000_000;
 const PASSWORD: &str = "correct horse battery";
 const OTHER: &str = "another long password";
 
+/// What happens once, the next time a machine is asked for the time.
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 /// A machine on which every program says nothing and succeeds.
-struct Pretend;
+#[derive(Default)]
+struct Pretend(Meanwhile);
 
 impl Machine for Pretend {
-    fn run(&self, _: &str, _: &[&str], _: Duration) -> Result<Output, RunError> {
+    fn run(&self, _: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+        // What Docker Compose says about the stack, for its addresses.
+        let stdout = if args.contains(&"config") {
+            r#"{"name":"shop","services":{"web":{"expose":["8080","53/udp"],"ports":[{"target":9000,"protocol":"tcp"},{"target":5353,"protocol":"udp"}]}}}"#.to_owned()
+        } else {
+            String::new()
+        };
         Ok(Output {
             success: true,
-            stdout: String::new(),
+            stdout,
             stderr: String::new(),
         })
     }
@@ -85,27 +100,41 @@ impl Machine for Pretend {
         false
     }
     fn now(&self) -> u64 {
+        let act = self.0.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
+        }
         T
     }
 }
 
 /// A folder of one test, with a stack in it.
-struct Folder(PathBuf);
+struct Folder(PathBuf, Meanwhile);
+
+/// Sets the rights, whatever new files get here: a settings file that others can change is refused.
+fn allow(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
 
 impl Folder {
     fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::SeqCst);
-        let path =
-            std::env::temp_dir().join(format!("orcargo-accounts-{}-{count}", std::process::id()));
+        // Beside the test program, not in the folder for temporary files: on many machines everybody
+        // writes in that one, and a stack in such a folder is refused.
+        let program = std::env::current_exe().unwrap();
+        let name = format!("orcargo-accounts-{}-{count}", std::process::id());
+        let path = program.parent().unwrap().join(name);
         std::fs::create_dir_all(&path).unwrap();
+        allow(&path, 0o755);
         std::fs::write(
             path.join(config::FILE_NAME),
             "version: 1\nname: shop\nenvironments:\n  dev:\n    compose_file: compose.yaml\n    \
              env_file: .env\n",
         )
         .unwrap();
-        Self(path)
+        allow(&path.join(config::FILE_NAME), 0o644);
+        Self(path, Meanwhile::default())
     }
 
     fn data(&self) -> PathBuf {
@@ -117,10 +146,13 @@ impl Folder {
     }
 
     fn panel(&self) -> Arc<Panel<Pretend>> {
-        Arc::new(Panel::new(
-            vec![(self.stack(), Pretend)],
+        let panel = Panel::new(
+            vec![(self.stack(), Pretend::default())],
             Box::new(|_, _, _, _| Ok(())),
-        ))
+        );
+        let addresses =
+            Addresses::new(self.data(), Pretend(self.1.clone()), |_| Pretend::default());
+        Arc::new(panel.with_addresses(Box::new(addresses)))
     }
 }
 
@@ -364,6 +396,47 @@ impl World {
         crate::people::code_at(secret, Moment(self.now()))
             .typed()
             .to_owned()
+    }
+
+    /// The stack of this world on the list, as the addresses see it.
+    fn stack_with_addresses(&self) -> i64 {
+        // As `stacks add` keeps it: without a link in the path.
+        let folder = std::fs::canonicalize(&self.folder.0).unwrap();
+        let folder = folder.to_str().unwrap().to_owned();
+        self.accounts
+            .with(|store| {
+                store.change(|change| change.add_stack(&folder, "orcargo.yaml", "dev", "shop"))
+            })
+            .unwrap()
+            .unwrap()
+            .0
+    }
+
+    /// An added address of a stack, and its number.
+    fn added_address(&self, stack: i64, name: &str) -> i64 {
+        let name = Name::parse(name).unwrap();
+        let port = std::num::NonZeroU16::new(8080).unwrap();
+        self.accounts
+            .with(|store| {
+                store.change(|change| change.add_address(&name, Number(stack), "web", port))
+            })
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A name that became free while a stack asks for it.
+    fn free_name(&self, stack: i64, name: &str) {
+        self.added_address(stack, name);
+        let held = Held {
+            name: Name::parse(name).unwrap(),
+            stack: None,
+            service: "web".to_owned(),
+            port: std::num::NonZeroU16::new(8080).unwrap(),
+            upstreams: Vec::new(),
+        };
+        self.accounts
+            .with(|store| store.change(|change| change.hold_names(&[held])))
+            .unwrap();
     }
 
     /// A stack on the list, to take off.

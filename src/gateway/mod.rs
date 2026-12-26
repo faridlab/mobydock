@@ -33,13 +33,16 @@ use crate::config::Stack;
 use crate::lock::{self, LockError};
 use crate::machine::Machine;
 use crate::stacks::{self, ListError, Listed};
-use crate::store::{Added, Number, Store, StoreError};
-pub use commands::{add, findings, give, install, leave_stack, remove, remove_address, New};
+use crate::store::{AccessError, Added, Number, Store, StoreError};
+pub use commands::{
+    add, findings, forget_added, give, install, keep_added, keep_given, leave_stack, remove,
+    remove_address, New, Still,
+};
 pub use follow::follow;
 use name::Name;
 use plan::{Claim, Container, Held, Plan, StackRef, Standing, PER_MACHINE, PER_STACK};
 pub use projects::Projects;
-pub use status::{status, AddressState, GatewayState, Status, View};
+pub use status::{status, status_in_turns, AddressState, GatewayState, Status, Turns, View};
 
 /// The port of a gateway that none was given for.
 const PORT: u16 = 80;
@@ -62,6 +65,9 @@ pub enum GatewayError {
     /// The store cannot be used.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// Whoever asks for a change may not make it.
+    #[error(transparent)]
+    Access(#[from] AccessError),
     /// The list cannot be used.
     #[error(transparent)]
     List(#[from] ListError),

@@ -76,7 +76,13 @@ const TABLE: &[Line] = &[
     line("GET", "settings", From(Admin, false)),
     line("PATCH", "settings", From(Owner, false)),
     line("DELETE", "stacks/*", From(Admin, false)),
+    line("GET", "addresses", From(Viewer, true)),
+    line("POST", "addresses", From(Admin, false)),
+    line("POST", "addresses/give", From(Admin, false)),
+    line("DELETE", "addresses/*", From(Admin, false)),
+    line("POST", "addresses/*/look", From(Operator, true)),
     line("GET", "stacks", From(Viewer, true)),
+    line("GET", "stacks/*/services", From(Admin, false)),
     line("GET", "problems", From(Viewer, true)),
     line("GET", "stacks/*/status", From(Viewer, true)),
     line("GET", "stacks/*/history", From(Viewer, true)),
@@ -167,6 +173,10 @@ impl Cast {
             // Their own: whose keys they may end besides has a test of its own.
             ("DELETE", "keys/*") => Some(self.keys[&(by, Viewer)].1),
             ("DELETE", "stacks/*") => Some(self.world.listed_stack()),
+            ("DELETE", "addresses/*") | ("POST", "addresses/*/look") => {
+                let stack = self.world.stack_with_addresses();
+                Some(self.world.added_address(stack, "old.localhost"))
+            }
             _ => None,
         };
         // The pretend stack of the page has number 0.
@@ -196,6 +206,15 @@ impl Cast {
             ("PATCH", "people/*") => json!({ "role": "operator" }),
             ("POST", "keys") => json!({ "name": "new", "role": "viewer" }),
             ("PATCH", "settings") => json!({ "authenticator_required": false }),
+            ("POST", "addresses") => {
+                let stack = self.world.stack_with_addresses();
+                json!({ "stack": stack, "name": "new.localhost", "service": "web", "port": 8080 })
+            }
+            ("POST", "addresses/give") => {
+                let stack = self.world.stack_with_addresses();
+                self.world.free_name(stack, "free.localhost");
+                json!({ "stack": stack, "name": "free.localhost" })
+            }
             ("POST", "stacks/*/act") => json!({ "do": "start_all" }),
             ("POST", "stacks/*/reply") => json!({ "job": 1, "question": 1, "yes": true }),
             _ => Value::Null,
@@ -489,7 +508,19 @@ fn an_important_act_asks_for_the_password_again_after_10_minutes() {
     let (_, key) = &cast.keys[&(Operator, Viewer)];
     let stack = cast.world.listed_stack();
     cast.world.pass(10 * 60);
-    let acts: [(&str, String, Value); 11] = [
+    let address = cast.world.stack_with_addresses();
+    let acts: [(&str, String, Value); 14] = [
+        (
+            "POST",
+            "addresses".to_owned(),
+            json!({ "stack": address, "name": "new.localhost", "service": "web", "port": 8080 }),
+        ),
+        (
+            "POST",
+            "addresses/give".to_owned(),
+            json!({ "stack": address, "name": "free.localhost" }),
+        ),
+        ("DELETE", "addresses/1".to_owned(), Value::Null),
         (
             "POST",
             "people".to_owned(),

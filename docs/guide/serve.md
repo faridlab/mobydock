@@ -25,6 +25,7 @@ Sign in with your name and password, and the code of your authenticator app when
 | Screen | What it shows and does |
 |---|---|
 | Stacks | Every stack of the list, and at a glance which one is not well. Open one for [all that the page can do with it](browser.md) |
+| Addresses | Every [name of a stack](addresses.md) with its link and state, the gateway, and adding and removing names. Everybody reads; admins and owners change |
 | Activity | What was done on the stacks and to the panel, newest first: who, what, when, and how it ended |
 | Problems | What the alerts see now, since when, how many messages wait, and whether a stack is watched at all. The menu has a mark when there are some |
 | People | Invite, change a role, reset, shut out, remove. For admins and owners |

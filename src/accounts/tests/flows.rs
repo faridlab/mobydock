@@ -171,6 +171,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
     let data = world.folder.data();
     let accounts = Arc::new(Accounts::with_gate(&data, number, Gate::cheap(), || T).unwrap());
     let options = serve::Options {
+        addresses: None,
         gateway: None,
         data,
         reread: Duration::from_secs(1),
@@ -181,7 +182,7 @@ fn serve_again(world: &World, port: serve::Port) -> Result<u16, String> {
     };
     let (ended, end) = mpsc::channel();
     std::thread::spawn(move || {
-        let done = serve::run(listener, accounts, options, |_| super::Pretend);
+        let done = serve::run(listener, accounts, options, |_| super::Pretend::default());
         drop(ended.send(done.map_err(|error| error.to_string())));
     });
     // A start that fails ends at once; one that serves answers, and does not end.
@@ -431,4 +432,258 @@ fn a_link_of_the_terminal_that_still_works_is_told_to_its_person() {
     let again = world.member(reply.json()["token"].as_str().unwrap());
     let me = world.ok("GET", "me", &again, &Value::Null);
     assert_eq!(me["terminal_link_until"], world.now() + 30 * 60);
+}
+
+#[test]
+fn an_address_is_added_looked_at_and_removed_and_written_down_with_who_did_it() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let stack = world.stack_with_addresses();
+    let ask = |method: &str, path: &str, body: &Value| {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        world.send(method, path, Some(&owner.token), &body)
+    };
+    let new = |name: &str, service: &str| json!({ "stack": stack, "name": name, "service": service, "port": 8080 });
+
+    let services = world.ok("GET", "stacks/0/services", &owner, &Value::Null);
+    assert_eq!(
+        services,
+        json!([{ "name": "web", "ports": [8080, 9000], "on_host": false }])
+    );
+
+    let added = world.ok("POST", "addresses", &owner, &new("Shop.LocalHost", "web"));
+    assert!(
+        added["next"].as_str().unwrap().contains("no gateway"),
+        "{added}"
+    );
+    for (body, status, part) in [
+        (new("shop.localhost", "web"), 409, "added already"),
+        (new("other.localhost", "db"), 409, "has no service `db`"),
+        (
+            new("shop.example.com", "web"),
+            400,
+            "public names come later",
+        ),
+        (
+            json!({ "stack": stack }),
+            400,
+            "not what this address takes",
+        ),
+        (
+            json!({ "stack": 99, "name": "x.localhost", "service": "web", "port": 1 }),
+            404,
+            "99",
+        ),
+    ] {
+        let reply = ask("POST", "addresses", &body);
+        assert_eq!(reply.status, status, "{body}: {}", reply.body);
+        assert!(reply.body.contains(part), "{body}: {}", reply.body);
+    }
+
+    let seen = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(seen["gateway"]["state"], "not_installed");
+    let one = &seen["addresses"][0];
+    assert_eq!(one["name"], "shop.localhost");
+    assert_eq!(one["from"], "added");
+    assert_eq!(one["id"], added["id"]);
+
+    for path in ["addresses/999", "addresses/999/look"] {
+        let method = if path.ends_with("look") {
+            "POST"
+        } else {
+            "DELETE"
+        };
+        assert_eq!(ask(method, path, &Value::Null).status, 404, "{path}");
+    }
+    let path = format!("addresses/{}", added["id"]);
+    world.ok("DELETE", &path, &owner, &Value::Null);
+    let seen = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(seen["addresses"], json!([]), "what was seen before is gone");
+
+    let viewer = world.add(&owner, "vic", Viewer);
+    let activity = world.ok("GET", "activity", &viewer, &Value::Null);
+    let deeds: Vec<(&str, &str, &str)> = activity["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| {
+            Some((
+                entry["what"].as_str()?,
+                entry["about"].as_str()?,
+                entry["by"]["name"].as_str()?,
+            ))
+        })
+        .filter(|(what, ..)| what.starts_with("address_"))
+        .collect();
+    assert_eq!(
+        deeds,
+        [
+            ("address_removed", "shop.localhost", "ann"),
+            ("address_added", "shop.localhost", "ann"),
+        ]
+    );
+}
+
+#[test]
+fn who_may_only_look_reads_no_text_of_programs_about_the_gateway() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let viewer = world.add(&owner, "vic", Viewer);
+    let refused = json!({
+        "installed": true,
+        "port": 80,
+        "names": [],
+        "refused": { "container": "c", "config": "{}", "message": "marker of caddy", "at": 0 }
+    });
+    std::fs::write(
+        world.folder.data().join("gateway.json"),
+        refused.to_string(),
+    )
+    .unwrap();
+    let seen = world.ok("GET", "addresses", &viewer, &Value::Null);
+    assert_eq!(seen["gateway"]["state"], "missing");
+    assert_eq!(seen["gateway"]["refused"], "an operator can read why");
+    // The look is shared; what each reads of it is not.
+    let seen = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(seen["gateway"]["refused"], "marker of caddy");
+}
+
+#[test]
+fn a_right_that_goes_while_a_change_of_an_address_is_under_way_stops_it() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let stack = world.stack_with_addresses();
+    let kept = world.added_address(stack, "kept.localhost");
+    world.free_name(stack, "free.localhost");
+    let port = world.server.port;
+    let changes: [(&str, String, String); 3] = [
+        (
+            "POST",
+            "addresses".to_owned(),
+            json!({ "stack": stack, "name": "new.localhost", "service": "web", "port": 8080 })
+                .to_string(),
+        ),
+        ("DELETE", format!("addresses/{kept}"), String::new()),
+        (
+            "POST",
+            "addresses/give".to_owned(),
+            json!({ "stack": stack, "name": "free.localhost" }).to_string(),
+        ),
+    ];
+    let before = world.ok("GET", "addresses", &owner, &Value::Null);
+    let written = world.ok("GET", "activity", &owner, &Value::Null);
+
+    let mut number = 0;
+    for (method, path, body) in &changes {
+        for signs_out in [false, true] {
+            number += 1;
+            let admin = world.add(&owner, &format!("bob{number}"), Admin);
+            let (by, gone) = (owner.token.clone(), admin.clone());
+            *world.folder.1.lock().unwrap() = Some(Box::new(move || {
+                let reply = if signs_out {
+                    send(port, "DELETE", "session", Some(&gone.token), "")
+                } else {
+                    let path = format!("people/{}", gone.id);
+                    send(port, "PATCH", &path, Some(&by), r#"{"role":"viewer"}"#)
+                };
+                assert_eq!(reply.status, 200, "{}", reply.body);
+            }));
+            let reply = world.send(method, path, Some(&admin.token), body);
+            let expected = if signs_out { 401 } else { 403 };
+            assert_eq!(reply.status, expected, "{method} {path}: {}", reply.body);
+        }
+    }
+
+    let after = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(after["addresses"], before["addresses"]);
+    let now = world.ok("GET", "activity", &owner, &Value::Null);
+    let about_names = |all: &Value| {
+        all.to_string().matches("_address").count()
+            + all.to_string().matches("address_").count()
+            + all.to_string().matches("name_given").count()
+    };
+    assert_eq!(about_names(&now), about_names(&written), "{now}");
+}
+
+#[test]
+fn a_number_of_a_stack_is_never_taken_as_the_name_of_one() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let folder = std::fs::canonicalize(&world.folder.0).unwrap();
+    let folder = folder.to_str().unwrap().to_owned();
+    // A stack that is called what nobody has as a number.
+    let settings = world.folder.0.join("orcargo.yaml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(&settings, text.replace("name: shop", "name: \"77\"")).unwrap();
+    let stack = world
+        .accounts
+        .with(|store| store.change(|change| change.add_stack(&folder, "orcargo.yaml", "dev", "77")))
+        .unwrap()
+        .unwrap()
+        .0;
+    world.free_name(stack, "free.localhost");
+    for (path, body) in [
+        (
+            "addresses",
+            json!({ "stack": 77, "name": "new.localhost", "service": "web", "port": 8080 }),
+        ),
+        (
+            "addresses/give",
+            json!({ "stack": 77, "name": "free.localhost" }),
+        ),
+    ] {
+        let reply = world.send("POST", path, Some(&owner.token), &body.to_string());
+        assert_eq!(reply.status, 404, "{path}: {}", reply.body);
+    }
+}
+
+#[test]
+fn a_look_that_hangs_holds_up_neither_the_list_nor_a_change() {
+    let world = World::empty();
+    let owner = world.owner("ann");
+    let stack = world.stack_with_addresses();
+    let kept = world.added_address(stack, "kept.localhost");
+    let first = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(first["seen_seconds_ago"], 0, "{first}");
+    let released = Arc::new(AtomicBool::new(false));
+    let (entered, inside) = mpsc::channel();
+    let (release, wait) = mpsc::channel::<()>();
+    let theirs = released.clone();
+    *world.folder.1.lock().unwrap() = Some(Box::new(move || {
+        entered.send(()).unwrap();
+        // Not for ever, so that a server that holds the others up fails the test and ends.
+        if wait.recv_timeout(Duration::from_secs(20)).is_err() {
+            theirs.store(true, Ordering::SeqCst);
+        }
+    }));
+    let (port, token) = (world.server.port, owner.token.clone());
+    let look = std::thread::spawn(move || {
+        let path = format!("addresses/{kept}/look");
+        send(port, "POST", &path, Some(&token), "").status
+    });
+    inside.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // More than the places there are for looking.
+    for _ in 0..8 {
+        world.ok("GET", "addresses", &owner, &Value::Null);
+    }
+    let new = json!({ "stack": stack, "name": "new.localhost", "service": "web", "port": 8080 });
+    world.ok("POST", "addresses", &owner, &new);
+    let old = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(old["before_a_change"], true, "{old}");
+    assert!(!old.to_string().contains("new.localhost"), "{old}");
+    assert!(
+        !released.load(Ordering::SeqCst),
+        "somebody waited for the look"
+    );
+
+    release.send(()).unwrap();
+    assert_eq!(look.join().unwrap(), 200);
+    let now = world.ok("GET", "addresses", &owner, &Value::Null);
+    assert_eq!(now.get("before_a_change"), None, "{now}");
+    assert!(now.to_string().contains("new.localhost"), "{now}");
 }

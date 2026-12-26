@@ -12,6 +12,8 @@ Names for stacks, on your own machine.
 - `orcargo gateway install` starts one Caddy container that serves names such as `http://shop.localhost`, taken from `routes` in
   `orcargo.yaml` or added with `orcargo gateway add`. No file of a stack changes and no port needs to be published.
   `gateway status`, `give`, `leave`, `apply` and `remove` go with it. See [names for stacks](docs/guide/addresses.md).
+- The panel has a screen **Addresses**: every name with its link and state, and the gateway. Admins and owners add, remove and
+  give names there; the page of a stack and the list of stacks show the links.
 - `orcargo serve` keeps the names right: it hears from Docker when a container is made again.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
 - With a gateway, `update`, `rollback` and the start button leave a network first when the Compose file asks for another one,

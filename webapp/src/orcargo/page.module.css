@@ -601,3 +601,39 @@
     padding-inline: 16px;
   }
 }
+
+/* The names that lead to a stack. */
+.addresses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.address {
+  overflow-wrap: anywhere;
+}
+.address svg {
+  margin-left: 4px;
+  vertical-align: -2px;
+}
+/* A link inside a row that opens as a whole stays a link of its own. */
+.above {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.wrong {
+  color: var(--bb-bad);
+  font-size: 13px;
+  font-weight: 500;
+}
+.command {
+  width: 100%;
+  max-width: 440px;
+}
+.field input[aria-invalid="true"] {
+  border-color: var(--bb-bad);
+}

@@ -1,6 +1,7 @@
 //! A name under which visitors reach a stack, such as `shop.localhost`. A value of [`Name`] has been
 //! checked: it can go into a configuration or a message as it is.
 
+use crate::people::is_plain;
 use std::fmt;
 use std::net::IpAddr;
 
@@ -153,7 +154,8 @@ fn punycode(text: &str) -> Option<String> {
         bias = adapted(at - before, points, before == 0);
         code = code.checked_add(at / points)?;
         at %= points;
-        let c = char::from_u32(code).filter(|c| !c.is_control() && !c.is_whitespace())?;
+        // Nothing that turns the writing direction or is not seen, which would make the reading lie about the name.
+        let c = char::from_u32(code).filter(|c| is_plain(*c) && !c.is_whitespace())?;
         out.insert(usize::try_from(at).ok()?, c);
         at += 1;
     }
@@ -258,6 +260,14 @@ mod tests {
             let name = Name::parse(name).unwrap();
             assert_eq!(name.decoded().as_deref(), Some(read));
             assert!(name.shown().contains(read), "{}", name.shown());
+        }
+        // Nothing is read that turns the writing direction or is not seen: the plain name says more.
+        for hidden in [
+            "xn--ab-g4t.localhost",
+            "xn--ab-g1t.localhost",
+            "xn--ab-5da.localhost",
+        ] {
+            assert_eq!(Name::parse(hidden).unwrap().decoded(), None, "{hidden}");
         }
         // What is no such form stays as it is, and a plain name has nothing beside it.
         for plain in ["shop.localhost", "xn--999999999999.localhost"] {

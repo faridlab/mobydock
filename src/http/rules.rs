@@ -100,6 +100,11 @@ pub(crate) enum Endpoint {
     Settings,
     ChangeSettings,
     TakeOff(Number),
+    Addresses,
+    AddAddress,
+    GiveName,
+    RemoveAddress(i64),
+    LookAtAddress(i64),
 }
 
 const fn known(lowest: Role, key: bool, about: About) -> Access {
@@ -119,6 +124,11 @@ const fn until_set_up(about: About) -> Access {
         about,
         setting_up: true,
     })
+}
+
+/// Somebody who signed in, with this role at least: a key is not enough.
+const fn person(lowest: Role) -> Access {
+    known(lowest, false, About::NoPerson)
 }
 
 const SEE: Access = known(Role::Viewer, true, About::NoPerson);
@@ -216,7 +226,26 @@ pub(crate) const ADDRESSES: &[Address] = &[
         known(Role::Admin, false, About::NoPerson),
         |id| Endpoint::TakeOff(Number(id)),
     ),
+    (Method::GET, "addresses", SEE, |_| Endpoint::Addresses),
+    (Method::POST, "addresses", person(Role::Admin), |_| {
+        Endpoint::AddAddress
+    }),
+    (Method::POST, "addresses/give", person(Role::Admin), |_| {
+        Endpoint::GiveName
+    }),
+    (Method::DELETE, "addresses/*", person(Role::Admin), |id| {
+        Endpoint::RemoveAddress(id)
+    }),
+    (Method::POST, "addresses/*/look", OPERATE, |id| {
+        Endpoint::LookAtAddress(id)
+    }),
     (Method::GET, "stacks", SEE, |_| Endpoint::Stacks),
+    (
+        Method::GET,
+        "stacks/*/services",
+        person(Role::Admin),
+        |_| Endpoint::Stacks,
+    ),
     (Method::GET, "problems", SEE, |_| Endpoint::Stacks),
     (Method::GET, "stacks/*/status", SEE, |_| Endpoint::Stacks),
     (Method::GET, "stacks/*/history", SEE, |_| Endpoint::Stacks),

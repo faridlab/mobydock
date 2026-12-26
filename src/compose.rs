@@ -159,11 +159,17 @@ pub struct ServiceSpec {
     /// Its networks, by their names in the file.
     #[serde(default)]
     pub networks: BTreeMap<String, serde_json::Value>,
+    /// The ports of its containers that the file names without opening them.
+    #[serde(default)]
+    pub expose: Vec<String>,
 }
 
 /// A port a service opens on the machine.
 #[derive(Debug, Deserialize)]
 pub struct Port {
+    /// The port inside the container.
+    #[serde(default)]
+    pub target: Option<u16>,
     /// The port, or a range such as `8000-8010`. Absent when Docker picks one.
     pub published: Option<String>,
     /// The address it listens on; every address when absent.

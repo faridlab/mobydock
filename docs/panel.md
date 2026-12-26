@@ -29,6 +29,9 @@ Both are the same server and the same rules. They differ in one part: what answe
 | See stacks, status, versions and activity | yes | yes | yes | yes |
 | Read logs, and what a change showed | | yes | yes | yes |
 | Run the checks, start, stop, restart, update, go back, answer a question | | yes | yes | yes |
+| See the addresses of the stacks | yes | yes | yes | yes |
+| Look at an address again | | yes | yes | yes |
+| Add, give and remove addresses | | | yes | yes |
 | Take a stack off the list | | | yes | yes |
 | Invite, change and remove viewers and operators; end their keys | | | yes | yes |
 | The same for admins and owners | | | | yes |
@@ -126,7 +129,7 @@ Both are the same server and the same rules. They differ in one part: what answe
   The page sends it in a header: a cookie would go to every port of this machine. "Last used" is written at most once an hour, so
   the 7 days can be up to an hour shorter.
 - **Important acts ask for the password again,** and the code when there is one, after 10 minutes: people, roles, making a key, the
-  authenticator, taking a stack off. This belongs to the session, and signing in counts. Five wrong ones end the session; a right one
+  authenticator, taking a stack off, adding, giving and removing an address. This belongs to the session, and signing in counts. Five wrong ones end the session; a right one
   never does: no more are checked at once than may still be wrong, and one too many is told to try again. Taking away
   your own access (a key, another session) never asks. Changing your password always asks for the old one, and the code when there
   is one; wrong ones count in the same way.
@@ -192,7 +195,8 @@ another person or of the system's user, also not in the history and the job file
 ## The API
 
 Everything is under `/api/v1/`, in JSON. "Role" is the lowest one. "Key" says whether a key for programs may call it. `web` with its own
-key counts as an operator, and has no people, keys or list to manage.
+key counts as an operator, and has no people, keys or list to manage. It answers `GET addresses` and `look` only when it shows
+the list of stacks; a page of folders has no addresses.
 
 | Address | Role | Key | What |
 |---|---|---|---|
@@ -215,6 +219,10 @@ key counts as an operator, and has no people, keys or list to manage.
 | `GET activity` | viewer | yes | Changes of every stack and of the panel, newest first; entries about people for admins only |
 | `GET problems` | viewer | yes | What the alerts see now, since when, and how many messages wait |
 | `DELETE stacks/<id>` | admin | no | Take it off the list |
+| `GET addresses` | viewer | yes | Every address and its state, and the gateway; without text of programs for a viewer |
+| `POST addresses`, `DELETE addresses/<id>`, `POST addresses/give` | admin | no | Add, remove, give a free name to a stack that waits. See [addresses](addresses.md) |
+| `POST addresses/<id>/look` | operator | yes | Look again now |
+| `GET stacks/<id>/services` | admin | no | The services of the Compose file and their ports, to add an address |
 | `GET stacks`, `stacks/<id>/status`, `history`, `jobs`, `usage` | viewer | yes | As today, without text of programs for a viewer |
 | `GET stacks/<id>/check`, `logs`, `job` | operator | yes | As today |
 | `POST stacks/<id>/act`, `reply` | operator | yes | As today |

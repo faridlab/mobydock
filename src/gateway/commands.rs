@@ -14,8 +14,8 @@ use crate::lock;
 use crate::machine::Machine;
 use crate::people::Moment;
 use crate::report::{Finding, Outcome};
-use crate::stacks::{self, ListError};
-use crate::store::{Number, Store, What};
+use crate::stacks::{self, ListError, Which};
+use crate::store::{AccessError, Change, Number, Store, What};
 use crate::update::Person;
 
 /// The container, volume and network of our name, when they are ours to use.
@@ -286,8 +286,8 @@ pub fn remove(
 /// An address that is asked for.
 #[derive(Debug)]
 pub struct New<'a> {
-    /// The name or number of a stack of the list.
-    pub stack: &'a str,
+    /// The stack of the list.
+    pub stack: Which<'a>,
     /// The name.
     pub name: &'a Name,
     /// The service.
@@ -301,10 +301,10 @@ pub struct New<'a> {
 fn ask_compose<M: Machine + Send + 'static>(
     data: &Path,
     projects: &mut Projects<M>,
-    wanted: &str,
+    wanted: Which<'_>,
 ) -> Result<(), GatewayError> {
     if let Some(store) = Store::existing(data)? {
-        let number = stacks::find(&store, wanted)?.number;
+        let number = stacks::find_which(&store, wanted)?.number;
         gather(&store, projects, true, Some(number))?;
     }
     Ok(())
@@ -314,14 +314,18 @@ fn ask_compose<M: Machine + Send + 'static>(
 fn about<M: Machine + Send + 'static>(
     data: &Path,
     projects: &mut Projects<M>,
-    wanted: &str,
+    wanted: Which<'_>,
 ) -> Result<(Store, Number, Gathered), GatewayError> {
     let store = Store::existing(data)?
-        .ok_or_else(|| GatewayError::List(ListError::Unknown(wanted.to_owned())))?;
-    let number = stacks::find(&store, wanted)?.number;
+        .ok_or_else(|| GatewayError::List(ListError::Unknown(wanted.to_string())))?;
+    let number = stacks::find_which(&store, wanted)?.number;
     let gathered = gather(&store, projects, true, Some(number))?;
     Ok((store, number, gathered))
 }
+
+/// Whether whoever asks for a change still may make it. It is asked in the transaction that keeps the change, so a right that was
+/// taken away while Docker was looked at counts. Whoever is at a terminal owns the data folder, and always may.
+pub type Still<'a> = &'a dyn Fn(&Change<'_>) -> Result<(), AccessError>;
 
 /// Keeps an address that is not in a settings file, and applies it.
 ///
@@ -335,34 +339,53 @@ pub fn add<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
+    keep_added(data, projects, new, by, now, &|_| Ok(()))?;
+    apply(data, host, projects, Round::Now)
+}
+
+/// Keeps an address that is not in a settings file, and gives its number. Applying it is up to the
+/// caller, or to `serve`.
+///
+/// # Errors
+/// Why it was not added.
+pub fn keep_added<M: Machine + Send + 'static>(
+    data: &Path,
+    projects: &mut Projects<M>,
+    new: &New<'_>,
+    by: Option<&Asker>,
+    now: Moment,
+    still: Still<'_>,
+) -> Result<i64, GatewayError> {
     if Store::existing(data)?.is_none() {
-        return Err(ListError::Unknown(new.stack.to_owned()).into());
+        return Err(ListError::Unknown(new.stack.to_string()).into());
     }
     ask_compose(data, projects, new.stack)?;
-    {
-        let _lock = lock::gateway(data)?;
-        let (mut store, number, gathered) = about(data, projects, new.stack)?;
-        refuse(&gathered, number, new)?;
-        store.change(|change| {
-            let added = change.add_address(new.name, number, new.service, new.port)?;
-            if added.is_none() {
-                return Err(GatewayError::Address(format!(
-                    "`{}` is added already; `orcargo gateway remove-address {}` takes it away",
-                    new.name, new.name
-                )));
-            }
-            change.record(now, by, What::AddressAdded, new.name.as_str())?;
-            Ok(())
-        })?;
-    }
-    apply(data, host, projects, Round::Now)
+    let _lock = lock::gateway(data)?;
+    let (mut store, number, gathered) = about(data, projects, new.stack)?;
+    refuse(&gathered, number, new)?;
+    store.change(|change| {
+        still(change)?;
+        // It can leave the list while Compose is asked, which does not wait for the lock of the gateway.
+        if !change.has_stack(number)? {
+            return Err(ListError::Unknown(new.stack.to_string()).into());
+        }
+        let added = change.add_address(new.name, number, new.service, new.port)?;
+        let Some(added) = added else {
+            return Err(GatewayError::Address(format!(
+                "`{}` is added already; `orcargo gateway remove-address {}` takes it away",
+                new.name, new.name
+            )));
+        };
+        change.record(now, by, What::AddressAdded, new.name.as_str())?;
+        Ok(added)
+    })
 }
 
 /// Why this stack cannot have this address.
 fn refuse(gathered: &Gathered, number: Number, new: &New<'_>) -> Result<(), GatewayError> {
     let no = |text: String| Err(GatewayError::Address(text));
     let Some(stack) = gathered.stacks.iter().find(|s| s.at.number == number) else {
-        return Err(ListError::Unknown(new.stack.to_owned()).into());
+        return Err(ListError::Unknown(new.stack.to_string()).into());
     };
     let project = match &stack.project {
         Some(Ok(project)) if stack.routes.is_some() => project,
@@ -437,6 +460,21 @@ pub fn remove_address<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
+    forget_added(data, name, by, now, &|_| Ok(()))?;
+    apply(data, host, projects, Round::Now)
+}
+
+/// Takes an added address away. Applying that is up to the caller, or to `serve`.
+///
+/// # Errors
+/// Why it was not removed.
+pub fn forget_added(
+    data: &Path,
+    name: &Name,
+    by: Option<&Asker>,
+    now: Moment,
+    still: Still<'_>,
+) -> Result<(), GatewayError> {
     let none = || {
         GatewayError::Address(format!(
             "no address `{name}` was added. One of a settings file is removed there, from `routes`"
@@ -445,18 +483,17 @@ pub fn remove_address<M: Machine + Send + 'static>(
     if Store::existing(data)?.is_none() {
         return Err(none());
     }
-    {
-        let _lock = lock::gateway(data)?;
-        let mut store = Store::existing(data)?.ok_or_else(none)?;
-        if !store.added_addresses()?.iter().any(|one| one.name == *name) {
-            return Err(none());
-        }
-        store.change(|change| {
-            change.remove_address(name)?;
-            change.record(now, by, What::AddressRemoved, name.as_str())
-        })?;
+    let _lock = lock::gateway(data)?;
+    let mut store = Store::existing(data)?.ok_or_else(none)?;
+    if !store.added_addresses()?.iter().any(|one| one.name == *name) {
+        return Err(none());
     }
-    apply(data, host, projects, Round::Now)
+    store.change(|change| {
+        still(change)?;
+        change.remove_address(name)?;
+        change.record(now, by, What::AddressRemoved, name.as_str())?;
+        Ok(())
+    })
 }
 
 /// Gives a name that became free to a stack that waits for it, and applies that.
@@ -472,40 +509,61 @@ pub fn give<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
+    let which = Which::Written(stack);
+    keep_given(data, projects, name, which, by, now, &|_| Ok(()))?;
+    apply(data, host, projects, Round::Now)
+}
+
+/// Gives a name that became free to a stack that waits for it. Applying that is up to the caller,
+/// or to `serve`.
+///
+/// # Errors
+/// Why the name was not given.
+pub fn keep_given<M: Machine + Send + 'static>(
+    data: &Path,
+    projects: &mut Projects<M>,
+    name: &Name,
+    stack: Which<'_>,
+    by: Option<&Asker>,
+    now: Moment,
+    still: Still<'_>,
+) -> Result<(), GatewayError> {
     if Store::existing(data)?.is_none() {
-        return Err(ListError::Unknown(stack.to_owned()).into());
+        return Err(ListError::Unknown(stack.to_string()).into());
     }
     ask_compose(data, projects, stack)?;
-    {
-        let _lock = lock::gateway(data)?;
-        let (mut store, number, gathered) = about(data, projects, stack)?;
-        let plan = plan::decide(&gathered.stacks, None, &gathered.held);
-        let claim = plan
-            .addresses
-            .iter()
-            .find(|one| one.claim.name == *name && one.stack.number == number);
-        let Some(claim) = claim else {
-            return Err(GatewayError::Address(format!(
-                "that stack does not ask for `{name}`; give it `routes`, or use `orcargo gateway add`"
-            )));
-        };
-        if claim.standing != Standing::Free {
-            return Err(GatewayError::Address(format!(
-                "`{name}` is not free: a name moves only when the stack that has it gives it up"
-            )));
-        }
-        let mut held = plan.held;
-        for one in held.iter_mut().filter(|one| one.name == *name) {
-            one.stack = Some(number);
-            one.service.clone_from(&claim.claim.service);
-            one.port = claim.claim.port;
-        }
-        store.change(|change| {
-            change.hold_names(&held)?;
-            change.record(now, by, What::NameGiven, name.as_str())
-        })?;
+    let _lock = lock::gateway(data)?;
+    let (mut store, number, gathered) = about(data, projects, stack)?;
+    let plan = plan::decide(&gathered.stacks, None, &gathered.held);
+    let claim = plan
+        .addresses
+        .iter()
+        .find(|one| one.claim.name == *name && one.stack.number == number);
+    let Some(claim) = claim else {
+        return Err(GatewayError::Address(format!(
+            "that stack does not ask for `{name}`; give it `routes`, or use `orcargo gateway add`"
+        )));
+    };
+    if claim.standing != Standing::Free {
+        return Err(GatewayError::Address(format!(
+            "`{name}` is not free: a name moves only when the stack that has it gives it up"
+        )));
     }
-    apply(data, host, projects, Round::Now)
+    let mut held = plan.held;
+    for one in held.iter_mut().filter(|one| one.name == *name) {
+        one.stack = Some(number);
+        one.service.clone_from(&claim.claim.service);
+        one.port = claim.claim.port;
+    }
+    store.change(|change| {
+        still(change)?;
+        if !change.has_stack(number)? {
+            return Err(ListError::Unknown(stack.to_string()).into());
+        }
+        change.hold_names(&held)?;
+        change.record(now, by, What::NameGiven, name.as_str())?;
+        Ok(())
+    })
 }
 
 /// `orcargo gateway leave`: leaves the networks of a stack, so that Compose can change them. The

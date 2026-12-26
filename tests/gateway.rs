@@ -7,21 +7,22 @@
     reason = "a panic here is the failure report"
 )]
 
+use std::fmt::Write as _;
 use std::fs::Permissions;
 use std::num::NonZeroU16;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use orcargo::config::Stack;
 use orcargo::gateway::name::Name;
-use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projects, Round};
+use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projects, Round, Turns};
 use orcargo::machine::{Held, Local, Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::report::Outcome;
-use orcargo::stacks;
-use orcargo::store::Store;
+use orcargo::stacks::{self, ListError, Which};
+use orcargo::store::{Number, Store};
 use orcargo::update::Person;
 
 /// What the pretend Docker holds.
@@ -65,6 +66,27 @@ enum OddRow {
 struct Docker {
     state: Arc<Mutex<State>>,
     disk: Arc<Local>,
+    visits: Arc<Visits>,
+}
+
+/// The visits of names through the pretend gateway.
+#[derive(Default)]
+struct Visits {
+    seen: Mutex<Seen>,
+    more: Condvar,
+}
+
+#[derive(Default)]
+struct Seen {
+    asked: usize,
+    under_way: usize,
+    most: usize,
+    /// Each visit waits for this many to be under way, until one waited in vain.
+    together: usize,
+    /// How far the clock of the machine goes with each visit.
+    takes: u64,
+    /// Every name but this one gives no answer, and only those take that long.
+    only_answers: Option<&'static str>,
 }
 
 fn said(stdout: impl Into<String>) -> Output {
@@ -89,6 +111,9 @@ impl Machine for Docker {
         reason = "one pretend Docker: the answers read best in one place"
     )]
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+        if program == "curl" {
+            return Ok(self.visit(args));
+        }
         let line = format!("{program} {}", args.join(" "));
         let mut state = self.state.lock().unwrap();
         // Asking Compose is not asking the daemon to do something.
@@ -197,7 +222,6 @@ impl Machine for Docker {
             ["run", "--detach", ..] | ["create", ..] if state.outrun => failed(
                 "Error response from daemon: Conflict. The container name \"/orcargo-gateway\" is already in use",
             ),
-            _ if program == "curl" => said("HTTP/1.1 200 OK\r\n"),
             _ => failed("not expected"),
         })
     }
@@ -249,6 +273,39 @@ impl Machine for Docker {
     }
     fn now(&self) -> u64 {
         self.state.lock().unwrap().now
+    }
+}
+
+impl Docker {
+    fn visit(&self, args: &[&str]) -> Output {
+        let mut seen = self.visits.seen.lock().unwrap();
+        seen.asked += 1;
+        seen.under_way += 1;
+        seen.most = seen.most.max(seen.under_way);
+        self.visits.more.notify_all();
+        let (mut seen, waited) = self
+            .visits
+            .more
+            .wait_timeout_while(seen, Duration::from_secs(2), |seen| {
+                seen.most < seen.together
+            })
+            .unwrap();
+        if waited.timed_out() {
+            seen.together = 0;
+        }
+        seen.under_way -= 1;
+        let answers = seen
+            .only_answers
+            .is_none_or(|name| args.contains(&format!("Host: {name}").as_str()));
+        if answers && seen.only_answers.is_some() {
+            return said("HTTP/1.1 200 OK\r\n");
+        }
+        self.state.lock().unwrap().now += seen.takes;
+        if answers {
+            said("HTTP/1.1 200 OK\r\n")
+        } else {
+            failed("curl: (28) Operation timed out")
+        }
     }
 }
 
@@ -311,6 +368,7 @@ impl Test {
                 ..State::default()
             })),
             disk: Arc::new(Local::new(top.clone())),
+            visits: Arc::default(),
         };
         file::write(
             &docker,
@@ -508,7 +566,7 @@ fn an_address_is_added_only_for_a_service_that_can_have_one_and_a_free_name() {
     let add = |test: &mut Test, name: &str, service: &str| {
         let name = Name::parse(name).unwrap();
         let new = New {
-            stack: "shop",
+            stack: Which::Written("shop"),
             name: &name,
             service,
             port: NonZeroU16::new(80).unwrap(),
@@ -577,6 +635,65 @@ fn check_reads_who_has_a_name_from_the_plain_file() {
     assert_eq!(outcomes(&stack, Some(&test.data())), [Outcome::Fail]);
     stack.settings.routes[0].service = "api".to_owned();
     assert_eq!(outcomes(&stack, Some(&test.data())), [Outcome::Fail]);
+}
+
+/// A stack with as many names as one may have, which the gateway runs.
+fn with_many_names(test_name: &str) -> Test {
+    let mut test = Test::new(test_name);
+    let mut file = "version: 1\nname: shop\nenvironments:\n  dev:\n    compose_file: compose.yaml\n    routes:\n"
+        .to_owned();
+    for number in 0..20 {
+        writeln!(
+            file,
+            "      - {{name: n{number:02}.localhost, service: web, port: 8080}}"
+        )
+        .unwrap();
+    }
+    std::fs::write(test.top.join("shop/orcargo.yaml"), file).unwrap();
+    assert_eq!(test.apply().problems, [""; 0]);
+    test
+}
+
+#[test]
+fn a_few_names_are_asked_at_once() {
+    let mut test = with_many_names("at-once");
+    test.docker.visits.seen.lock().unwrap().together = 8;
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    assert_eq!(status.addresses.len(), 20);
+    assert!(
+        status
+            .addresses
+            .iter()
+            .all(|one| one.state == AddressState::Works),
+        "{}",
+        status.text()
+    );
+    let seen = test.docker.visits.seen.lock().unwrap();
+    assert_eq!((seen.asked, seen.most), (20, 8));
+}
+
+#[test]
+fn a_name_that_was_not_asked_in_the_time_for_the_whole_list_is_not_known() {
+    let mut test = with_many_names("time");
+    // The first visit that ends leaves no time.
+    test.docker.visits.seen.lock().unwrap().takes = 60;
+    let status = gateway::status_in_turns(
+        &test.data(),
+        &test.docker,
+        &mut test.projects,
+        &mut Turns::default(),
+    )
+    .unwrap();
+    let asked = test.docker.visits.seen.lock().unwrap().asked;
+    assert!((1..=8).contains(&asked), "{asked}");
+    let not_known: Vec<_> = status
+        .addresses
+        .iter()
+        .filter(|one| one.state == AddressState::Unknown)
+        .collect();
+    assert_eq!(not_known.len(), 20 - asked, "{}", status.text());
+    let json = serde_json::to_string(&not_known).unwrap();
+    assert_eq!(json.matches("was not asked").count(), 20 - asked, "{json}");
 }
 
 #[test]
@@ -760,5 +877,57 @@ fn removing_without_a_database_says_what_was_not_done() {
             .any(|line| line.contains("Nothing was removed")),
         "{:?}",
         person.0
+    );
+}
+
+#[test]
+fn a_name_behind_many_that_do_not_answer_is_reached_and_then_stays_known() {
+    let mut test = with_many_names("turns");
+    {
+        let mut seen = test.docker.visits.seen.lock().unwrap();
+        // Each that does not answer takes all the time there is, so that few are asked at each look.
+        (seen.takes, seen.only_answers) = (60, Some("n19.localhost"));
+    }
+    let (data, mut turns) = (test.data(), Turns::default());
+    let mut look = || {
+        let status =
+            gateway::status_in_turns(&data, &test.docker, &mut test.projects, &mut turns).unwrap();
+        let healthy = status
+            .addresses
+            .iter()
+            .find(|one| one.name == "n19.localhost");
+        healthy.unwrap().state
+    };
+    let reached = (0..20).any(|_| look() == AddressState::Works);
+    assert!(reached);
+    for _ in 0..3 {
+        assert_eq!(look(), AddressState::Works);
+    }
+}
+
+#[test]
+fn a_stack_that_leaves_the_list_while_its_address_is_added_is_said_to_be_unknown() {
+    let mut test = Test::new("gone");
+    let name = Name::parse("new.localhost").unwrap();
+    let new = New {
+        stack: Which::Written("1"),
+        name: &name,
+        service: "web",
+        port: NonZeroU16::new(80).unwrap(),
+    };
+    let data = test.data();
+    // Stands for somebody who takes the stack off after it was looked at.
+    let error = gateway::keep_added(
+        &data,
+        &mut test.projects,
+        &new,
+        None,
+        Moment(2),
+        &|change| Ok(change.remove_stack(Number(1))?),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, GatewayError::List(ListError::Unknown(_))),
+        "{error}"
     );
 }

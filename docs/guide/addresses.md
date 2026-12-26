@@ -45,6 +45,20 @@ orcargo gateway add shop blog.localhost --service blog --port 3000
 orcargo gateway remove-address blog.localhost
 ```
 
+## In the panel
+
+The screen **Addresses** of [`orcargo serve`](serve.md) lists every name with its link, its stack and how it stands, and says
+what can be done about one that does not work. Everybody who signs in sees it. A page of a stack has its names at the top, and
+the list of stacks shows the first one.
+
+- **Add an address** (admins and owners): choose a stack and one of its services, give the port the app listens on inside
+  the container, and the name. The panel asks for your password again when it is a while since you gave it.
+- **Remove** takes away a name that was added. Nothing of the stack is touched. A name of a settings file is changed there.
+- **Give it to …** appears on a name that became free, for each stack that waits for it.
+- The panel does not install the gateway, as that opens ports of the machine. When there is none, it shows the command.
+
+A change is applied by `serve` within a few seconds. An operator can look at an address again without waiting.
+
 ## Port 80 is taken
 
 Then nothing is started, and the message says which container or program has the port. Stop it, or take another port; the

@@ -133,7 +133,8 @@ const KINDS: [Kind, string][] = [
 ];
 
 function kindOf(entry: Entry): Kind {
-  return entry.source !== "panel" || entry.what.startsWith("stack_") ? "stacks" : "people";
+  const stacks = /^(stack_|address_|name_)/;
+  return entry.source !== "panel" || stacks.test(entry.what) ? "stacks" : "people";
 }
 
 /** Entries that say the same and follow each other are one, with the newest of them to show. */
@@ -202,6 +203,12 @@ export function deed(what: string, about: string, person: string): string {
       const verb = what === "key_made" ? "made" : "ended";
       return `${verb} a key (${about})${person ? ` of ${person}` : ""}`;
     }
+    case "address_added":
+      return `added the address ${about}`;
+    case "address_removed":
+      return `removed the address ${about}`;
+    case "name_given":
+      return `gave the free name ${about} to a stack`;
     case "stack_added":
       return `added the stack ${about.replace(/^\d+: /, "")} to the list`;
     case "stack_removed":

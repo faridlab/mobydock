@@ -370,6 +370,16 @@ impl Change<'_> {
         }
     }
 
+    /// Whether the one of this session may add, give and remove addresses of stacks now: an admin
+    /// or an owner who gave their password a short while ago. It decides what the internet can
+    /// reach, so it is an important act.
+    ///
+    /// # Errors
+    /// Why not.
+    pub fn may_change_addresses(&self, by: SessionId, now: Moment) -> Result<(), AccessError> {
+        self.important(by, Role::Admin, now).map(drop)
+    }
+
     /// Takes a stack off the list, for an admin or an owner. Nothing of the stack is touched.
     ///
     /// # Errors

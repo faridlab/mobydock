@@ -13,6 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::accounts::Accounts;
+use crate::addresses::AddressBook;
 use crate::config::Stack;
 use crate::http::{self, Identity};
 use crate::lock;
@@ -47,6 +48,8 @@ pub struct Options {
     pub stopping: Box<dyn FnOnce() + Send>,
     /// Keeps the gateway up to date, on a thread of its own.
     pub gateway: Option<Gateway>,
+    /// The names of the stacks, as the page asks for them.
+    pub addresses: Option<Box<dyn AddressBook>>,
 }
 
 /// What the thread of the gateway wakes up for, besides the time.
@@ -97,6 +100,7 @@ where
         port,
         stopping,
         gateway,
+        addresses,
     } = options;
     // Before the first request is answered: another program could have held the port while this one
     // was down, and received the sessions that browsers sent.
@@ -105,7 +109,11 @@ where
             .start(port == Port::Own)
             .map_err(io::Error::other)?;
     }
-    let panel = Arc::new(Panel::listed(Vec::new(), &machine, launch).names_in(data.clone()));
+    let panel = Panel::listed(Vec::new(), &machine, launch).names_in(data.clone());
+    let panel = Arc::new(match addresses {
+        Some(addresses) => panel.with_addresses(addresses),
+        None => panel,
+    });
     let (stop, stopped) = mpsc::channel::<()>();
     let supervisor = {
         let panel = panel.clone();

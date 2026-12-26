@@ -101,6 +101,20 @@ impl Change<'_> {
         Ok(Ok(Number(self.transaction.last_insert_rowid())))
     }
 
+    /// Whether the list has a stack with this number.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn has_stack(&self, number: Number) -> Result<bool, StoreError> {
+        self.transaction
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM stacks WHERE number = ?1)",
+                [number.0],
+                |row| row.get(0),
+            )
+            .map_err(|source| self.error(source))
+    }
+
     /// Takes a stack from the list. Nothing of the stack itself is touched.
     ///
     /// # Errors

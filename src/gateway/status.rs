@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -18,6 +19,14 @@ use crate::store::{Number, Store};
 use crate::text::ProgramText;
 
 const PROBE: Duration = Duration::from_secs(10);
+/// Names that are asked at once.
+const AT_ONCE: usize = 8;
+/// Seconds in which the page's list asks its names; who is not reached by then is not known. A visit that began in time
+/// still ends, so the list takes a few seconds more at most.
+const FOR_THE_PAGE: u64 = 15;
+/// The same for `orcargo gateway status`, where somebody waits for every name: enough for as many as a machine may have,
+/// when none of them answers.
+const FOR_A_TERMINAL: u64 = 120;
 
 /// How the gateway itself stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -225,7 +234,74 @@ struct Now<'a> {
     state: &'a file::State,
 }
 
-fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
+/// What became of asking one name, in the order in which the next look takes them up.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Came {
+    /// It said how it stands, which costs little to ask again.
+    Answered,
+    /// The time ran out before it.
+    NotReached,
+    /// It was waited for in vain, so it goes behind those that wait for their turn.
+    NoAnswer,
+}
+
+/// The order in which one look after another asks the names, so that those that do not answer cannot keep the others
+/// from ever being asked. Who looks again and again keeps it.
+#[derive(Debug, Default)]
+pub struct Turns(Vec<String>);
+
+impl Turns {
+    /// Where a name stands; one that was never here is asked first.
+    fn place(&self, name: &str) -> usize {
+        let place = self.0.iter().position(|one| one == name);
+        place.map_or(0, |place| place + 1)
+    }
+}
+
+/// Asks each of these names through the gateway, a few at once and in this order, for `seconds` in all, and writes on it
+/// how it stands.
+fn visit_all(
+    host: &(dyn Machine + Sync),
+    port: u16,
+    seconds: u64,
+    views: Vec<(&mut View, &mut Came)>,
+) {
+    let end = host.now().saturating_add(seconds);
+    let at_once = AT_ONCE.min(views.len());
+    let queue = Mutex::new(views.into_iter());
+    std::thread::scope(|scope| {
+        for _ in 0..at_once {
+            scope.spawn(|| loop {
+                // The time is read while the queue is held, so that the first name is always asked.
+                let next = {
+                    let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+                    queue.next().map(|next| (next, host.now() < end))
+                };
+                let Some(((view, came), in_time)) = next else {
+                    break;
+                };
+                let (state, why) = if in_time {
+                    visit(host, &view.name, port)
+                } else {
+                    let why = format!(
+                        "it was not asked: the names before it took the {seconds} seconds that one list has"
+                    );
+                    (AddressState::Unknown, Some(why))
+                };
+                *came = match state {
+                    _ if !in_time => Came::NotReached,
+                    AddressState::Unknown => Came::NoAnswer,
+                    _ => Came::Answered,
+                };
+                view.state = state;
+                view.detail = why.map(ProgramText::from);
+            });
+        }
+    });
+}
+
+/// An address as the plan and the gateway have it, and whether its name must still be asked.
+fn view(plan: &Plan, one: &Address, now: &Now<'_>) -> (View, Option<Came>) {
     let held = plan
         .held
         .iter()
@@ -236,6 +312,7 @@ fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
     };
     let mut taken_by = None;
     let mut detail = None;
+    let mut ask = None;
     let state = match &one.standing {
         Standing::Taken(by) => {
             taken_by = Some(named(by));
@@ -257,16 +334,15 @@ fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
         Standing::Stopped => AddressState::Stopped,
         Standing::Running => match now.applied {
             Some(true) if joined() => {
-                let (state, why) = visit(host, one.claim.name.as_str(), now.state.port);
-                detail = why;
-                state
+                ask = Some(Came::NotReached);
+                AddressState::Unknown
             }
             None => AddressState::Unknown,
             Some(_) if now.state.refused.is_some() => AddressState::Refused,
             Some(_) => AddressState::Waiting,
         },
     };
-    View {
+    let view = View {
         id: one.claim.added,
         name: one.claim.name.to_string(),
         decoded: one.claim.name.decoded(),
@@ -282,7 +358,8 @@ fn view(host: &dyn Machine, plan: &Plan, one: &Address, now: &Now<'_>) -> View {
         state,
         taken_by,
         detail: detail.map(ProgramText::from),
-    }
+    };
+    (view, ask)
 }
 
 /// The stacks whose Compose file asks for another network than there is while the gateway is in it.
@@ -321,14 +398,39 @@ fn in_the_way(host: &dyn Machine, gathered: &Gathered, row: &docker::Row) -> Vec
     notes
 }
 
-/// Looks, and changes nothing: not the gateway, and not the data folder.
+/// Looks, and changes nothing: not the gateway, and not the data folder. It takes the time that asking the names needs,
+/// up to two minutes.
 ///
 /// # Errors
 /// When the store or the plain file cannot be used.
 pub fn status<M: Machine + Send + 'static>(
     data: &Path,
-    host: &dyn Machine,
+    host: &(dyn Machine + Sync),
     projects: &mut Projects<M>,
+) -> Result<Status, GatewayError> {
+    look(data, host, projects, FOR_A_TERMINAL, &mut Turns::default())
+}
+
+/// As [`status`], for one who cannot wait and looks again: names are asked for a few seconds, and `turns` says which come
+/// first. The rest are not known this time.
+///
+/// # Errors
+/// As [`status`].
+pub fn status_in_turns<M: Machine + Send + 'static>(
+    data: &Path,
+    host: &(dyn Machine + Sync),
+    projects: &mut Projects<M>,
+    turns: &mut Turns,
+) -> Result<Status, GatewayError> {
+    look(data, host, projects, FOR_THE_PAGE, turns)
+}
+
+fn look<M: Machine + Send + 'static>(
+    data: &Path,
+    host: &(dyn Machine + Sync),
+    projects: &mut Projects<M>,
+    seconds: u64,
+    turns: &mut Turns,
 ) -> Result<Status, GatewayError> {
     let state = file::read(host, data).map_err(GatewayError::File)?;
     let gathered = match Store::existing(data)? {
@@ -382,11 +484,24 @@ pub fn status<M: Machine + Send + 'static>(
         applied,
         state: &state,
     };
-    let addresses = plan
+    let mut views: Vec<_> = plan
         .addresses
         .iter()
-        .map(|one| view(host, &plan, one, &now))
+        .map(|one| view(&plan, one, &now))
         .collect();
+    let mut to_ask: Vec<_> = views
+        .iter_mut()
+        .filter_map(|(view, ask)| ask.as_mut().map(|came| (view, came)))
+        .collect();
+    to_ask.sort_by_key(|(view, _)| turns.place(&view.name));
+    visit_all(host, state.port, seconds, to_ask);
+    let mut next: Vec<_> = views
+        .iter()
+        .filter_map(|(view, came)| came.map(|came| (came, turns.place(&view.name), &view.name)))
+        .collect();
+    next.sort_unstable();
+    *turns = Turns(next.into_iter().map(|(_, _, name)| name.clone()).collect());
+    let addresses = views.into_iter().map(|(view, _)| view).collect();
     let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
     notes.extend(super::left_out(skipped));
     let images: BTreeSet<&str> = row.iter().map(|row| row.image.as_str()).collect();

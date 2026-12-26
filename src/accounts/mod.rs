@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-pub(crate) use api::{answer, Request};
+pub(crate) use api::{answer, refusal, Request};
 
 use crate::asker::{Asker, Caller, Role};
 use crate::http::{ForNobody, Identity, Unknown, Vouched};

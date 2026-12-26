@@ -6,6 +6,7 @@ import { Button } from "../parts";
 import { type Look, useLook } from "../useLook";
 import { Account } from "./Account";
 import { Activity } from "./Activity";
+import { Addresses } from "./Addresses";
 import type { SignOut } from "./Panel";
 import { People } from "./People";
 import { Problems } from "./Problems";
@@ -21,6 +22,7 @@ export const LIST_EVERY = 30_000;
 const TITLES: Record<Route["screen"], string> = {
   stacks: "Stacks",
   stack: "Stacks",
+  addresses: "Addresses",
   activity: "Activity",
   problems: "Problems",
   people: "People",
@@ -45,6 +47,15 @@ export function Shell({
   const [menu, setMenu] = useState(false);
   const listed = useLook(api.stacks, LIST_EVERY);
   const watched = useLook(() => send<Watch[]>("problems", "GET"), LIST_EVERY);
+  // While a change waits to be applied, its end is soon.
+  const [soon, setSoon] = useState(false);
+  const names = useLook(api.addresses, soon ? 5_000 : LIST_EVERY);
+  // Links that could not be read again are not shown as current; the screen of addresses says why.
+  const current = names.problem ? undefined : names.seen?.value.addresses;
+  const seen = names.seen?.value;
+  const waits =
+    seen?.before_a_change || (seen?.addresses.some((one) => one.state === "waiting") ?? false);
+  useEffect(() => setSoon(waits), [waits]);
   // What was taken off here is gone at once: until the lists are read again nothing asks about it.
   const [takenOff, setTakenOff] = useState<number[]>([]);
   const left = <T extends { number: number }>(look: Look<T[]>): Look<T[]> => ({
@@ -60,11 +71,12 @@ export function Shell({
     setTakenOff((was) => [...was, number]);
     listed.again();
     watched.again();
+    names.again();
   };
   const wrong = problems.seen?.value.reduce((sum, one) => sum + one.problems.length, 0) ?? 0;
   const admin = atLeast(me.role, "admin");
   const screens = (
-    ["stacks", "activity", "problems", "people", "settings", "account"] as const
+    ["stacks", "addresses", "activity", "problems", "people", "settings", "account"] as const
   ).filter((screen) => admin || (screen !== "people" && screen !== "settings"));
   const here = route.screen === "stack" ? "stacks" : route.screen;
 
@@ -90,7 +102,17 @@ export function Shell({
       </Callout>
     );
   } else if (route.screen === "stack") {
-    screen = <StackPage me={me} route={route} stacks={stacks} onTakenOff={onTakenOff} />;
+    screen = (
+      <StackPage
+        me={me}
+        route={route}
+        stacks={stacks}
+        addresses={current}
+        onTakenOff={onTakenOff}
+      />
+    );
+  } else if (route.screen === "addresses") {
+    screen = <Addresses me={me} look={names} stacks={stacks.seen?.value} />;
   } else if (route.screen === "activity") {
     screen = <Activity me={me} />;
   } else if (route.screen === "problems") {
@@ -102,7 +124,7 @@ export function Shell({
   } else if (route.screen === "account") {
     screen = <Account me={me} meChanged={meChanged} />;
   } else {
-    screen = <Stacks stacks={stacks} problems={problems.seen?.value} />;
+    screen = <Stacks stacks={stacks} problems={problems.seen?.value} addresses={current} />;
   }
 
   return (

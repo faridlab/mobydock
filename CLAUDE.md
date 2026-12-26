@@ -50,6 +50,7 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/http/entry.rs`, `rules.rs`, `key.rs` | The one way in: the name, the origin, who asks, and who may call what |
 | `src/http/api.rs`, `assets.rs` | The routes under `/api/v1/`; the files of the page |
 | `src/panel.rs` | What the page asks and orders |
+| `src/addresses.rs` | The names of stacks as the page asks for them; `src/gateway/` decides and applies |
 | `src/accounts/`, `tests/accounts.rs` | The accounts of `serve`: who asks, the addresses about people, activity. `docs/api.md` shows its shapes, held by a test |
 | `src/serve.rs` | `serve`: reading the list again, and one thread that watches each stack |
 | `src/gateway/` | Names for stacks. `plan.rs` and `caddy.rs` decide and touch nothing; `docker.rs`, `mod.rs` (one `apply`), `commands.rs`, `follow.rs` (in `serve`), `status.rs`, `way.rs` (leaving a network before an `up`) |
