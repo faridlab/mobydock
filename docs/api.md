@@ -371,7 +371,8 @@ this answers at once with the last list; before the first one it waits, and may 
 
 The `state` of an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `too_many`, `no_service`,
 `not_reachable`, `waiting`, `refused`, `not_served`, `waits_for_dns`, `dns_unknown`, `waits_for_certificate`,
-`certificate_failed`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `from` is `added`
+`certificate_failed`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `not_answering` is
+also an app that only sends visitors on to the https address they asked for; `detail` then says so. `from` is `added`
 or `settings_file`; only an added one has an `id`. An address may also have `decoded` (the name with its `xn--` parts read),
 `taken_by` (a stack, as in `stack`), `detail`, `record` (the DNS records to make, such as
 `[{"type": "A", "name": "shop.example.com", "value": "203.0.113.7"}]`; `value` is left out when the machine does not know its

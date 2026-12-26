@@ -1,8 +1,9 @@
 //! Whether a public name leads here. A certificate authority is asked for a certificate only then:
 //! asking too early fails, and it refuses more tries after a few failures.
 //!
-//! A name leads here when every address it has, `A` and `AAAA`, is public and leads here: it is an
-//! address of this machine, or a request sent to it comes back with what only our gateway knows.
+//! A name leads here when every address it has, `A` and `AAAA`, is public and leads here: a request
+//! sent to it on port 80 comes back with what only our gateway knows, or it is an address of this
+//! machine and the gateway holds port 80 there.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -159,10 +160,23 @@ fn ask(machine: &dyn Machine, name: &Name, address: IpAddr, question: &Question)
     }
 }
 
-/// Looks up a name and judges its addresses. `ipv6` is whether the gateway takes visitors over
-/// IPv6.
+/// Where the gateway takes its visitors.
+#[derive(Debug, Clone, Copy)]
+pub struct Listens {
+    /// Over IPv6 too.
+    pub ipv6: bool,
+    /// On port 80 of this machine, where certificate authorities look.
+    pub on_80: bool,
+}
+
+/// Looks up a name and judges its addresses.
 #[must_use]
-pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv6: bool) -> Leads {
+pub fn look(
+    machine: &dyn Machine,
+    name: &Name,
+    question: Option<&Question>,
+    gateway: Listens,
+) -> Leads {
     let records = records(machine, name);
     let addresses = match machine.resolve(name.as_str()) {
         Ok(addresses) if !addresses.is_empty() => addresses,
@@ -186,8 +200,9 @@ pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv
     }
     let mut unknown = None;
     for address in addresses {
-        if machine.source_address(address) == Some(address) {
-            if address.is_ipv6() && !ipv6 {
+        let own = machine.source_address(address) == Some(address);
+        if own {
+            if address.is_ipv6() && !gateway.ipv6 {
                 return not_yet(
                     format!(
                         "it has the address {address}, and the gateway does not listen on IPv6"
@@ -195,7 +210,11 @@ pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv
                     records,
                 );
             }
-            continue;
+            // Elsewhere than on port 80, another program may have it: that is asked like any
+            // other address.
+            if gateway.on_80 {
+                continue;
+            }
         }
         let asked = question.map_or(Asked::Nothing, |question| {
             ask(machine, name, address, question)
@@ -203,10 +222,15 @@ pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv
         match asked {
             Asked::Ours => {}
             Asked::SomebodyElse => {
-                return not_yet(
-                    format!("it has the address {address}, where something else answers"),
-                    records,
-                )
+                let why = if own {
+                    format!(
+                        "it has the address {address} of this machine, where something else answers: the gateway is \
+                         not on port 80 there"
+                    )
+                } else {
+                    format!("it has the address {address}, where something else answers")
+                };
+                return not_yet(why, records);
             }
             Asked::Nothing => unknown = Some(address),
         }
@@ -215,7 +239,7 @@ pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv
         None => Leads::Here,
         Some(address) => Leads::NotKnown {
             why: format!(
-                "it has the address {address}, which is not one of this machine and gave no answer on port 80"
+                "it has the address {address}, which gave no answer of this gateway on port 80"
             ),
             records,
         },
@@ -273,6 +297,8 @@ mod tests {
         /// What `curl` says: an answer, or nothing.
         answer: Option<&'static str>,
         asked: Mutex<Vec<String>>,
+        /// Whether the gateway holds port 80.
+        on_80: bool,
     }
 
     impl Net {
@@ -286,7 +312,13 @@ mod tests {
                 mine,
                 answer,
                 asked: Mutex::default(),
+                on_80: true,
             }
+        }
+
+        fn elsewhere(mut self) -> Self {
+            self.on_80 = false;
+            self
         }
 
         fn look(&self, ipv6: bool) -> Leads {
@@ -295,7 +327,11 @@ mod tests {
                 answer: "ours".to_owned(),
             };
             let name = Name::parse("shop.example.com").unwrap();
-            look(self, &name, Some(&question), ipv6)
+            let gateway = Listens {
+                ipv6,
+                on_80: self.on_80,
+            };
+            look(self, &name, Some(&question), gateway)
         }
     }
 
@@ -404,6 +440,24 @@ mod tests {
         let net = Net::new(&["2606:4700::1111"], "2606:4700::1111", None);
         assert_eq!(net.look(true), Leads::Here);
         assert!(matches!(net.look(false), Leads::NotYet { .. }));
+    }
+
+    #[test]
+    fn an_own_address_is_asked_when_the_gateway_is_not_on_port_80_there() {
+        let own = "93.184.216.34";
+        // Another proxy holds port 80: no certificate is asked for.
+        let net = Net::new(&[own], own, Some("theirs")).elsewhere();
+        assert!(
+            matches!(net.look(true), Leads::NotYet { why, .. } if why.contains("not on port 80")),
+        );
+        // Something passes port 80 on to the gateway.
+        let net = Net::new(&[own], own, Some("ours")).elsewhere();
+        assert_eq!(net.look(true), Leads::Here);
+        let asked = net.asked.lock().unwrap().join("\n");
+        assert!(asked.contains(":80:93.184.216.34"), "{asked}");
+        // Nothing answers: a person may still say that the name leads here.
+        let net = Net::new(&[own], own, None).elsewhere();
+        assert!(matches!(net.look(true), Leads::NotKnown { .. }));
     }
 
     #[test]

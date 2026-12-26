@@ -128,9 +128,9 @@ Run everything below as the same user: the list of stacks and who holds which na
 | certificate failed | Read the reason under it. Caddy tries again by itself, later each time |
 | not served | A `.localhost` name on a public gateway, or a public name on a local one |
 
-A certificate is asked for only when every address of the name, `A` and `AAAA`, is public and leads to this server: it is an
-address of the machine, or a request to it on port 80 comes back with what only this gateway knows (a server behind a router
-that forwards 80 and 443). If the router does not let the server reach its own public address, or a line in `/etc/hosts` gives
+A certificate is asked for only when every address of the name, `A` and `AAAA`, is public and leads to this server: a request
+to it on port 80 comes back with what only this gateway knows (a server behind a router that forwards 80 and 443), or it is an
+address of the machine and the gateway is on port 80 there. If the router does not let the server reach its own public address, or a line in `/etc/hosts` gives
 the name a loopback address, Orcargo cannot tell. When you are sure that the name leads here, say so:
 
 ```sh
@@ -303,7 +303,8 @@ it, and does the certificates.
 Change the proxy in three ways. For Caddy:
 
 1. **Answer plain http.** Write `http://shop.example.com {`, not `shop.example.com {`. The second sends every visitor on
-   to https, and behind the gateway that goes round in a circle, while `orcargo gateway status` still says `works`.
+   to https, and behind the gateway that goes round in a circle; `orcargo gateway status` then says that the app does not
+   answer, and why.
 2. **Believe the gateway about the visitor,** at the top of the Caddyfile:
 
    ```caddyfile
@@ -357,9 +358,8 @@ Move all names to the gateway in one step, still leading to your proxy. After th
    ```
 
    The public names are listed as not served, which is expected here. This does not try a proxy that chooses by the name.
-   **Do not try a public gateway on other ports on the server:** where a name already leads to it, the gateway asks for a
-   certificate, the certificate authority looks on port 80 or 443, where your proxy answers, and it allows only a few
-   failures.
+   A public gateway on other ports shows nothing more: no certificate is asked for while your proxy answers on port 80, and
+   `status` says that something else answers there.
 4. Keep a copy of the Compose file and the proxy's configuration as they are, and write the new ones.
 
 **The change,** at a quiet hour:

@@ -79,7 +79,10 @@ export function stateOf(one: Address): Told {
       return {
         word: "App does not answer",
         tone: "crit",
-        todo: `Nothing answers on port ${one.port} of ${one.service}. Look at the log of the stack.`,
+        // A detail says what else than silence it is.
+        todo: one.detail
+          ? null
+          : `Nothing answers on port ${one.port} of ${one.service}. Look at the log of the stack.`,
       };
     case "stopped":
       return {

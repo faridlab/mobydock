@@ -259,12 +259,16 @@ fn visit(
                 line.split_once(':')
                     .is_some_and(|(header, _)| header.eq_ignore_ascii_case(caddy::OWN))
             });
-            let state = if own {
-                AddressState::NotAnswering
+            if own {
+                (AddressState::NotAnswering, None)
+            } else if sends_to_itself(&output.stdout, name, https) {
+                (
+                    AddressState::NotAnswering,
+                    Some(circle(name, https.is_some())),
+                )
             } else {
-                AddressState::Works
-            };
-            (state, None)
+                (AddressState::Works, None)
+            }
         }
         Ok(output) => {
             // 35 is a handshake that failed, 60 a certificate that is not trusted.
@@ -281,6 +285,55 @@ fn visit(
             (state, Some(why))
         }
         Err(error) => (AddressState::Unknown, Some(error.to_string())),
+    }
+}
+
+/// Whether an answer only sends the visitor to the https address of what was asked for, the front
+/// page of `name`: behind a gateway that ends https, such a visitor comes back for ever.
+fn sends_to_itself(headers: &str, name: &str, https: Option<u16>) -> bool {
+    let mut lines = headers.lines();
+    let status = lines.next().and_then(|line| line.split_whitespace().nth(1));
+    if !matches!(status, Some("301" | "302" | "303" | "307" | "308")) {
+        return false;
+    }
+    let Some(to) = lines.find_map(|line| {
+        let (header, value) = line.split_once(':')?;
+        header
+            .eq_ignore_ascii_case("location")
+            .then(|| value.trim())
+    }) else {
+        return false;
+    };
+    let Some((scheme, rest)) = to.split_once("://") else {
+        return false;
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, port.parse().ok()),
+        None => (authority, Some(443)),
+    };
+    scheme.eq_ignore_ascii_case("https")
+        && host
+            .strip_suffix('.')
+            .unwrap_or(host)
+            .eq_ignore_ascii_case(name)
+        && port.is_some_and(|port: u16| port == 443 || Some(port) == https)
+        && matches!(path, "" | "/")
+}
+
+/// What to say about [`sends_to_itself`].
+fn circle(name: &str, public: bool) -> String {
+    if public {
+        format!(
+            "it only sends visitors on to https://{name}/, the address they asked for, so a browser goes round in a \
+             circle. Let your proxy or app serve this site as `http://{name}`, or have it trust `X-Forwarded-Proto`"
+        )
+    } else {
+        format!(
+            "it only sends visitors on to https://{name}/, which leads nowhere: this gateway is for this machine \
+             only, without https. Let your proxy or app serve this site as `http://{name}`"
+        )
     }
 }
 
@@ -601,7 +654,7 @@ fn look_up<M: Machine + Send + 'static>(
     now: &Now<'_>,
     wait: Duration,
 ) {
-    let ipv6 = now.row.is_some_and(|row| row.ports.contains("[::]:"));
+    let gateway = super::listens(now.row);
     for held in &plan.held {
         let name = &held.name;
         let told = now.certificates.get(name).is_some_and(|one| one.told);
@@ -613,7 +666,7 @@ fn look_up<M: Machine + Send + 'static>(
             .iter()
             .find(|(number, _)| Some(*number) == held.stack)
         {
-            projects.lead(name, stack, now.state.question.as_ref(), ipv6);
+            projects.lead(name, stack, now.state.question.as_ref(), gateway);
         }
     }
     projects.wait_for_names(wait);

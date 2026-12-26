@@ -20,6 +20,9 @@ stop `serve` first (`systemctl stop orcargo.socket orcargo.service`, with `--use
 - The panel has a screen **Addresses**: every name with its link and state, and the gateway. Admins and owners add, remove and
   give names there; the page of a stack and the list of stacks show the links. For a public name it shows the DNS record to
   make and how long the certificate holds.
+- `gateway status` does not call an address good when its app only sends visitors on to the same https address, which goes
+  round in a circle, and says what to change.
+- An `orcargo.yaml` that is not valid is explained once, not twice.
 - `orcargo serve` keeps the names right: it hears from Docker when a container is made again.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
 - With a gateway, `update`, `rollback` and the start button leave a network first when the Compose file asks for another one,

@@ -1249,6 +1249,14 @@ describe("addresses", () => {
     expect(screen.getByText("No address yet")).toBeTruthy();
   });
 
+  it("say what a detail says, and not that nothing answers", async () => {
+    const detail = "it only sends visitors on to https://f.localhost/";
+    server["GET addresses"] = names([address("f.localhost", { state: "not_answering", detail })]);
+    await signedIn("admin", "#/addresses");
+    await screen.findByText(detail);
+    expect(screen.queryByText(/Nothing answers on port/)).toBeNull();
+  });
+
   it("let an operator look again, and no more", async () => {
     server["GET addresses"] = names([
       address("a.localhost"),

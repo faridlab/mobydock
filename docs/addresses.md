@@ -117,6 +117,10 @@ does not say that an update runs. It is what a visitor gets while no container t
 that does. An error that the app itself sends is passed on as it is, and a request with a body is never sent a second time. The page names
 no stack, service or address of the inside.
 
+An app, or a proxy of the stack's own, that answers with a redirect to the very https address that was asked for is not "works" in
+`status` either: behind a gateway that ends https a browser goes round in a circle, and a gateway for this machine has no https at all.
+Only the front page is asked, and only a redirect to the same name and path counts.
+
 A request that is in work when its container stops is cut off; nobody in front can prevent that. *Proof:* a stream of new requests through
 an update that works and one that fails gets answers of the app or this page, and nothing else.
 
@@ -129,9 +133,10 @@ an update that works and one that fails gets answers of the app or this page, an
   failures for a name in an hour (one more every 12 minutes); after 1152 failures in a row it pauses the name until a person
   lifts that. It also gives the same set of names 5 certificates in 7 days and a registered domain 50 ([its limits](https://letsencrypt.org/docs/rate-limits/),
   read on 2026-12-26). Until then the address "waits for DNS", and the page and `gateway status` show which record to make: `A shop.example.com → 203.0.113.7`.
-- **It leads here when every address the name has, `A` and `AAAA`, is public and leads here:** it is an address of this machine; or,
-  behind a router, a request to `http://<name>/.well-known/orcargo/<random>` comes back with what only our gateway knows. If neither can
-  be told, it says "not known", and a person may say "it does" with `gateway add --leads-here`, in the terminal only. If that is
+- **It leads here when every address the name has, `A` and `AAAA`, is public and leads here:** a request to
+  `http://<name>/.well-known/orcargo/<random>` at that address comes back with what only our gateway knows, or it is an address of this
+  machine and the gateway holds port 80 there. With another http port, an address of the machine is asked like any other, because
+  another program may hold port 80. If neither can be told, it says "not known", and a person may say "it does" with `gateway add --leads-here`, in the terminal only. If that is
   wrong, it costs failed tries for that name.
 - **The question cannot be turned on the inside of a network.** It goes to exactly the public address that was judged, follows no redirect,
   takes at most 5 seconds and 1 KB, and only yes or no is shown. One question for each name in a minute.

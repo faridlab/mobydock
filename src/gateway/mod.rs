@@ -42,7 +42,7 @@ pub use commands::{
 };
 pub(crate) use commands::{of_names, CERTIFICATES, RUNNING};
 pub use follow::follow;
-use leads::Leads;
+use leads::{Leads, Listens};
 use name::Name;
 use plan::{Claim, Container, Held, Plan, StackRef, Standing, PER_MACHINE, PER_STACK};
 pub use projects::Projects;
@@ -394,7 +394,7 @@ fn give_certificates<M: Machine + Send + 'static>(
         .collect();
     for (name, stack, told) in &waits {
         if !told {
-            projects.lead(name, stack, ask.question, ask.ipv6);
+            projects.lead(name, stack, ask.question, ask.gateway);
         }
     }
     if ask.wait {
@@ -450,10 +450,17 @@ fn in_a_line(records: &[leads::Record]) -> String {
 /// What is needed to look up names.
 struct Asking<'a> {
     question: Option<&'a file::Question>,
-    /// Whether the gateway takes visitors over IPv6.
-    ipv6: bool,
+    gateway: Listens,
     /// Whether to wait for the answers.
     wait: bool,
+}
+
+/// Where the gateway of this row takes its visitors.
+fn listens(row: Option<&docker::Row>) -> Listens {
+    Listens {
+        ipv6: row.is_some_and(|row| row.ports.contains("[::]:")),
+        on_80: row.is_some_and(|row| row.port.is_some_and(|port| port.get() == 80)),
+    }
 }
 
 /// What is to be, by the containers that were seen and the number of those that could not be read.
@@ -727,7 +734,7 @@ impl Carried<'_> {
             if public && round == 0 {
                 let asking = Asking {
                     question: self.state.question.as_ref(),
-                    ipv6: gateway.ports.contains("[::]:"),
+                    gateway: listens(Some(gateway)),
                     wait: self.wait,
                 };
                 let (lines, any) = give_certificates(

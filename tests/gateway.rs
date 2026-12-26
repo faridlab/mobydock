@@ -109,6 +109,8 @@ struct Seen {
     takes: u64,
     /// Every name but this one gives no answer, and only those take that long.
     only_answers: Option<&'static str>,
+    /// Each name answers with a redirect to this address.
+    sends_to: Option<&'static str>,
 }
 
 fn said(stdout: impl Into<String>) -> Output {
@@ -355,6 +357,11 @@ impl Docker {
             return said("HTTP/1.1 200 OK\r\n");
         }
         self.state.lock().unwrap().now += seen.takes;
+        if let Some(to) = seen.sends_to {
+            return said(format!(
+                "HTTP/1.1 308 Permanent Redirect\r\nLocation: {to}\r\n"
+            ));
+        }
         if answers {
             said("HTTP/1.1 200 OK\r\n")
         } else {
@@ -1079,6 +1086,75 @@ fn a_person_can_say_that_a_name_leads_here() {
             .unwrap(),
         []
     );
+}
+
+/// How `name` stands when the app answers it with a redirect to `to`.
+fn sent_to(test: &mut Test, name: &str, to: &'static str) -> (AddressState, String) {
+    test.docker.visits.seen.lock().unwrap().sends_to = Some(to);
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    let one = status
+        .addresses
+        .iter()
+        .find(|one| one.name == name)
+        .unwrap();
+    let json = serde_json::to_value(one).unwrap();
+    let detail = json["detail"].as_str().unwrap_or_default().to_owned();
+    (one.state, detail)
+}
+
+#[test]
+fn a_redirect_to_the_very_address_that_was_asked_for_is_not_an_answer() {
+    let mut test = Test::new("circle");
+    make_public(&test, &["shop.example.com"]);
+    let name = Name::parse("shop.example.com").unwrap();
+    let new = New {
+        stack: Which::Written("shop"),
+        name: &name,
+        service: "web",
+        port: NonZeroU16::new(8080).unwrap(),
+        leads_here: true,
+    };
+    let data = test.data();
+    gateway::add(
+        &data,
+        &test.docker,
+        &mut test.projects,
+        &new,
+        None,
+        Moment(2),
+    )
+    .unwrap();
+    let asked = "shop.example.com";
+    for to in [
+        "https://shop.example.com/",
+        "https://Shop.Example.com",
+        "https://shop.example.com.:443/",
+    ] {
+        let (state, detail) = sent_to(&mut test, asked, to);
+        assert_eq!(state, AddressState::NotAnswering, "{to}");
+        assert!(detail.contains("`http://shop.example.com`"), "{detail}");
+        assert!(detail.contains("X-Forwarded-Proto"), "{detail}");
+    }
+    for to in [
+        "https://shop.example.com/login",
+        "https://shop.example.com/?from=1",
+        "https://www.shop.example.com/",
+        "https://shop.example.com:8443/",
+        "http://shop.example.com/",
+        "/",
+    ] {
+        assert_eq!(sent_to(&mut test, asked, to).0, AddressState::Works, "{to}");
+    }
+}
+
+#[test]
+fn a_redirect_to_https_leads_nowhere_on_a_gateway_for_this_machine() {
+    let mut test = Test::new("circle-local");
+    test.apply();
+    let (state, detail) = sent_to(&mut test, "shop.localhost", "https://shop.localhost/");
+    assert_eq!(state, AddressState::NotAnswering);
+    assert!(detail.contains("without https"), "{detail}");
+    assert!(detail.contains("`http://shop.localhost`"), "{detail}");
 }
 
 #[test]

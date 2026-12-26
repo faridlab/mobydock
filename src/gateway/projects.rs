@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::file::Question;
-use super::leads::{self, Leads};
+use super::leads::{self, Leads, Listens};
 use super::name::Name;
 use super::plan::{Project, Service};
 use super::way;
@@ -204,7 +204,13 @@ impl<M: Machine + Send + 'static> Projects<M> {
 
     /// Takes what has answered about a name, and asks again after a minute. It does not wait. DNS
     /// and the question go out on a thread of their own.
-    pub fn lead(&mut self, name: &Name, stack: &Stack, question: Option<&Question>, ipv6: bool) {
+    pub fn lead(
+        &mut self,
+        name: &Name,
+        stack: &Stack,
+        question: Option<&Question>,
+        gateway: Listens,
+    ) {
         let lead = self.leads.entry(name.clone()).or_insert(Lead {
             asked: Instant::now(),
             answer: None,
@@ -227,7 +233,7 @@ impl<M: Machine + Send + 'static> Projects<M> {
         let thread = std::thread::Builder::new().name(format!("dns {name}"));
         let asked = thread.spawn(move || {
             // Nobody listens when the name is gone meanwhile.
-            drop(sender.send(leads::look(&machine, &name, question.as_ref(), ipv6)));
+            drop(sender.send(leads::look(&machine, &name, question.as_ref(), gateway)));
         });
         // Without a thread the name is asked about at the next round.
         if asked.is_ok() {
