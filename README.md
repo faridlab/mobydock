@@ -63,7 +63,7 @@ On a server, the script compares the checksum of the program and puts it in `/us
 write there. `ORCARGO_VERSION=0.6.0` before `sh` takes that version.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/faridlab/orcargo/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/faridlab/orcargo/main/scripts/install.sh | sh
 ```
 
 Every file of a release was built by GitHub from its tag. With the GitHub command you can check that:
