@@ -135,6 +135,12 @@ pub(super) const STEPS: &[&str] = &[
         given INTEGER
     ) STRICT;
 ",
+    "
+    CREATE TABLE apps (
+        stack INTEGER PRIMARY KEY REFERENCES stacks ON DELETE CASCADE,
+        files BLOB NOT NULL
+    ) STRICT;
+",
 ];
 
 fn version(connection: &Connection) -> rusqlite::Result<i64> {
