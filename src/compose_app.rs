@@ -127,10 +127,16 @@ fn note_service(
     name: &str,
     service: &Map<String, Value>,
 ) -> Result<(), ImportError> {
-    for field in ["build", "extends", "env_file", "label_file", "provider"] {
+    for field in ["build", "extends", "label_file", "provider"] {
         if service.contains_key(field) {
             return Err(ImportError::Dependency(field));
         }
+    }
+    if service
+        .get("env_file")
+        .is_some_and(|value| value.as_str() != Some(".env"))
+    {
+        return Err(ImportError::Dependency("env_file"));
     }
     if let Some(ports) = service.get("ports").and_then(Value::as_array) {
         for port in ports {

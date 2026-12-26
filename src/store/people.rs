@@ -384,6 +384,10 @@ impl Change<'_> {
         self.important(by, Role::Owner, now).map(drop)
     }
 
+    pub(crate) fn may_edit_app(&self, by: SessionId, now: Moment) -> Result<Asker, AccessError> {
+        Ok(self.important(by, Role::Owner, now)?.asker())
+    }
+
     /// Takes a stack off the list, for an admin or an owner. Nothing of the stack is touched.
     ///
     /// # Errors

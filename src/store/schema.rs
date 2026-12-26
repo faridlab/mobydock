@@ -141,6 +141,12 @@ pub(super) const STEPS: &[&str] = &[
         files BLOB NOT NULL
     ) STRICT;
 ",
+    "
+    CREATE TABLE app_variables (
+        stack INTEGER PRIMARY KEY REFERENCES apps(stack) ON DELETE CASCADE,
+        sealed BLOB NOT NULL
+    ) STRICT;
+",
 ];
 
 fn version(connection: &Connection) -> rusqlite::Result<i64> {

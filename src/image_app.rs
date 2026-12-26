@@ -43,6 +43,6 @@ impl Reference {
     pub(crate) fn compose(&self) -> String {
         // JSON quoting is valid YAML and keeps the reference in one scalar.
         let image = serde_json::json!(&self.0);
-        format!("services:\n  app:\n    image: {image}\n")
+        format!("services:\n  app:\n    image: {image}\n    env_file: .env\n")
     }
 }

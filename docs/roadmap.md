@@ -116,8 +116,9 @@ The design for managed apps is in [apps.md](apps.md).
   *Proof:* the terminal listed a bind mount and a published port. Declining kept the list untouched.
   Approving created the stack, and the service served the bind-mounted file on the listed port.
 - [ ] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
-- [ ] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
-  *Proof:* a test finds the value in no answer, log, job file or activity line.
+- [x] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
+  *Proof:* set, replaced and removed a synthetic secret on a running throwaway app. The replacement took
+  effect on the next start. The values were absent from the panel answers, logs, job files, activity and database plaintext.
 - [ ] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
 - [ ] **5.7** The catalogue: PostgreSQL, MariaDB, Valkey, and a few apps. Each one comes with its backup and restore steps, and
   its passwords are made for it. `build`

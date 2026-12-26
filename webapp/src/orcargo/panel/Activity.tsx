@@ -213,6 +213,8 @@ export function deed(what: string, about: string, person: string): string {
       return `added the stack ${about.replace(/^\d+: /, "")} to the list`;
     case "stack_removed":
       return `took the stack ${about.replace(/^\d+: /, "")} off the list`;
+    case "app_variable":
+      return `changed the app variable ${about}`;
     default:
       return `${what.replaceAll("_", " ")} ${about}`;
   }

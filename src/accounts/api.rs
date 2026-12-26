@@ -26,6 +26,7 @@ use crate::store::{
     AccessError, Change, Confirmed, KeyInfo, LinkLook, PasswordChange, Person, SessionInfo,
     SessionStart, SignIn, SignedIn, Stopped,
 };
+use crate::variables;
 
 type Answer = Result<String, Refusal>;
 
@@ -118,6 +119,12 @@ struct Settings {
 struct ImageApp {
     name: String,
     image: image_app::Reference,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveVariable {
+    name: variables::Name,
 }
 
 /// An address that takes nothing.
@@ -265,38 +272,28 @@ pub(crate) fn answer<M: Machine + Sync>(
             panel.forget(number);
             text(&Done {})
         }
-        (Some(accounts), Endpoint::ImageApp) => {
+        (Some(accounts), Endpoint::ImageApp) => create_image_app(accounts, request),
+        (Some(accounts), Endpoint::AppVariables(number)) => text(
+            &accounts
+                .with(|store| variables::listed(store, number))
+                .map_err(variable_refusal)?,
+        ),
+        (
+            Some(accounts),
+            Endpoint::SetAppVariable(number) | Endpoint::RemoveAppVariable(number),
+        ) => {
             let by = session(request.caller)?;
-            let now = accounts.now();
-            accounts.change(|change, now| change.may_create_app(by, now))?;
-            let asked: ImageApp = read(request.body)?;
-            let name = apps::Name::parse(asked.name).map_err(|error| bad(&error))?;
-            let compose = asked.image.compose();
-            let actor = &request.caller.ok_or_else(unknown)?.asker;
+            accounts.change(|change, now| change.may_edit_app(by, now))?;
+            let edit = if matches!(request.endpoint, Endpoint::SetAppVariable(_)) {
+                variables::Edit::Set(read(request.body)?)
+            } else {
+                variables::Edit::Remove(read::<RemoveVariable>(request.body)?.name)
+            };
             let machine = Local::new(accounts.data.clone());
-            let app = accounts
-                .with(|store| {
-                    apps::make_when(
-                        store,
-                        &machine,
-                        name,
-                        apps::Source {
-                            compose: &compose,
-                            env: "",
-                        },
-                        Some(actor),
-                        now,
-                        |change| change.may_create_app(by, accounts.now()),
-                    )
-                })
-                .map_err(|error| match error {
-                    apps::Error::Access(error) => refusal(&error),
-                    _ => refuse(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "the app files could not be made",
-                    ),
-                })?;
-            text(&serde_json::json!({"number": app.number}))
+            accounts
+                .with(|store| variables::apply(store, &machine, number, by, accounts.now(), edit))
+                .map_err(variable_refusal)?;
+            text(&Done {})
         }
         (_, Endpoint::Addresses) => panel.addresses()?.list(person(request.caller)),
         (_, Endpoint::LookAtAddress(number)) => {
@@ -381,6 +378,51 @@ fn text(value: &impl Serialize) -> Answer {
 
 fn bad(why: &impl ToString) -> Refusal {
     refuse(StatusCode::BAD_REQUEST, why.to_string())
+}
+
+fn create_image_app(accounts: &Accounts, request: &Request<'_>) -> Answer {
+    let by = session(request.caller)?;
+    let now = accounts.now();
+    accounts.change(|change, now| change.may_create_app(by, now))?;
+    let asked: ImageApp = read(request.body)?;
+    let name = apps::Name::parse(asked.name).map_err(|error| bad(&error))?;
+    let compose = asked.image.compose();
+    let actor = &request.caller.ok_or_else(unknown)?.asker;
+    let machine = Local::new(accounts.data.clone());
+    let app = accounts
+        .with(|store| {
+            apps::make_when(
+                store,
+                &machine,
+                name,
+                apps::Source {
+                    compose: &compose,
+                    env: "",
+                },
+                Some(actor),
+                now,
+                |change| change.may_create_app(by, accounts.now()),
+            )
+        })
+        .map_err(|error| match error {
+            apps::Error::Access(error) => refusal(&error),
+            _ => refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the app files could not be made",
+            ),
+        })?;
+    text(&serde_json::json!({"number": app.number}))
+}
+
+fn variable_refusal(error: variables::Error) -> Refusal {
+    use variables::Error as E;
+    match error {
+        E::Access(error) => refusal(&error),
+        E::Missing => unknown(),
+        E::Name | E::Value | E::Version => bad(&error),
+        E::Lock(crate::lock::LockError::Busy(_)) => refuse(StatusCode::CONFLICT, error.to_string()),
+        _ => refuse(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    }
 }
 
 fn session(caller: Option<&Caller>) -> Result<SessionId, Refusal> {

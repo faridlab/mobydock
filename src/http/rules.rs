@@ -101,6 +101,9 @@ pub(crate) enum Endpoint {
     ChangeSettings,
     TakeOff(Number),
     ImageApp,
+    AppVariables(Number),
+    SetAppVariable(Number),
+    RemoveAppVariable(Number),
     Addresses,
     AddAddress,
     GiveName,
@@ -231,6 +234,24 @@ pub(crate) const ADDRESSES: &[Address] = &[
     (Method::POST, "apps/image", person(Role::Owner), |_| {
         Endpoint::ImageApp
     }),
+    (
+        Method::GET,
+        "stacks/*/variables",
+        person(Role::Owner),
+        |id| Endpoint::AppVariables(Number(id)),
+    ),
+    (
+        Method::POST,
+        "stacks/*/variables",
+        person(Role::Owner),
+        |id| Endpoint::SetAppVariable(Number(id)),
+    ),
+    (
+        Method::DELETE,
+        "stacks/*/variables",
+        person(Role::Owner),
+        |id| Endpoint::RemoveAppVariable(Number(id)),
+    ),
     (Method::POST, "addresses", person(Role::Admin), |_| {
         Endpoint::AddAddress
     }),

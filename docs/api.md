@@ -357,6 +357,38 @@ when the panel refreshes its list.
 {"number":1}
 ```
 
+### `GET stacks/<id>/variables`
+
+The names of a managed app's variables and whether they are secret.
+
+```json answer
+[{"name":"KEY","secret":true}]
+```
+
+### `POST stacks/<id>/variables`
+
+A confirmed owner sets a variable. Its value is used on the next start or update.
+
+```json request
+{"name":"KEY","value":"synthetic-secret","secret":true}
+```
+
+```json answer
+{}
+```
+
+### `DELETE stacks/<id>/variables`
+
+A confirmed owner removes a variable from future starts.
+
+```json request
+{"name":"KEY"}
+```
+
+```json answer
+{}
+```
+
 ### `DELETE stacks/<id>`
 
 Takes the stack off the list. Nothing of the stack is touched.
