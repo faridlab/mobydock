@@ -550,7 +550,7 @@ pub fn status<M: Machine + Send + 'static>(
         Some(row) if row.state == "running" => GatewayState::Running,
         Some(_) => GatewayState::Stopped,
     };
-    let plan = plan::decide(&gathered.stacks, containers.as_deref(), &gathered.held);
+    let plan = super::decided(&gathered, containers.as_deref(), skipped);
     let https = match row {
         Some(row) => row.https,
         None => NonZeroU16::new(state.https_port).filter(|_| state.public),

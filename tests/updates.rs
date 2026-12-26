@@ -42,6 +42,8 @@ enum Gateway {
     InTheWay,
     /// The same, and it cannot be taken out.
     Stuck,
+    /// The same, and somebody else takes it out just before.
+    Outrun,
     /// In it, and the step `pull` brings a Compose file that asks for another one.
     Pulled,
     /// In it, and Compose cannot say what `up` would do.
@@ -110,11 +112,12 @@ impl Machine for Server {
         };
         let left = self.done.borrow().iter().any(|one| one == "leave");
         if line.starts_with("docker inspect --type container") {
-            let networks = if left && self.gateway.get() != Gateway::Stuck {
-                "orcargo-gateway,"
-            } else {
-                "orcargo-gateway,shop_default,"
-            };
+            let networks =
+                if left && !matches!(self.gateway.get(), Gateway::Stuck | Gateway::Unsure) {
+                    "orcargo-gateway,"
+                } else {
+                    "orcargo-gateway,shop_default,"
+                };
             return Ok(Output {
                 success: self.gateway.get() != Gateway::None,
                 stdout: format!(
@@ -155,7 +158,10 @@ impl Machine for Server {
             assert!(line.ends_with("shop_default orcargo-gateway"), "{line}");
             self.done.borrow_mut().push("leave".to_owned());
             return Ok(Output {
-                success: !matches!(self.gateway.get(), Gateway::Stuck | Gateway::Unsure),
+                success: !matches!(
+                    self.gateway.get(),
+                    Gateway::Stuck | Gateway::Unsure | Gateway::Outrun
+                ),
                 stdout: String::new(),
                 stderr: "cannot".to_owned(),
             });
@@ -686,6 +692,14 @@ fn a_network_that_a_step_changed_is_left_before_the_next_step() {
         "{}",
         server.did()
     );
+}
+
+#[test]
+fn a_network_that_somebody_else_left_first_does_not_fail_an_update() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Outrun);
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(server.written_version(), "1.1");
 }
 
 #[test]

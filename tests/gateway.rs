@@ -53,14 +53,24 @@ struct State {
     dns: Vec<&'static str>,
     calls: Vec<String>,
     now: u64,
-    /// One more line of `docker ps` that cannot be read.
-    odd_row: bool,
+    /// The line of `docker ps` that cannot be read.
+    odd_row: OddRow,
     /// What `docker inspect` of containers says when it fails.
     inspect_fails: Option<&'static str>,
     /// Somebody else makes a container of the gateway's name first.
     outrun: bool,
     /// The data folder of the volume of the gateway's name, when there is one.
     volume_of: Option<&'static str>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum OddRow {
+    #[default]
+    None,
+    /// One more, of a container nobody asked about.
+    Another,
+    /// The one about the container of the stack.
+    OfTheStack,
 }
 
 #[derive(Clone)]
@@ -141,6 +151,9 @@ impl Machine for Docker {
                     "",
                     "",
                 ]);
+                if state.odd_row == OddRow::OfTheStack {
+                    "what\tis this\n".clone_into(&mut rows);
+                }
                 if !state.mark.is_empty() {
                     let networks = ["orcargo-gateway".to_owned()]
                         .into_iter()
@@ -164,7 +177,7 @@ impl Machine for Docker {
                         if state.public { "443" } else { "" },
                     ]);
                 }
-                if state.odd_row {
+                if state.odd_row == OddRow::Another {
                     rows += "what\tis this\n";
                 }
                 said(rows)
@@ -688,7 +701,13 @@ fn a_certificate_given_at_once_joins_no_network_twice() {
     make_public(&test, &["shop.example.com"]);
     test.set(|state| state.dns = vec!["93.184.216.34"]);
     let applied = test.apply();
-    assert_eq!(applied.problems.iter().find(|one| one.contains("cannot join")), None);
+    assert_eq!(
+        applied
+            .problems
+            .iter()
+            .find(|one| one.contains("cannot join")),
+        None
+    );
 }
 
 #[test]
@@ -813,7 +832,7 @@ fn status_names_the_record_and_changes_nothing() {
 #[test]
 fn a_row_that_cannot_be_read_does_not_hold_up_the_others() {
     let mut test = Test::new("row");
-    test.set(|state| state.odd_row = true);
+    test.set(|state| state.odd_row = OddRow::Another);
     let applied = test.apply();
     assert!(
         applied
@@ -848,6 +867,40 @@ fn a_docker_that_does_not_answer_takes_no_name_down() {
     });
     test.apply();
     assert_eq!(test.did()[0], "load exec");
+}
+
+#[test]
+fn a_docker_that_cannot_be_reached_is_not_a_container_that_is_gone() {
+    let mut test = Test::new("socket");
+    test.apply();
+    test.did();
+    test.set(|state| {
+        state.inspect_fails = Some(
+            "failed to connect to the docker API at unix:///run/docker.sock: dial unix \
+             /run/docker.sock: connect: no such file or directory",
+        );
+    });
+    test.apply();
+    assert_eq!(test.did(), [""; 0]);
+}
+
+#[test]
+fn a_stack_whose_row_cannot_be_read_keeps_its_name_and_its_visitors() {
+    let mut test = Test::new("unread");
+    test.apply();
+    test.did();
+    test.set(|state| state.odd_row = OddRow::OfTheStack);
+    let applied = test.apply();
+    assert!(
+        applied
+            .problems
+            .iter()
+            .any(|one| one.contains("left as it was")),
+        "{applied:?}"
+    );
+    assert_eq!(test.did(), [""; 0]);
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    assert_eq!(status.addresses[0].state, AddressState::Unknown);
 }
 
 #[test]
@@ -893,7 +946,12 @@ fn a_volume_of_another_data_folder_is_refused() {
         &Install::default(),
     )
     .unwrap_err();
-    assert!(matches!(error, GatewayError::Elsewhere(_)), "{error}");
+    // There may be no gateway any more that `gateway remove` could be run for.
+    let error = error.to_string();
+    assert!(
+        error.contains("/elsewhere") && error.contains("docker volume rm"),
+        "{error}"
+    );
 }
 
 #[test]
