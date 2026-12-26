@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::asker::Asker;
 use crate::config::Stack;
 use crate::gateway::name::Name;
-use crate::gateway::{self, file, GatewayError, New, Projects, Status, Still, Turns};
+use crate::gateway::{self, file, AddressState, GatewayError, New, Projects, Status, Still, Turns};
 use crate::machine::Machine;
 use crate::panel::{object, refuse, text_of, Refusal, Turn};
 use crate::people::Moment;
@@ -38,7 +38,8 @@ pub trait AddressBook: Send + Sync {
     /// Why there is no answer.
     fn list(&self, person: Option<i64>) -> Answer;
 
-    /// The same, looked at again now, for an address that was added.
+    /// The same, looked at again now, for an address that was added. DNS is asked about a public name once a minute at
+    /// most; when it was asked too lately, `dns_again_in_seconds` says when it can be again.
     ///
     /// # Errors
     /// When no added address has this number, or nothing can be looked at.
@@ -119,6 +120,9 @@ struct Told<'a> {
     /// Whether something was changed after it was looked at.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     before_a_change: bool,
+    /// After a look for a name whose DNS was not asked again: in how many seconds it can be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dns_again_in_seconds: Option<u64>,
 }
 
 /// The addresses of the stacks of one data folder.
@@ -178,19 +182,33 @@ impl<M: Machine + Send + Sync + 'static> Addresses<M> {
             status: &last.status,
             seen_seconds_ago: age.as_secs(),
             before_a_change,
+            dns_again_in_seconds: None,
         }))
     }
 
-    /// Looks now, and keeps what was seen.
-    fn anew(&self, looking: &mut Looking<M>) -> Answer {
+    /// Looks now, and keeps what was seen. `wanted` is the name that somebody asked to be looked at.
+    fn anew(&self, looking: &mut Looking<M>, wanted: Option<&Name>) -> Answer {
         let of = held(&self.seen).changes;
         let Looking { projects, turns } = looking;
+        let again = wanted.and_then(|name| Some((name, projects.asks_again_in(name)?)));
         let status = gateway::status_in_turns(&self.data, &self.host, projects, turns)
             .map_err(|error| refusal(&error))?;
+        // Only for a name that still waits for its DNS is there anything to wait for.
+        let dns_again_in_seconds = again.and_then(|(name, left)| {
+            let waits = status.addresses.iter().any(|one| {
+                one.name == name.as_str()
+                    && matches!(
+                        one.state,
+                        AddressState::WaitsForDns | AddressState::DnsUnknown
+                    )
+            });
+            waits.then_some(left.as_secs().max(1))
+        });
         let told = text_of(&Told {
             status: &status,
             seen_seconds_ago: 0,
             before_a_change: held(&self.seen).changes != of,
+            dns_again_in_seconds,
         });
         held(&self.seen).last = Some(Last {
             at: Instant::now(),
@@ -224,8 +242,8 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
             return fresh;
         }
         match self.looking.try_lock() {
-            Ok(mut looking) => self.anew(&mut looking),
-            Err(TryLockError::Poisoned(poisoned)) => self.anew(&mut poisoned.into_inner()),
+            Ok(mut looking) => self.anew(&mut looking, None),
+            Err(TryLockError::Poisoned(poisoned)) => self.anew(&mut poisoned.into_inner(), None),
             Err(TryLockError::WouldBlock) => {
                 if let Some(old) = self.last(false) {
                     return old;
@@ -235,17 +253,17 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
                 let mut looking = held(&self.looking);
                 match self.last(true) {
                     Some(fresh) => fresh,
-                    None => self.anew(&mut looking),
+                    None => self.anew(&mut looking, None),
                 }
             }
         }
     }
 
     fn look(&self, number: i64, person: Option<i64>) -> Answer {
-        self.added(number)?;
+        let name = self.added(number)?;
         let _place = self.place(person)?;
         let mut looking = held(&self.looking);
-        self.anew(&mut looking)
+        self.anew(&mut looking, Some(&name))
     }
 
     fn add(&self, by: &Asker, body: &str, still: Still<'_>) -> Answer {
@@ -256,6 +274,8 @@ impl<M: Machine + Send + Sync + 'static> AddressBook for Addresses<M> {
             name: &name,
             service: &wanted.service,
             port: wanted.port,
+            // A person says that a name leads here in the terminal only.
+            leads_here: false,
         };
         let number = {
             let mut projects = held(&self.keeping);
@@ -365,10 +385,22 @@ mod tests {
         struct Case {
             written: String,
             wrong: Option<String>,
+            /// For a name that is right: whether it is for this machine only.
+            local: Option<bool>,
         }
         let cases: Vec<Case> = serde_json::from_str(NAMES).expect("the list of names");
         assert!(cases.len() > 10);
-        for Case { written, wrong } in cases {
+        for Case {
+            written,
+            wrong,
+            local,
+        } in cases
+        {
+            assert_eq!(
+                Name::parse(&written).ok().map(|name| name.is_local()),
+                local,
+                "{written:?}"
+            );
             let found = Name::parse(&written).err().map(|error| {
                 use crate::gateway::name::NameError as E;
                 match error {
@@ -378,7 +410,7 @@ mod tests {
                     E::Characters(_) => "characters",
                     E::Localhost => "localhost",
                     E::Kept => "kept",
-                    E::Public(_) => "public",
+                    E::Single(_) => "single",
                 }
             });
             assert_eq!(found, wrong.as_deref(), "{written:?}");

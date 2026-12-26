@@ -53,7 +53,7 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/addresses.rs` | The names of stacks as the page asks for them; `src/gateway/` decides and applies |
 | `src/accounts/`, `tests/accounts.rs` | The accounts of `serve`: who asks, the addresses about people, activity. `docs/api.md` shows its shapes, held by a test |
 | `src/serve.rs` | `serve`: reading the list again, and one thread that watches each stack |
-| `src/gateway/` | Names for stacks. `plan.rs` and `caddy.rs` decide and touch nothing; `docker.rs`, `mod.rs` (one `apply`), `commands.rs`, `follow.rs` (in `serve`), `status.rs`, `way.rs` (leaving a network before an `up`) |
+| `src/gateway/` | Names for stacks. `plan.rs` and `caddy.rs` decide and touch nothing; `docker.rs`, `mod.rs` (one `apply`), `commands.rs`, `follow.rs` (in `serve`), `status.rs`, `way.rs` (leaving a network before an `up`), `leads.rs` (whether a public name leads here) |
 | `src/gateway_command.rs`, `src/store/gateway.rs` | `gateway`: its command line; the added addresses and who holds each name |
 | `src/inherited.rs` | The socket that the system hands `serve` |
 | `src/service/`, `src/service_command.rs` | `service`: the files of systemd and launchd, and its command line |

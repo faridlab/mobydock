@@ -2,7 +2,7 @@
 //! Orcargo writes its configuration and never carries traffic itself. `docs/addresses.md` holds the
 //! rules.
 //!
-//! [`plan`] and [`caddy`] decide without touching anything. One function, [`apply`], does what they
+//! [`plan`], [`caddy`] and [`leads`] decide without touching anything. One function, [`apply`], does what they
 //! decide, for `serve` and for the commands, under one lock.
 
 pub mod caddy;
@@ -10,6 +10,7 @@ mod commands;
 pub mod docker;
 pub mod file;
 mod follow;
+pub mod leads;
 pub mod name;
 pub mod plan;
 mod projects;
@@ -32,13 +33,16 @@ use thiserror::Error;
 use crate::config::Stack;
 use crate::lock::{self, LockError};
 use crate::machine::Machine;
+use crate::report::Outcome;
 use crate::stacks::{self, ListError, Listed};
-use crate::store::{AccessError, Added, Number, Store, StoreError};
+use crate::store::{AccessError, Added, Certificate, Number, Store, StoreError};
 pub use commands::{
-    add, findings, forget_added, give, install, keep_added, keep_given, leave_stack, remove,
-    remove_address, New, Still,
+    add, authorities, certificates, findings, forget_added, give, install, keep_added, keep_given,
+    leave_stack, remove, remove_address, running, Install, New, Still,
 };
+pub(crate) use commands::{of_names, CERTIFICATES, RUNNING};
 pub use follow::follow;
+use leads::{Leads, Listens};
 use name::Name;
 use plan::{Claim, Container, Held, Plan, StackRef, Standing, PER_MACHINE, PER_STACK};
 pub use projects::Projects;
@@ -46,6 +50,11 @@ pub use status::{status, status_in_turns, AddressState, GatewayState, Status, Tu
 
 /// The port of a gateway that none was given for.
 const PORT: u16 = 80;
+const HTTPS_PORT: u16 = 443;
+/// At most so many names that have no certificate yet are given to Caddy in an hour, so that one
+/// stack cannot use up what a certificate authority allows.
+const NEW_IN_AN_HOUR: usize = 10;
+const HOUR: u64 = 3600;
 /// A configuration that was refused is tried again after this long.
 const AGAIN: u64 = 60;
 /// Without an event of Docker and without a change, Docker is looked at again after this long.
@@ -104,7 +113,7 @@ pub enum GatewayError {
     VolumeElsewhere(String),
     /// Something holds the port.
     #[error(
-        "port {port} is taken by {by}; nothing was started. Stop that first, or choose another port with --http-port"
+        "port {port} is taken by {by}; nothing was started. Stop that first, or choose another port with --http-port, or --https-port for https"
     )]
     PortTaken {
         /// The port.
@@ -131,12 +140,17 @@ pub struct Applied {
     pub again: bool,
 }
 
+/// The line for a configuration that was loaded.
+const LOADED: &str = "gave the gateway its new configuration";
+
 /// What one round of `serve` saw, so that the next one asks Docker only when something can be new.
 #[derive(Debug, Default)]
 pub struct Pace {
     seen: Option<(u64, Instant, Vec<String>)>,
     /// Docker said something happened.
     pub happened: bool,
+    /// When a configuration was last loaded.
+    loaded: Option<u64>,
 }
 
 /// How [`apply`] is to run.
@@ -172,6 +186,7 @@ fn claim_of(added: &Added) -> Claim {
 struct Gathered {
     stacks: Vec<plan::Stack>,
     held: Vec<Held>,
+    certificates: BTreeMap<Name, Certificate>,
     /// The stacks with a name, as they are used.
     used: Vec<(Number, Arc<Stack>)>,
 }
@@ -181,6 +196,7 @@ impl Gathered {
         Self {
             stacks: Vec::new(),
             held: Vec::new(),
+            certificates: BTreeMap::new(),
             used: Vec::new(),
         }
     }
@@ -240,6 +256,7 @@ fn gather<M: Machine + Send + 'static>(
         }
     }
     gathered.held = held;
+    gathered.certificates = store.certificates()?;
     Ok(gathered)
 }
 
@@ -272,22 +289,54 @@ fn looked_at(
     docker::look(host, &wanted)
 }
 
-/// The configuration that the plan asks for.
-fn config(listen: Ipv4Addr, plan: &Plan) -> Value {
+/// Whether a gateway serves this name: a public one no `.localhost` name, a local one no other.
+fn served(name: &Name, public: bool) -> bool {
+    name.is_local() != public
+}
+
+/// Whether the name has, or is to get, a certificate.
+fn given(certificates: &BTreeMap<Name, Certificate>, name: &Name) -> bool {
+    certificates
+        .get(name)
+        .is_some_and(|one| one.given.is_some())
+}
+
+/// The configuration that the plan asks for. `https` is the port of a public gateway.
+fn config(
+    listen: Ipv4Addr,
+    plan: &Plan,
+    https: Option<NonZeroU16>,
+    certificates: &BTreeMap<Name, Certificate>,
+    state: &file::State,
+) -> Value {
     let routes: Vec<caddy::Route<'_>> = plan
         .held
         .iter()
-        .filter(|held| held.stack.is_some())
+        .filter(|held| held.stack.is_some() && served(&held.name, https.is_some()))
         .map(|held| caddy::Route {
             name: &held.name,
             upstreams: &held.upstreams,
             port: held.port,
         })
         .collect();
-    caddy::config(listen, &routes)
+    let public = https.map(|https| caddy::Public {
+        https_port: https.get(),
+        certificates: routes
+            .iter()
+            .map(|route| route.name)
+            .filter(|name| given(certificates, name))
+            .collect(),
+        email: state.email.as_deref(),
+        question: state.question.as_ref(),
+    });
+    caddy::config(listen, &routes, public.as_ref())
 }
 
-fn holders(plan: &Plan, stacks: &[plan::Stack]) -> Vec<file::Holder> {
+fn holders(
+    plan: &Plan,
+    stacks: &[plan::Stack],
+    certificates: &BTreeMap<Name, Certificate>,
+) -> Vec<file::Holder> {
     plan.held
         .iter()
         .filter_map(|held| {
@@ -299,9 +348,119 @@ fn holders(plan: &Plan, stacks: &[plan::Stack]) -> Vec<file::Holder> {
                 stack: stack.at.name.clone(),
                 environment: stack.at.environment.clone(),
                 folder: stack.at.folder.clone(),
+                certificate: given(certificates, &held.name),
+                given: certificates.get(&held.name).and_then(|one| one.given),
             })
         })
         .collect()
+}
+
+/// Why a gateway of this kind does not serve a name, when it does not.
+fn unserved(name: &Name, public: bool) -> Option<&'static str> {
+    if served(name, public) {
+        None
+    } else if public {
+        Some("a public gateway serves no `.localhost` names")
+    } else {
+        Some("a public name needs `orcargo gateway install --public`")
+    }
+}
+
+/// The public names that a person spoke for, or that lead here, are given to Caddy, a few in an
+/// hour. The others are looked up. Says what still waits, and whether a name was given.
+fn give_certificates<M: Machine + Send + 'static>(
+    host: &dyn Machine,
+    store: &mut Store,
+    projects: &mut Projects<M>,
+    gathered: &mut Gathered,
+    plan: &Plan,
+    ask: &Asking<'_>,
+) -> Result<(Vec<String>, bool), StoreError> {
+    let waits: Vec<(&Name, &Arc<Stack>, bool)> = plan
+        .held
+        .iter()
+        .filter(|held| !held.name.is_local() && !given(&gathered.certificates, &held.name))
+        .filter_map(|held| {
+            let (_, stack) = gathered
+                .used
+                .iter()
+                .find(|(number, _)| Some(*number) == held.stack)?;
+            let told = gathered
+                .certificates
+                .get(&held.name)
+                .is_some_and(|one| one.told);
+            Some((&held.name, stack, told))
+        })
+        .collect();
+    for (name, stack, told) in &waits {
+        if !told {
+            projects.lead(name, stack, ask.question, ask.gateway);
+        }
+    }
+    if ask.wait {
+        projects.wait_for_names(Duration::MAX);
+    }
+    let now = host.now();
+    let mut lately = gathered
+        .certificates
+        .values()
+        .filter_map(|one| one.given)
+        .filter(|at| within(now, *at, HOUR))
+        .count();
+    let mut lines = Vec::new();
+    let mut any = false;
+    for (name, _, told) in waits {
+        let leads = if told {
+            Some(Leads::Here)
+        } else {
+            projects.leads(name)
+        };
+        let line = match leads {
+            Some(Leads::Here) if lately < NEW_IN_AN_HOUR => {
+                store.change(|change| change.give_certificate(name, now))?;
+                gathered.certificates.entry(name.clone()).or_default().given = Some(now);
+                lately += 1;
+                any = true;
+                continue;
+            }
+            Some(Leads::Here) => format!(
+                "{name} waits for a certificate: {NEW_IN_AN_HOUR} new names were given one in the last hour"
+            ),
+            Some(Leads::NotYet { why, records }) => {
+                format!("{name} waits for DNS: {why}. Make: {}", in_a_line(&records))
+            }
+            Some(Leads::NotKnown { why, records }) => format!(
+                "whether {name} leads here is not known: {why}. The record it needs: {}. If it does, `orcargo gateway \
+                 add <stack> {name} --service <service> --port <port> --leads-here` says so",
+                in_a_line(&records)
+            ),
+            None => continue,
+        };
+        lines.push(line);
+    }
+    Ok((lines, any))
+}
+
+/// Records on one line, as a sentence names them.
+fn in_a_line(records: &[leads::Record]) -> String {
+    let all: Vec<String> = records.iter().map(ToString::to_string).collect();
+    all.join(", ")
+}
+
+/// What is needed to look up names.
+struct Asking<'a> {
+    question: Option<&'a file::Question>,
+    gateway: Listens,
+    /// Whether to wait for the answers.
+    wait: bool,
+}
+
+/// Where the gateway of this row takes its visitors.
+fn listens(row: Option<&docker::Row>) -> Listens {
+    Listens {
+        ipv6: row.is_some_and(|row| row.ports.contains("[::]:")),
+        on_80: row.is_some_and(|row| row.port.is_some_and(|port| port.get() == 80)),
+    }
 }
 
 /// What is to be, by the containers that were seen and the number of those that could not be read.
@@ -323,7 +482,7 @@ fn left_out(unread: usize) -> Option<String> {
 
 /// What is wrong with the addresses of a plan, one sentence each. What is only not running is not
 /// wrong.
-fn troubles(plan: &Plan) -> Vec<String> {
+fn troubles(plan: &Plan, public: Option<bool>) -> Vec<String> {
     plan.addresses
         .iter()
         .filter_map(|one| {
@@ -344,7 +503,9 @@ fn troubles(plan: &Plan) -> Vec<String> {
                 }
                 Standing::NotReachable(why) => why.clone(),
                 Standing::Unknown(why) if why != NOT_YET => format!("left as it was: {why}"),
-                Standing::Unknown(_) | Standing::Stopped | Standing::Running => return None,
+                Standing::Unknown(_) | Standing::Stopped | Standing::Running => {
+                    unserved(name, public?)?.to_owned()
+                }
             };
             Some(format!(
                 "{name} of {} ({}): {why}",
@@ -354,10 +515,24 @@ fn troubles(plan: &Plan) -> Vec<String> {
         .collect()
 }
 
-/// A short form of everything that was wanted, to see whether it changed.
-fn fingerprint(gathered: &Gathered, state: &file::State) -> u64 {
+/// A short form of everything that was wanted, and of the answers about names, to see whether it
+/// changed.
+fn fingerprint<M: Machine + Send + 'static>(
+    gathered: &Gathered,
+    projects: &Projects<M>,
+    state: &file::State,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
-    format!("{:?}{:?}{state:?}", gathered.stacks, gathered.held).hash(&mut hasher);
+    let leads: Vec<_> = gathered
+        .held
+        .iter()
+        .map(|held| projects.leads(&held.name))
+        .collect();
+    format!(
+        "{:?}{:?}{:?}{leads:?}{state:?}",
+        gathered.stacks, gathered.held, gathered.certificates
+    )
+    .hash(&mut hasher);
     hasher.finish()
 }
 
@@ -395,7 +570,7 @@ pub fn apply<M: Machine + Send + 'static>(
         Round::Served(pace) => Some(pace),
     };
     if let Some(pace) = pace.as_deref_mut() {
-        let key = fingerprint(&gathered, &state);
+        let key = fingerprint(&gathered, projects, &state);
         let happened = std::mem::take(&mut pace.happened);
         if let Some((seen, at, problems)) = &pace.seen {
             if !happened && *seen == key && at.elapsed() < LOOK {
@@ -405,28 +580,32 @@ pub fn apply<M: Machine + Send + 'static>(
         }
     }
     if state.installed {
-        let limit = if wait { DRY_RUN_WAIT } else { DRY_RUN_GLANCE };
-        if let Err(why) = carry_out(
+        let round = Carried {
             data,
             host,
-            (projects, limit),
-            &mut store,
-            &mut gathered,
-            &mut state,
-            &mut applied,
-        )? {
+            wait,
+            loaded: pace.as_ref().and_then(|pace| pace.loaded),
+            store: &mut store,
+            gathered: &mut gathered,
+            state: &mut state,
+            applied: &mut applied,
+        };
+        if let Err(why) = round.out(projects)? {
             applied.problems.push(why);
         }
     } else {
         let plan = plan::decide(&gathered.stacks, None, &gathered.held);
         keep(&mut store, &mut gathered, &plan)?;
-        state.names = holders(&plan, &gathered.stacks);
+        state.names = holders(&plan, &gathered.stacks, &gathered.certificates);
     }
     if state != before {
         file::write(host, data, &state).map_err(GatewayError::File)?;
     }
     if let Some(pace) = pace {
-        let key = fingerprint(&gathered, &state);
+        if applied.changes.iter().any(|change| change == LOADED) {
+            pace.loaded = Some(host.now());
+        }
+        let key = fingerprint(&gathered, projects, &state);
         pace.seen = (!applied.again).then(|| (key, Instant::now(), applied.problems.clone()));
     }
     Ok(applied)
@@ -465,60 +644,277 @@ fn ours<'a>(data: &Path, rows: &'a [docker::Row]) -> Result<(&'a docker::Row, Ip
     Ok((gateway, address))
 }
 
-/// The part of [`apply`] that changes the gateway itself. The containers are looked at once more
-/// after a load, and it starts again when they changed meanwhile.
-fn carry_out<M: Machine + Send + 'static>(
-    data: &Path,
-    host: &dyn Machine,
-    (projects, limit): (&mut Projects<M>, Duration),
-    store: &mut Store,
-    gathered: &mut Gathered,
-    state: &mut file::State,
-    applied: &mut Applied,
-) -> Result<Result<(), String>, GatewayError> {
-    let look = |gathered: &Gathered| -> Result<(Vec<docker::Row>, usize, Vec<Container>), String> {
-        let (rows, unread) =
-            docker::containers(host).map_err(|why| format!("cannot ask Docker: {why}"))?;
-        let containers =
-            looked_at(host, &rows, gathered).map_err(|why| format!("cannot ask Docker: {why}"))?;
+/// The part of [`apply`] that changes the gateway itself.
+struct Carried<'a> {
+    data: &'a Path,
+    host: &'a dyn Machine,
+    wait: bool,
+    /// When `serve` last loaded a configuration.
+    loaded: Option<u64>,
+    store: &'a mut Store,
+    gathered: &'a mut Gathered,
+    state: &'a mut file::State,
+    applied: &'a mut Applied,
+}
+
+impl Carried<'_> {
+    fn look(&self) -> Result<(Vec<docker::Row>, usize, Vec<Container>), String> {
+        let ask = |why| format!("cannot ask Docker: {why}");
+        let (rows, unread) = docker::containers(self.host).map_err(ask)?;
+        let containers = looked_at(self.host, &rows, self.gathered).map_err(ask)?;
         Ok((rows, unread, containers))
-    };
-    let mut seen = match look(gathered) {
-        Ok(seen) => seen,
-        Err(why) => return Ok(Err(why)),
-    };
-    for _ in 0..ROUNDS {
-        let (rows, unread, containers) = &seen;
-        let plan = decided(gathered, Some(containers), *unread);
-        keep(store, gathered, &plan)?;
-        state.names = holders(&plan, &gathered.stacks);
-        applied.problems = troubles(&plan);
-        applied.problems.extend(left_out(*unread));
-        let (gateway, address) = match ours(data, rows) {
-            Ok(ours) => ours,
-            Err(why) => return Ok(Err(why)),
-        };
-        let joined = join(host, gateway, &plan, (gathered, projects, limit), applied);
-        let wanted = config(address, &plan);
-        let loaded = match hand(host, &gateway.id, &wanted, state, applied) {
-            Ok(loaded) => loaded,
-            // The old configuration runs on, and may need the networks the new one does not.
-            Err(why) => return Ok(Err(why)),
-        };
-        if loaded {
-            match look(gathered) {
-                Ok(again) => seen = again,
-                Err(why) => return Ok(Err(why)),
-            }
-            let after = decided(gathered, Some(&seen.2), seen.1);
-            if after.held != plan.held {
-                continue;
-            }
-        }
-        leave(host, &joined, &plan, applied);
-        break;
     }
-    Ok(Ok(()))
+
+    /// The containers are looked at once more after a load, and it starts again when they changed
+    /// meanwhile, or when a name was given a certificate.
+    fn out<M: Machine + Send + 'static>(
+        self,
+        projects: &mut Projects<M>,
+    ) -> Result<Result<(), String>, GatewayError> {
+        let limit = if self.wait {
+            DRY_RUN_WAIT
+        } else {
+            DRY_RUN_GLANCE
+        };
+        let mut seen = match self.look() {
+            Ok(seen) => seen,
+            Err(why) => return Ok(Err(why)),
+        };
+        // What waits for DNS or a certificate, from the last time the names were looked at.
+        let mut waiting = Vec::new();
+        for round in 0..ROUNDS {
+            let (rows, unread, containers) = &seen;
+            let plan = decided(self.gathered, Some(containers), *unread);
+            keep(self.store, self.gathered, &plan)?;
+            // Before the gateway itself is looked at: the alerts are to know the names of one that stopped.
+            self.state.names = holders(&plan, &self.gathered.stacks, &self.gathered.certificates);
+            let (gateway, address) = match ours(self.data, rows) {
+                Ok(ours) => ours,
+                Err(why) => {
+                    self.applied.problems = troubles(&plan, None);
+                    return Ok(Err(why));
+                }
+            };
+            let public = gateway.https.is_some();
+            self.applied.problems = troubles(&plan, Some(public));
+            self.applied.problems.extend(left_out(*unread));
+            self.applied.problems.append(&mut waiting.clone());
+            let asked = (&*self.gathered, &mut *projects, limit);
+            let (closed, said) = closed_to(self.host, public, rows, &plan, gateway);
+            let said = said.map(|said| format!("asked which names containers take: {said}"));
+            self.applied.problems.extend(said);
+            let joined = join(self.host, gateway, &plan, asked, &closed, self.applied);
+            report(&joined, &closed, self.applied);
+            let wanted = config(
+                address,
+                &plan,
+                gateway.https,
+                &self.gathered.certificates,
+                self.state,
+            );
+            if let Some(https) = gateway
+                .https
+                .filter(|_| loaded_just(self.host, self.loaded))
+            {
+                if put_off(self.host, https.get(), &self.gathered.certificates, &wanted) {
+                    self.applied.again = true;
+                    self.applied.problems.push(
+                        "the new configuration waits a moment, so that the certificate being asked for is not \
+                         broken off"
+                            .to_owned(),
+                    );
+                    break;
+                }
+            }
+            let loaded = match hand(self.host, &gateway.id, &wanted, self.state, self.applied) {
+                Ok(loaded) => loaded,
+                // The old configuration runs on, and may need the networks the new one does not.
+                Err(why) => return Ok(Err(why)),
+            };
+            if public && round == 0 {
+                let asking = Asking {
+                    question: self.state.question.as_ref(),
+                    gateway: listens(Some(gateway)),
+                    wait: self.wait,
+                };
+                let (lines, any) = give_certificates(
+                    self.host,
+                    self.store,
+                    projects,
+                    self.gathered,
+                    &plan,
+                    &asking,
+                )?;
+                waiting = lines;
+                if any {
+                    // The networks joined just now are part of what there is.
+                    match self.look() {
+                        Ok(again) => seen = again,
+                        Err(why) => return Ok(Err(why)),
+                    }
+                    continue;
+                }
+                self.applied.problems.append(&mut waiting.clone());
+            }
+            if loaded {
+                match self.look() {
+                    Ok(again) => seen = again,
+                    Err(why) => return Ok(Err(why)),
+                }
+                let after = decided(self.gathered, Some(&seen.2), seen.1);
+                if after.held != plan.held {
+                    continue;
+                }
+            }
+            leave(self.host, &joined, &plan, public, self.applied);
+            break;
+        }
+        Ok(Ok(()))
+    }
+}
+
+/// The names a public gateway asks for certificates at. It asks Docker's DNS, which answers with a
+/// container of a network it is in before it asks the world.
+const AUTHORITIES: [&str; 3] = [
+    "acme-v02.api.letsencrypt.org",
+    "acme.zerossl.com",
+    "api.zerossl.com",
+];
+
+/// The networks the gateway must not join, each with why.
+type Closed = BTreeMap<String, String>;
+
+/// Which of these networks hold a container that takes the name of a certificate authority.
+fn closed(
+    host: &dyn Machine,
+    rows: &[docker::Row],
+    networks: &BTreeSet<&str>,
+) -> Result<Closed, String> {
+    let there: Vec<&docker::Row> = rows
+        .iter()
+        .filter(|row| row.name != docker::NAME)
+        .filter(|row| matches!(row.state.as_str(), "running" | "restarting" | "paused"))
+        .filter(|row| {
+            let mut its = row.networks.iter();
+            its.any(|network| networks.contains(network.as_str()))
+        })
+        .collect();
+    let taken = docker::names(host, &there)?;
+    let authority = |name: &str| {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        AUTHORITIES.contains(&name.as_str())
+    };
+    Ok(taken
+        .into_iter()
+        .filter(|(_, network, name)| networks.contains(network.as_str()) && authority(name))
+        .map(|(container, network, name)| {
+            let why = format!(
+                "{container} answers to the name {name} in the network {network}, so requests for certificates go \
+                 there; remove that alias or container"
+            );
+            (network, why)
+        })
+        .collect())
+}
+
+/// The networks of a plan, and those the gateway is in.
+fn all_networks<'a>(plan: &'a Plan, gateway: &'a docker::Row) -> BTreeSet<&'a str> {
+    plan.held
+        .iter()
+        .flat_map(|held| &held.upstreams)
+        .map(|upstream| upstream.network.as_str())
+        .chain(gateway.networks.iter().map(String::as_str))
+        .collect()
+}
+
+/// Says which of the networks the gateway is in are closed. It stays in them: leaving could take a
+/// running site down, of another stack too, for a certificate that may not be due for weeks.
+fn report(joined: &BTreeSet<String>, closed: &Closed, applied: &mut Applied) {
+    for (network, why) in closed {
+        if joined.contains(network) {
+            applied.problems.push(format!(
+                "{why}; the gateway stays in that network, so that what it serves there runs on"
+            ));
+        }
+    }
+}
+
+/// How long `serve` leaves between two loads while a first certificate is asked for, and how long
+/// after a name was given to Caddy that counts.
+const APART: u64 = 20;
+const ORDER: u64 = 10 * 60;
+
+/// The networks a gateway must not join. Unless it can be told whose names are in a network, a
+/// public gateway joins none. Docker's own words about that come apart from the reasons, which a
+/// viewer of the panel reads.
+fn closed_to(
+    host: &dyn Machine,
+    public: bool,
+    rows: &[docker::Row],
+    plan: &Plan,
+    gateway: &docker::Row,
+) -> (Closed, Option<String>) {
+    if !public {
+        return (Closed::new(), None);
+    }
+    let networks = all_networks(plan, gateway);
+    match closed(host, rows, &networks) {
+        Ok(closed) => (closed, None),
+        Err(said) => {
+            let why = "cannot tell which names its containers take";
+            let closed = networks
+                .into_iter()
+                .filter(|network| !gateway.networks.iter().any(|one| one == network))
+                .map(|network| (network.to_owned(), why.to_owned()))
+                .collect();
+            (closed, Some(said))
+        }
+    }
+}
+
+/// Whether `at` is less than `seconds` before `now`. A time in the future, as after a clock was set
+/// back, counts as long ago, so that it holds nothing up.
+fn within(now: u64, at: u64, seconds: u64) -> bool {
+    now.checked_sub(at).is_some_and(|past| past < seconds)
+}
+
+fn loaded_just(host: &dyn Machine, loaded: Option<u64>) -> bool {
+    loaded.is_some_and(|at| within(host.now(), at, APART))
+}
+
+/// Whether loading `wanted` now would break off the order of a first certificate.
+fn put_off(
+    host: &dyn Machine,
+    https: u16,
+    certificates: &BTreeMap<Name, Certificate>,
+    wanted: &Value,
+) -> bool {
+    docker::running(host)
+        .is_ok_and(|running| running != *wanted && ordering(host, https, certificates, &running))
+}
+
+/// Whether Caddy asks for a first certificate now: a load would break the order off.
+fn ordering(
+    host: &dyn Machine,
+    https: u16,
+    certificates: &BTreeMap<Name, Certificate>,
+    running: &Value,
+) -> bool {
+    let asked = running
+        .pointer("/apps/tls/certificates/automate")
+        .and_then(Value::as_array);
+    let now = host.now();
+    asked
+        .into_iter()
+        .flatten()
+        .filter_map(|name| Name::parse(name.as_str()?).ok())
+        .filter(|name| {
+            certificates
+                .get(name)
+                .and_then(|one| one.given)
+                .is_some_and(|at| within(now, at, ORDER))
+        })
+        .any(|name| commands::certificate(host, &name, https).outcome == Outcome::Unknown)
 }
 
 /// Joins the networks of the addresses that the gateway is not in yet. Gives the networks it is in.
@@ -527,18 +923,27 @@ fn join<M: Machine + Send + 'static>(
     gateway: &docker::Row,
     plan: &Plan,
     (gathered, projects, limit): (&Gathered, &mut Projects<M>, Duration),
+    closed: &Closed,
     applied: &mut Applied,
 ) -> BTreeSet<String> {
     // What `up` would do, asked once for each stack and only when it has a network to join.
     let mut dry_runs = BTreeMap::new();
     let mut joined: BTreeSet<String> = gateway.networks.iter().cloned().collect();
-    for held in &plan.held {
+    let public = gateway.https.is_some();
+    for held in plan.held.iter().filter(|held| served(&held.name, public)) {
         let stack = gathered
             .used
             .iter()
             .find(|(number, _)| Some(*number) == held.stack);
         for upstream in &held.upstreams {
             if joined.contains(&upstream.network) {
+                continue;
+            }
+            if let Some(why) = closed.get(&upstream.network) {
+                applied.problems.push(format!(
+                    "not joining the network {}: {why}",
+                    upstream.network
+                ));
                 continue;
             }
             // A network that Compose is about to make anew is joined once it has done so.
@@ -641,16 +1046,14 @@ fn hand(
     let text = wanted.to_string();
     let now = host.now();
     if let Some(last) = state.refused.as_ref().filter(|last| {
-        last.container == container && last.config == text && now.saturating_sub(last.at) < AGAIN
+        last.container == container && last.config == text && within(now, last.at, AGAIN)
     }) {
         return Err(refused(&last.message));
     }
     match docker::load(host, &text) {
         Ok(()) => {
             state.refused = None;
-            applied
-                .changes
-                .push("gave the gateway its new configuration".to_owned());
+            applied.changes.push(LOADED.to_owned());
             Ok(true)
         }
         Err(message) => {
@@ -667,10 +1070,17 @@ fn hand(
 }
 
 /// Leaves the networks that no address needs.
-fn leave(host: &dyn Machine, joined: &BTreeSet<String>, plan: &Plan, applied: &mut Applied) {
+fn leave(
+    host: &dyn Machine,
+    joined: &BTreeSet<String>,
+    plan: &Plan,
+    public: bool,
+    applied: &mut Applied,
+) {
     let needed: BTreeSet<&str> = plan
         .held
         .iter()
+        .filter(|held| served(&held.name, public))
         .flat_map(|held| &held.upstreams)
         .map(|upstream| upstream.network.as_str())
         .collect();
@@ -695,8 +1105,14 @@ pub(crate) fn port_of(port: u16) -> String {
     }
 }
 
-/// The address of a name, as a person types it.
+/// The address of a name, as a person types it. `https` is the port of a public gateway, or 0.
 #[must_use]
-pub fn url(name: &Name, port: u16) -> String {
-    format!("http://{name}{}", port_of(port))
+pub fn url(name: &Name, port: u16, https: u16) -> String {
+    if name.is_local() {
+        format!("http://{name}{}", port_of(port))
+    } else if https == HTTPS_PORT || https == 0 {
+        format!("https://{name}")
+    } else {
+        format!("https://{name}:{https}")
+    }
 }

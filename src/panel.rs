@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -425,7 +425,7 @@ impl<M: Machine + Sync> Panel<M> {
             _ => None,
         };
         match (ask.method, what) {
-            ("GET", "status") => ready.status(&site.look),
+            ("GET", "status") => ready.status(&site.look, self.data.as_deref()),
             ("GET", "check") => text_of(&check::run_with_names(
                 &ready.stack,
                 &ready.machine,
@@ -579,7 +579,7 @@ impl<M: Machine + Sync> Ready<M> {
     }
 
     /// One look at a time: who asks during a look waits for it and gets the same answer.
-    fn status(&self, last: &Mutex<Option<Look>>) -> Answer {
+    fn status(&self, last: &Mutex<Option<Look>>, data: Option<&Path>) -> Answer {
         let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
         let jobs = self.jobs();
         let job = jobs
@@ -594,7 +594,7 @@ impl<M: Machine + Sync> Ready<M> {
                 return text_of(&look.report);
             }
         }
-        let report = status::run(&self.stack, &self.machine);
+        let report = status::run_with_names(&self.stack, &self.machine, data);
         let text = text_of(&report)?;
         *last = Some(Look {
             made: Instant::now(),

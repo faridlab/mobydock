@@ -352,7 +352,8 @@ fn examples(text: &mut String, has_env_file: bool) {
     }
     text.push_str(
         "
-    ## Addresses, such as http://shop.localhost, after `orcargo gateway install`. The port is the one inside
+    ## Addresses: http://shop.localhost on this machine, or https://shop.example.com on a server, after
+    ## `orcargo gateway install` (with `--public` on a server). The port is the one inside
     ## the container; it need not be published.
     # routes:
     #   - name: shop.localhost

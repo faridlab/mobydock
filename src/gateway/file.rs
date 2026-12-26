@@ -23,6 +23,22 @@ pub struct Holder {
     pub environment: String,
     /// Its folder.
     pub folder: PathBuf,
+    /// Whether the name was given to Caddy to get a certificate for.
+    #[serde(default)]
+    pub certificate: bool,
+    /// When that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<u64>,
+}
+
+/// What the gateway answers when Orcargo asks whether a name leads to it. Both are random, made once
+/// for a public gateway; only Orcargo knows where to ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The last part of the address that is asked.
+    pub path: String,
+    /// What comes back.
+    pub answer: String,
 }
 
 /// A configuration that Caddy did not take.
@@ -40,11 +56,20 @@ pub struct Refused {
 
 /// The whole file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
     /// Whether `gateway install` made a gateway that was not removed again.
     pub installed: bool,
-    /// Its port on this machine.
+    /// Its port on this machine for http.
     pub port: u16,
+    /// Whether it is open to everybody.
+    pub public: bool,
+    /// Its port for https; 0 for one that is not public.
+    pub https_port: u16,
+    /// Where the certificate authority may write to.
+    pub email: Option<String>,
+    /// The question whether a name leads here.
+    pub question: Option<Question>,
     /// Who holds each name.
     pub names: Vec<Holder>,
     /// What it refused last, until it takes a configuration again.

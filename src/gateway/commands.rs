@@ -1,18 +1,21 @@
 //! What a person asks of the gateway, and what `check` says about names.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU16;
 use std::path::Path;
 
 use super::name::Name;
 use super::plan::{self, Standing, PER_MACHINE, PER_STACK};
 use super::{
-    apply, caddy, docker, file, gather, way, Applied, GatewayError, Gathered, Projects, Round, PORT,
+    apply, caddy, docker, file, gather, unserved, way, Applied, GatewayError, Gathered, Projects,
+    Round, HTTPS_PORT, PORT,
 };
 use crate::asker::Asker;
 use crate::config::Stack;
 use crate::lock;
 use crate::machine::Machine;
 use crate::people::Moment;
+use crate::probe;
 use crate::report::{Finding, Outcome};
 use crate::stacks::{self, ListError, Which};
 use crate::store::{AccessError, Change, Number, Store, What};
@@ -88,22 +91,149 @@ fn holder_of(host: &dyn Machine, rows: &[docker::Row], port: NonZeroU16) -> Opti
     })
 }
 
-fn agree(person: &mut dyn Person, port: NonZeroU16, data: &str, again: bool) -> bool {
+/// What `gateway install` was asked for.
+#[derive(Debug, Default, Clone)]
+pub struct Install {
+    /// Open to everybody, with certificates.
+    pub public: bool,
+    /// The port for http.
+    pub http_port: Option<NonZeroU16>,
+    /// The port for https of a public gateway.
+    pub https_port: Option<NonZeroU16>,
+    /// Where the certificate authority may write to.
+    pub email: Option<String>,
+}
+
+/// The gateway that is to be.
+struct Kind {
+    port: NonZeroU16,
+    https: Option<NonZeroU16>,
+    email: Option<String>,
+    question: Option<file::Question>,
+}
+
+/// What a gateway is made with, from what was asked and what there was.
+fn kind(
+    wanted: &Install,
+    old: Option<&docker::Row>,
+    state: &file::State,
+) -> Result<Kind, GatewayError> {
+    // The ports of a gateway of the other kind say nothing about this one.
+    let same = old.map_or(state.public, |row| row.https.is_some()) == wanted.public;
+    let kept = |port: Option<NonZeroU16>| port.filter(|_| same);
+    let port = wanted
+        .http_port
+        .or_else(|| kept(old.and_then(|row| row.port)))
+        .or_else(|| kept(NonZeroU16::new(state.port)))
+        .or_else(|| NonZeroU16::new(PORT))
+        .unwrap_or(NonZeroU16::MIN);
+    if !wanted.public {
+        return Ok(Kind {
+            port,
+            https: None,
+            email: None,
+            question: None,
+        });
+    }
+    let https = wanted
+        .https_port
+        .or_else(|| old.and_then(|row| row.https))
+        .or_else(|| NonZeroU16::new(state.https_port))
+        .or_else(|| NonZeroU16::new(HTTPS_PORT))
+        .unwrap_or(NonZeroU16::MIN);
+    let question = match &state.question {
+        Some(question) => question.clone(),
+        None => file::Question {
+            path: random()?,
+            answer: random()?,
+        },
+    };
+    Ok(Kind {
+        port,
+        https: Some(https),
+        email: wanted.email.clone().or_else(|| state.email.clone()),
+        question: Some(question),
+    })
+}
+
+fn random() -> Result<String, GatewayError> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        GatewayError::Address(format!("the system gives no random numbers: {error}"))
+    })?;
+    Ok(data_encoding::HEXLOWER.encode(&bytes))
+}
+
+/// The names that are wanted and that a gateway of this kind does not serve.
+fn not_served<M: Machine + Send + 'static>(
+    data: &Path,
+    projects: &mut Projects<M>,
+    public: bool,
+) -> Result<Vec<String>, GatewayError> {
+    let Some(store) = Store::existing(data)? else {
+        return Ok(Vec::new());
+    };
+    let gathered = gather(&store, projects, true, None)?;
+    let plan = plan::decide(&gathered.stacks, None, &gathered.held);
+    let lines = plan.addresses.iter().filter_map(|one| {
+        let why = unserved(&one.claim.name, public)?;
+        Some(format!(
+            "{} of {} ({}) will not be served: {why}.",
+            one.claim.name, one.stack.name, one.stack.environment
+        ))
+    });
+    Ok(lines.collect())
+}
+
+fn agree(
+    person: &mut dyn Person,
+    kind: &Kind,
+    data: &str,
+    old: Option<&docker::Row>,
+    not_served: &[String],
+) -> bool {
     let name = docker::NAME;
-    let make = if again { "make anew" } else { "make" };
-    for line in [
+    let make = if old.is_some() { "make anew" } else { "make" };
+    let port = kind.port;
+    let mut lines = vec![
         format!("Orcargo will {make}:"),
         format!("  a container `{name}` from {}", docker::IMAGE),
-        format!("  a volume `{name}` for its last configuration"),
+        format!("  a volume `{name}` for its certificates and its last configuration"),
         format!("  a network `{name}` of its own, where visitors come in"),
         "Docker starts the container again by itself unless you stop it.".to_owned(),
-        format!("It listens on 127.0.0.1 and ::1, port {port}: only this machine reaches it."),
+    ];
+    if let Some(https) = kind.https {
+        let udp = if https.get() == HTTPS_PORT {
+            " (443 also over UDP, for HTTP/3)"
+        } else {
+            ""
+        };
+        lines.extend([
+            format!(
+                "It listens on every address of this machine, ports {port} and {https}{udp}: everybody who can reach \
+                 this machine reaches it."
+            ),
+            "Docker opens these ports past a firewall such as `ufw`: what the firewall forbids does not hold for them."
+                .to_owned(),
+            "It asks Let's Encrypt, or ZeroSSL, for a certificate for each name that leads here.".to_owned(),
+        ]);
+    } else {
+        if old.is_some_and(|row| row.https.is_some()) {
+            lines.push("The gateway is public now: after this, no public name answers.".to_owned());
+        }
+        lines.push(format!(
+            "It listens on 127.0.0.1 and ::1, port {port}: only this machine reaches it."
+        ));
+    }
+    lines.extend([
         "It gets a read-only file system, no right but listening on a low port, and no Docker socket."
             .to_owned(),
         "It joins the network of each stack that has an address; no file of a stack changes."
             .to_owned(),
         format!("The names are kept in {data}."),
-    ] {
+    ]);
+    lines.extend_from_slice(not_served);
+    for line in lines {
         person.show(&line);
     }
     person.agrees("Make it and start it?")
@@ -119,29 +249,31 @@ pub fn install<M: Machine + Send + 'static>(
     host: &dyn Machine,
     projects: &mut Projects<M>,
     person: &mut dyn Person,
-    port: Option<NonZeroU16>,
+    wanted: &Install,
 ) -> Result<Applied, GatewayError> {
     let mark = docker::mark_of(data).ok_or(GatewayError::Folder)?;
     let found = find_ours(host, mark)?;
     let old = found.container.as_ref();
-    let port = port
-        .or_else(|| old.and_then(|row| row.port))
-        .or_else(|| NonZeroU16::new(file::read(host, data).ok()?.port))
-        .or_else(|| NonZeroU16::new(PORT))
-        .unwrap_or(NonZeroU16::MIN);
-    let runs = old.is_some_and(|row| row.state == "running" && row.port == Some(port));
+    let state = file::read(host, data).unwrap_or_default();
+    let kind = kind(wanted, old, &state)?;
+    let running = old.filter(|row| row.state == "running");
+    let runs = running.is_some_and(|row| row.port == Some(kind.port) && row.https == kind.https);
     if runs && old.is_some_and(|row| row.image == docker::IMAGE) {
         person.show("The gateway runs already; applying what changed.");
-        remember(data, host, port)?;
+        remember(data, host, &kind)?;
         return apply(data, host, projects, Round::Now);
     }
-    // What holds the port is our own gateway when it runs on it.
-    if !runs {
-        if let Some(by) = holder_of(host, &found.rows, port) {
-            return Err(GatewayError::PortTaken { port, by });
+    // What holds a port is our own gateway when it runs on it.
+    let ours = |port| running.is_some_and(|row| row.port == Some(port) || row.https == Some(port));
+    for port in std::iter::once(kind.port).chain(kind.https) {
+        if !ours(port) {
+            if let Some(by) = holder_of(host, &found.rows, port) {
+                return Err(GatewayError::PortTaken { port, by });
+            }
         }
     }
-    if !agree(person, port, mark, old.is_some()) {
+    let not_served = not_served(data, projects, kind.https.is_some())?;
+    if !agree(person, &kind, mark, old, &not_served) {
         return Err(GatewayError::NotAgreed);
     }
     Store::create(data)?;
@@ -169,21 +301,35 @@ pub fn install<M: Machine + Send + 'static>(
         // Looked at again: an install from another data folder shares no lock with this one.
         let found = find_ours(host, mark)?;
         let address = docker::own_address(host).map_err(GatewayError::Docker)?;
+        let public = kind.https.map(|https| caddy::Public {
+            https_port: https.get(),
+            certificates: BTreeSet::new(),
+            email: kind.email.as_deref(),
+            question: kind.question.as_ref(),
+        });
+        let empty = caddy::config(address, &[], public.as_ref()).to_string();
         if let Some(old) = &found.container {
             docker::remove(host, &old.id).map_err(GatewayError::Docker)?;
         }
         let made = docker::Made {
             data: mark,
-            port,
+            port: kind.port,
+            https: kind.https,
             address,
         };
-        start(host, &made, person)?;
+        start(host, &made, &empty, person)?;
     }
-    remember(data, host, port)?;
-    person.show(&format!(
-        "The gateway runs. An address looks like http://shop.localhost{}",
-        super::port_of(port.get())
-    ));
+    remember(data, host, &kind)?;
+    person.show(&if kind.https.is_some() {
+        "The gateway runs. Give a stack a name such as shop.example.com; `orcargo gateway status` says which record \
+         DNS needs."
+            .to_owned()
+    } else {
+        format!(
+            "The gateway runs. An address looks like http://shop.localhost{}",
+            super::port_of(kind.port.get())
+        )
+    });
     apply(data, host, projects, Round::Now)
 }
 
@@ -193,12 +339,12 @@ pub fn install<M: Machine + Send + 'static>(
 fn start(
     host: &dyn Machine,
     made: &docker::Made<'_>,
+    empty: &str,
     person: &mut dyn Person,
 ) -> Result<(), GatewayError> {
     let create = |ipv6: bool| -> Result<String, GatewayError> {
         let id = docker::create(host, made, ipv6).map_err(GatewayError::Docker)?;
-        let empty = caddy::config(made.address, &[]).to_string();
-        if let Err(why) = docker::seed(host, &empty) {
+        if let Err(why) = docker::seed(host, empty) {
             docker::remove(host, &id).map_err(GatewayError::Docker)?;
             return Err(GatewayError::Docker(why));
         }
@@ -209,7 +355,8 @@ fn start(
         return Ok(());
     };
     docker::remove(host, &id).map_err(GatewayError::Docker)?;
-    if !why.contains("::1") {
+    // A public gateway listens on every address, so its failure is never about ::1 alone.
+    if made.https.is_some() || !why.contains("::1") {
         return Err(GatewayError::Docker(why));
     }
     let id = create(false)?;
@@ -221,13 +368,19 @@ fn start(
     Ok(())
 }
 
-/// Writes down that there is a gateway, and on which port.
-fn remember(data: &Path, host: &dyn Machine, port: NonZeroU16) -> Result<(), GatewayError> {
+/// Writes down that there is a gateway, and what kind.
+fn remember(data: &Path, host: &dyn Machine, kind: &Kind) -> Result<(), GatewayError> {
     Store::create(data)?;
     let _lock = lock::gateway(data)?;
     let mut state = file::read(host, data).map_err(GatewayError::File)?;
     state.installed = true;
-    state.port = port.get();
+    state.port = kind.port.get();
+    state.public = kind.https.is_some();
+    state.https_port = kind.https.map_or(0, NonZeroU16::get);
+    if kind.https.is_some() {
+        state.email.clone_from(&kind.email);
+        state.question.clone_from(&kind.question);
+    }
     file::write(host, data, &state).map_err(GatewayError::File)
 }
 
@@ -294,6 +447,8 @@ pub struct New<'a> {
     pub service: &'a str,
     /// The port inside its containers.
     pub port: NonZeroU16,
+    /// A person says that the public name leads here.
+    pub leads_here: bool,
 }
 
 /// Asks Compose about the stacks before the lock is taken, so that a slow one is waited for without
@@ -339,7 +494,13 @@ pub fn add<M: Machine + Send + 'static>(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Applied, GatewayError> {
-    keep_added(data, projects, new, by, now, &|_| Ok(()))?;
+    if new.leads_here && new.name.is_local() {
+        return Err(GatewayError::Address(format!(
+            "`{}` is for this machine only; `--leads-here` is for a public name",
+            new.name
+        )));
+    }
+    keep(data, projects, new, by, now, &|_| Ok(()))?;
     apply(data, host, projects, Round::Now)
 }
 
@@ -356,12 +517,49 @@ pub fn keep_added<M: Machine + Send + 'static>(
     now: Moment,
     still: Still<'_>,
 ) -> Result<i64, GatewayError> {
+    keep(data, projects, new, by, now, still)?.ok_or_else(|| added_already(new.name))
+}
+
+fn added_already(name: &Name) -> GatewayError {
+    GatewayError::Address(format!(
+        "`{name}` is added already; `orcargo gateway remove-address {name}` takes it away"
+    ))
+}
+
+/// Writes an address down and gives its number. Nothing when the stack has the address already and
+/// only the word that its name leads here was kept.
+fn keep<M: Machine + Send + 'static>(
+    data: &Path,
+    projects: &mut Projects<M>,
+    new: &New<'_>,
+    by: Option<&Asker>,
+    now: Moment,
+    still: Still<'_>,
+) -> Result<Option<i64>, GatewayError> {
     if Store::existing(data)?.is_none() {
         return Err(ListError::Unknown(new.stack.to_string()).into());
     }
     ask_compose(data, projects, new.stack)?;
     let _lock = lock::gateway(data)?;
     let (mut store, number, gathered) = about(data, projects, new.stack)?;
+    // For an address that the stack has already, `--leads-here` says just that.
+    let has = gathered.stacks.iter().any(|stack| {
+        stack.at.number == number
+            && stack
+                .routes
+                .iter()
+                .flatten()
+                .chain(&stack.added)
+                .any(|claim| claim.name == *new.name)
+    });
+    if new.leads_here && has {
+        store.change(|change| {
+            still(change)?;
+            change.tell_leads_here(new.name)?;
+            Ok::<_, GatewayError>(())
+        })?;
+        return Ok(None);
+    }
     refuse(&gathered, number, new)?;
     store.change(|change| {
         still(change)?;
@@ -369,15 +567,15 @@ pub fn keep_added<M: Machine + Send + 'static>(
         if !change.has_stack(number)? {
             return Err(ListError::Unknown(new.stack.to_string()).into());
         }
+        if new.leads_here {
+            change.tell_leads_here(new.name)?;
+        }
         let added = change.add_address(new.name, number, new.service, new.port)?;
         let Some(added) = added else {
-            return Err(GatewayError::Address(format!(
-                "`{}` is added already; `orcargo gateway remove-address {}` takes it away",
-                new.name, new.name
-            )));
+            return Err(added_already(new.name));
         };
         change.record(now, by, What::AddressAdded, new.name.as_str())?;
-        Ok(added)
+        Ok(Some(added))
     })
 }
 
@@ -603,6 +801,8 @@ pub fn findings(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Ve
         Some(data) => file::read(machine, data).map(|state| state.names),
         None => Err("there is no data folder to look in".to_owned()),
     };
+    // What runs says who answers; the file only says what was asked for.
+    let served = data.map(|data| Served::look(machine, data));
     let one = |route: &crate::config::Route| {
         let finding = |outcome, detail: String| {
             Finding::new(format!("route {}", route.name), outcome, detail)
@@ -631,6 +831,14 @@ pub fn findings(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Ve
             }
             Some(_) => {}
         }
+        let public = match &served {
+            Some(Served::Running { public }) => Some(*public),
+            Some(Served::Not { wanted, .. }) => *wanted,
+            _ => None,
+        };
+        if let Some(why) = public.and_then(|public| unserved(&route.name, public)) {
+            return finding(Outcome::Fail, why.to_owned());
+        }
         let holders = match &holders {
             Ok(holders) => holders,
             Err(why) => return finding(Outcome::Unknown, why.clone()),
@@ -649,11 +857,248 @@ pub fn findings(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Ve
                     holder.folder.display()
                 ),
             ),
-            None => finding(
-                Outcome::Ok,
-                format!("to {}, port {}", route.service, route.port),
-            ),
+            None => match &served {
+                Some(Served::Running { .. }) => finding(
+                    Outcome::Ok,
+                    format!("to {}, port {}", route.service, route.port),
+                ),
+                Some(Served::Not { outcome, why, .. }) => finding(*outcome, why.clone()),
+                None => finding(
+                    Outcome::Unknown,
+                    "there is no data folder to look in".to_owned(),
+                ),
+            },
         }
     };
     stack.settings.routes.iter().map(one).collect()
+}
+
+/// Whether a gateway of this data folder serves names now.
+enum Served {
+    Running {
+        public: bool,
+    },
+    Not {
+        outcome: Outcome,
+        why: String,
+        /// The kind the file says was installed.
+        wanted: Option<bool>,
+    },
+}
+
+impl Served {
+    fn look(machine: &dyn Machine, data: &Path) -> Self {
+        let state = file::read(machine, data).unwrap_or_default();
+        let wanted = state.installed.then_some(state.public);
+        let not = |outcome, why: String| Self::Not {
+            outcome,
+            why,
+            wanted,
+        };
+        let rows = match docker::containers(machine) {
+            Ok((rows, _)) => rows,
+            Err(why) => return not(Outcome::Unknown, format!("cannot ask Docker: {why}")),
+        };
+        match rows.into_iter().find(|row| row.name == docker::NAME) {
+            Some(row) if Some(row.mark.as_str()) != docker::mark_of(data) => not(
+                Outcome::Fail,
+                "the gateway of this machine belongs to another data folder, or is not Orcargo's"
+                    .to_owned(),
+            ),
+            Some(row) if row.state == "running" => Self::Running {
+                public: row.https.is_some(),
+            },
+            _ if state.installed => not(
+                Outcome::Fail,
+                "the gateway does not run; `orcargo gateway install` starts it".to_owned(),
+            ),
+            _ => not(
+                Outcome::Warn,
+                "there is no gateway for this name; `orcargo gateway install` makes one".to_owned(),
+            ),
+        }
+    }
+}
+
+/// After this long a name without a certificate is a problem.
+const A_DAY: u64 = 24 * 60 * 60;
+/// The label of the finding about the gateway itself.
+pub(crate) const RUNNING: &str = "gateway of names";
+/// The label of the finding about certificates that nobody can list.
+pub(crate) const CERTIFICATES: &str = "certificates";
+
+/// Whether a finding of this label is about the gateway or a certificate.
+pub(crate) fn of_names(label: &str) -> bool {
+    label == RUNNING || label == CERTIFICATES || label.split(' ').next() == Some("certificate")
+}
+
+/// Whether the gateway runs, for a stack with names, when the file says one is installed.
+#[must_use]
+pub fn running(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Option<Finding> {
+    let data = data?;
+    // Without the file nobody knows whether a gateway is meant to run.
+    let state = match file::read(machine, data) {
+        Ok(state) => state,
+        Err(why) => return Some(Finding::new(RUNNING, Outcome::Unknown, why)),
+    };
+    let named = !stack.settings.routes.is_empty()
+        || state
+            .names
+            .iter()
+            .any(|holder| holder.folder == stack.folder && holder.environment == stack.environment);
+    if !state.installed || !named {
+        return None;
+    }
+    Some(match Served::look(machine, data) {
+        Served::Running { .. } => Finding::new(RUNNING, Outcome::Ok, "runs"),
+        Served::Not { outcome, why, .. } => Finding::new(RUNNING, outcome, why),
+    })
+}
+
+/// Containers that take the name of a certificate authority in a network of the gateway or of this
+/// stack, on a public gateway.
+#[must_use]
+pub fn authorities(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Vec<Finding> {
+    let Some(data) = data else {
+        return Vec::new();
+    };
+    let named = !stack.settings.routes.is_empty()
+        || file::read(machine, data).is_ok_and(|state| {
+            state.names.iter().any(|holder| {
+                holder.folder == stack.folder && holder.environment == stack.environment
+            })
+        });
+    if !named
+        || !matches!(
+            Served::look(machine, data),
+            Served::Running { public: true }
+        )
+    {
+        return Vec::new();
+    }
+    let finding = |outcome, why: String| Finding::new("names of authorities", outcome, why);
+    let looked = docker::containers(machine).and_then(|(rows, _)| {
+        let networks = rows
+            .iter()
+            .filter(|row| row.name == docker::NAME || Path::new(&row.folder) == stack.folder)
+            .flat_map(|row| row.networks.iter().map(String::as_str))
+            .collect();
+        super::closed(machine, &rows, &networks)
+    });
+    match looked {
+        Ok(closed) => closed
+            .into_values()
+            .map(|why| finding(Outcome::Fail, why))
+            .collect(),
+        Err(why) => vec![finding(
+            Outcome::Unknown,
+            format!("cannot tell which names the containers take: {why}"),
+        )],
+    }
+}
+
+/// The certificate of each public address of a stack, as the gateway of this machine gives it. It
+/// reads the plain file, not the database.
+#[must_use]
+pub fn certificates(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Vec<Finding> {
+    let state = match data.map(|data| file::read(machine, data)) {
+        Some(Ok(state)) => state,
+        Some(Err(why)) => return vec![Finding::new(CERTIFICATES, Outcome::Unknown, why)],
+        None => return Vec::new(),
+    };
+    if !state.installed || !state.public {
+        return Vec::new();
+    }
+    state
+        .names
+        .iter()
+        .filter(|holder| {
+            holder.folder == stack.folder
+                && holder.environment == stack.environment
+                && !holder.name.is_local()
+        })
+        .map(|holder| {
+            let label = format!("certificate {}", holder.name);
+            if !holder.certificate {
+                return Finding::new(
+                    label,
+                    Outcome::Unknown,
+                    "the gateway has not asked for one yet; `orcargo gateway status` says why",
+                );
+            }
+            let mut finding = certificate(machine, &holder.name, state.https_port);
+            finding.label = label;
+            // Not while the gateway does not run: that says nothing about the certificate.
+            let overdue = finding.outcome == Outcome::Unknown
+                && holder.given.is_some_and(|at| {
+                    machine.now().checked_sub(at).is_some_and(|past| past > A_DAY)
+                })
+                && data.is_some_and(|data| {
+                    matches!(
+                        Served::look(machine, data),
+                        Served::Running { public: true }
+                    )
+                });
+            if overdue {
+                return Finding::new(
+                    finding.label,
+                    Outcome::Fail,
+                    "no certificate a day after it was asked for; `orcargo gateway status` says why",
+                );
+            }
+            finding
+        })
+        .collect()
+}
+
+/// The certificate the gateway shows for a name, asked on this machine.
+pub(super) fn certificate(machine: &dyn Machine, name: &Name, https: u16) -> Finding {
+    let address = format!("https://{name}:{https}/");
+    let resolve = format!("{name}:{https}:127.0.0.1");
+    probe::certificate_at(machine, &address, Some(&resolve))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn port(number: u16) -> Option<NonZeroU16> {
+        NonZeroU16::new(number)
+    }
+
+    #[test]
+    fn the_ports_are_kept_only_for_a_gateway_of_the_same_kind() {
+        let public = docker::Row {
+            port: port(8080),
+            https: port(8443),
+            ..docker::Row::default()
+        };
+        let state = file::State {
+            public: true,
+            port: 8080,
+            https_port: 8443,
+            email: Some("a@example.com".to_owned()),
+            ..file::State::default()
+        };
+        // Public again: as it was, and what only Orcargo knows is made once.
+        let wanted = Install {
+            public: true,
+            ..Install::default()
+        };
+        let again = kind(&wanted, Some(&public), &state).unwrap();
+        assert_eq!((Some(again.port), again.https), (port(8080), port(8443)));
+        assert_eq!(again.email.as_deref(), Some("a@example.com"));
+        assert_eq!(again.question.map(|one| one.path.len()), Some(32));
+        // Back to this machine only: port 80, and no certificate of anything.
+        let local = kind(&Install::default(), Some(&public), &state).unwrap();
+        assert_eq!((Some(local.port), local.https), (port(PORT), None));
+        assert!(local.question.is_none() && local.email.is_none());
+        // And a local one that becomes public starts on 80 and 443.
+        let row = docker::Row {
+            port: port(7550),
+            ..docker::Row::default()
+        };
+        let new = kind(&wanted, Some(&row), &file::State::default()).unwrap();
+        assert_eq!((Some(new.port), new.https), (port(PORT), port(HTTPS_PORT)));
+    }
 }

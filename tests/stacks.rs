@@ -171,6 +171,17 @@ fn a_stack_that_cannot_be_used_is_shown_and_not_dropped() {
 }
 
 #[test]
+fn a_settings_file_that_is_not_valid_is_explained_once() {
+    let machine = Machine::new("invalid");
+    let folder = machine.stack("shop", "shop");
+    std::fs::write(folder.join("orcargo.yaml"), "version: 1\nproject: shop\n").unwrap();
+    let (code, text) = machine.run(&["stacks", "add", "shop"]);
+    assert_ne!(code, 0);
+    assert!(text.contains("is not valid"), "{text}");
+    assert_eq!(text.matches("--> ").count(), 1, "{text}");
+}
+
+#[test]
 fn a_settings_file_that_others_can_write_is_not_added() {
     let machine = Machine::new("trust");
     let folder = machine.stack("shop", "shop");

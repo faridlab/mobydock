@@ -20,8 +20,12 @@ struct Server {
     state: Cell<&'static str>,
     restarts: Cell<u64>,
     backup_age: Cell<u64>,
+    /// What `df` says.
+    disk: Cell<&'static str>,
     backup_questions: Cell<u32>,
     certificate: Cell<&'static str>,
+    /// The state of the gateway's container; empty when there is none.
+    gateway: Cell<&'static str>,
     updating: Cell<bool>,
     disk_full: Cell<bool>,
     online: Cell<bool>,
@@ -40,8 +44,10 @@ impl Server {
             state: Cell::new("running"),
             restarts: Cell::new(0),
             backup_age: Cell::new(3_600),
+            disk: Cell::new("head\n/dev/a 100 41 59 41% /\n"),
             backup_questions: Cell::new(0),
             certificate: Cell::new("Jan  1 00:00:00 2030 GMT"),
+            gateway: Cell::new(""),
             updating: Cell::new(false),
             disk_full: Cell::new(false),
             online: Cell::new(true),
@@ -84,6 +90,30 @@ impl Machine for Server {
             good(r#"{"ServerVersion":"27","MemTotal":1,"DockerRootDir":"/"}"#)
         } else if line.contains("config --format") {
             good(r#"{"services":{"app":{}}}"#)
+        } else if line.contains("{{json .Names}}") {
+            let state = self.gateway.get();
+            let fields = [
+                "orcargo-gateway",
+                "g1",
+                state,
+                "orcargo-gateway",
+                "",
+                "",
+                "",
+                "",
+                "/srv/data",
+                "443",
+                "caddy",
+                "10.213.217.2",
+                "",
+                "443",
+            ];
+            let row: Vec<String> = fields.iter().map(|one| format!("\"{one}\"")).collect();
+            good(if state.is_empty() {
+                String::new()
+            } else {
+                row.join("\t")
+            })
         } else if line.contains("ps -a") {
             good(format!(
                 r#"{{"Name":"shop-app-1","Service":"app","Image":"shop:1.0","State":"{}","Status":"since a moment"}}"#,
@@ -92,7 +122,7 @@ impl Machine for Server {
         } else if line.contains("docker inspect") {
             good(format!("{} /shop-app-1\n", self.restarts.get()))
         } else if line.contains("df -Pk") {
-            good("head\n/dev/a 100 41 59 41% /\n")
+            good(self.disk.get())
         } else if line.contains("last-backup") {
             self.backup_questions.set(self.backup_questions.get() + 1);
             good((self.clock.get() - self.backup_age.get()).to_string())
@@ -117,6 +147,7 @@ impl Machine for Server {
         _: Duration,
     ) -> Result<Output, RunError> {
         assert_eq!(program, "curl");
+        assert_eq!(args.first(), Some(&"--disable"));
         assert!(!args.join(" ").contains("bot-secret"), "{args:?}");
         assert!(input.contains(&format!("https://api.telegram.org/bot{TOKEN}/sendMessage")));
         assert!(input.contains("chat_id=-42"), "{input}");
@@ -267,6 +298,36 @@ fn an_old_backup_is_told_once_and_once_more_when_there_is_a_new_one() {
 }
 
 #[test]
+fn a_disk_that_cannot_be_looked_at_is_no_good_news() {
+    let (server, stack) = (Server::new(), stack());
+    server.disk.set("head\n/dev/a 100 97 3 97% /\n");
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    let told = server.look(&mut watcher, 10);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("🔴 disk"), "{told:?}");
+    // Nobody knows how full it is now: the problem is neither over nor new.
+    server.disk.set("");
+    server.stays_silent(&mut watcher, 60);
+    server.disk.set("head\n/dev/a 100 41 59 41% /\n");
+    let told = server.look(&mut watcher, 60);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("🟢 disk: over after"), "{told:?}");
+}
+
+#[test]
+fn a_problem_ends_when_its_setting_is_taken_away() {
+    let (server, mut stack) = (Server::new(), stack());
+    server.backup_age.set(27 * 3_600);
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    assert_eq!(server.look(&mut watcher, 10).len(), 1);
+    stack.settings.backup = None;
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    let told = server.look(&mut watcher, 10);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("🟢 backup: over after"), "{told:?}");
+}
+
+#[test]
 fn a_good_backup_is_not_asked_for_every_minute() {
     let (server, stack) = (Server::new(), stack());
     let mut watcher = Watcher::new(&stack, &server).unwrap();
@@ -395,4 +456,121 @@ fn watching_needs_its_settings() {
     let other = stack_with("    watch: {telegram: {token_setting: NOPE, chat_setting: CHAT}}\n");
     let error = Watcher::new(&other, &server).err().unwrap().to_string();
     assert!(error.contains("`NOPE`"), "{error}");
+}
+
+#[test]
+fn a_certificate_that_cannot_be_looked_at_is_no_good_news() {
+    let (server, stack) = (Server::new(), stack());
+    server.certificate.set("Jan 20 08:00:00 2027 GMT");
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    assert_eq!(server.look(&mut watcher, 10).len(), 1);
+    // Nothing answers, so no end date is read: the problem is neither over nor new.
+    server.certificate.set("");
+    server.stays_silent(&mut watcher, 60);
+    server.certificate.set("Jan  1 00:00:00 2030 GMT");
+    let told = server.look(&mut watcher, 60);
+    assert!(
+        told[0].contains("\u{1f7e2} certificate: over after"),
+        "{told:?}"
+    );
+}
+
+const GATEWAY: &str = "/srv/data/gateway.json";
+
+/// The file of a public gateway that serves one name of the stack, given to Caddy this long ago.
+fn a_public_name(server: &Server, ago: u64) {
+    let file = format!(
+        r#"{{"installed":true,"port":80,"public":true,"https_port":443,"names":[{{"name":"shop.example.com",
+        "stack":"shop","environment":"production","folder":"/srv/shop","certificate":true,"given":{}}}]}}"#,
+        START - ago
+    );
+    server.files.borrow_mut().insert(GATEWAY.into(), file);
+}
+
+#[test]
+fn a_file_of_the_gateway_that_breaks_ends_no_problem() {
+    let (server, stack) = (Server::new(), stack());
+    a_public_name(&server, 0);
+    server.gateway.set("exited");
+    let mut watcher = Watcher::new(&stack, &server)
+        .unwrap()
+        .names_in("/srv/data".into());
+    // Everything else is good, so the slow answers are kept from before the file breaks.
+    let told = server.look(&mut watcher, 5);
+    assert!(told[0].contains("gateway of names"), "{told:?}");
+    server
+        .files
+        .borrow_mut()
+        .insert(GATEWAY.into(), "{".to_owned());
+    server.stays_silent(&mut watcher, 60);
+}
+
+#[test]
+fn a_certificate_problem_stays_while_the_file_of_the_gateway_is_broken() {
+    let (server, stack) = (Server::new(), stack());
+    a_public_name(&server, 0);
+    server.gateway.set("running");
+    server.certificate.set("Jan 20 08:00:00 2027 GMT");
+    let mut watcher = Watcher::new(&stack, &server)
+        .unwrap()
+        .names_in("/srv/data".into());
+    let told = server.look(&mut watcher, 5);
+    assert!(told[0].contains("certificate shop.example.com"), "{told:?}");
+    server
+        .files
+        .borrow_mut()
+        .insert(GATEWAY.into(), "{".to_owned());
+    server.stays_silent(&mut watcher, 60);
+}
+
+#[test]
+fn a_certificate_problem_ends_when_the_settings_no_longer_name_an_address() {
+    let mut stack = stack();
+    stack.settings.health.certificate = Some(config::CertificateConfig {
+        address_setting: "APP_URL".to_owned(),
+    });
+    let server = Server::new();
+    let env = |address: &str| {
+        let text = format!("BOT={TOKEN}\nCHAT=-42\n{address}");
+        server
+            .files
+            .borrow_mut()
+            .insert("/srv/shop/.env".into(), text);
+    };
+    env("APP_URL=https://shop.example.com\n");
+    server.certificate.set("Jan 20 08:00:00 2027 GMT");
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    assert_eq!(server.look(&mut watcher, 5).len(), 1);
+    for gone in ["APP_URL=\n", "", "APP_URL=http://shop.example.com\n"] {
+        env("APP_URL=https://shop.example.com\n");
+        server.look(&mut watcher, 20);
+        env(gone);
+        let told = server.look(&mut watcher, 20);
+        assert!(
+            told[0].contains("certificate: over after"),
+            "{gone}: {told:?}"
+        );
+    }
+}
+
+#[test]
+fn a_name_that_has_no_certificate_after_a_day_is_told() {
+    let (server, stack) = (Server::new(), stack());
+    server.gateway.set("running");
+    server.certificate.set("");
+    // Asked for a moment ago: that is no problem yet.
+    a_public_name(&server, 0);
+    let mut watcher = Watcher::new(&stack, &server)
+        .unwrap()
+        .names_in("/srv/data".into());
+    server.stays_silent(&mut watcher, 30);
+    a_public_name(&server, 90_000);
+    let mut watcher = Watcher::new(&stack, &server)
+        .unwrap()
+        .names_in("/srv/data".into());
+    let told = server.look(&mut watcher, 30);
+    assert!(
+        told[0].contains("certificate shop.example.com: no certificate"),
+        "{told:?}"
+    );
 }

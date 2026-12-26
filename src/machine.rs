@@ -2,7 +2,7 @@
 
 use std::fs::OpenOptions;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -139,6 +139,21 @@ pub trait Machine {
 
     /// Seconds since 1970.
     fn now(&self) -> u64;
+
+    /// Every address this machine's resolver gives for a name, `A` and `AAAA`. It has no time limit
+    /// of its own, so it is asked on a thread that nothing waits for without end.
+    ///
+    /// # Errors
+    /// Why the name has no answer, or that this machine cannot be asked.
+    fn resolve(&self, _name: &str) -> Result<Vec<IpAddr>, String> {
+        Err("cannot ask DNS".to_owned())
+    }
+
+    /// The address this machine would send from to reach `to`. It is `to` itself when that is an
+    /// address of this machine. Nothing is sent.
+    fn source_address(&self, _to: IpAddr) -> Option<IpAddr> {
+        None
+    }
 }
 
 /// A file that is held until this is dropped.
@@ -507,6 +522,44 @@ impl Machine for Local {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_secs())
     }
+
+    fn resolve(&self, name: &str) -> Result<Vec<IpAddr>, String> {
+        // The dot at the end keeps the search list of the machine out of it.
+        let asked = format!("{name}.");
+        let found = match (asked.as_str(), 0).to_socket_addrs() {
+            Ok(found) => found,
+            Err(error) if no_such_name(&error.to_string()) => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut all: Vec<IpAddr> = found.map(|address| address.ip()).collect();
+        all.sort_unstable();
+        all.dedup();
+        Ok(all)
+    }
+
+    fn source_address(&self, to: IpAddr) -> Option<IpAddr> {
+        // Connecting a datagram socket only chooses a route; no packet leaves.
+        let from: IpAddr = match to {
+            IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+            IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+        };
+        let socket = UdpSocket::bind((from, 0)).ok()?;
+        socket.connect((to, 9)).ok()?;
+        socket.local_addr().ok().map(|address| address.ip())
+    }
+}
+
+/// Whether a resolver said that there is no address for the name, which is no failure of its own. The system
+/// gives only its sentence for this: these are those of macOS, glibc and musl.
+fn no_such_name(message: &str) -> bool {
+    [
+        "nodename nor servname provided",
+        "Name or service not known",
+        "No address associated with",
+        "Name does not resolve",
+    ]
+    .iter()
+    .any(|one| message.contains(one))
 }
 
 /// A program that is stopped when this is dropped.
@@ -580,6 +633,17 @@ mod tests {
 
     fn sh(script: &str, limit: Duration) -> Result<Output, RunError> {
         Local::new(std::env::temp_dir()).run("sh", &["-c", script], limit)
+    }
+
+    #[test]
+    fn a_name_without_an_address_is_told_apart_from_a_resolver_that_fails() {
+        let said =
+            |text: &str| no_such_name(&format!("failed to lookup address information: {text}"));
+        assert!(said("nodename nor servname provided, or not known"));
+        assert!(said("Name or service not known"));
+        assert!(said("No address associated with hostname"));
+        assert!(!said("Temporary failure in name resolution"));
+        assert!(!said("Non-recoverable failure in name resolution"));
     }
 
     #[test]

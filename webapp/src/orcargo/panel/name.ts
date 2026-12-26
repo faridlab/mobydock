@@ -9,12 +9,23 @@ export type Wrong =
   | "characters"
   | "localhost"
   | "kept"
-  | "public";
+  | "single";
 
 const KEPT = "orcargo.localhost";
 
 /** A name as it is kept: small letters, without a dot at its end. */
 export const readName = (written: string) => written.replace(/\.$/, "").toLowerCase();
+
+/** Whether the name is for this machine only; every other one is public. */
+export const isLocal = (written: string) => readName(written).endsWith(".localhost");
+
+/** Why a gateway of this kind does not serve a name; nothing when it does. */
+export function unserved(written: string, isPublic: boolean): string | null {
+  if (isLocal(written) !== isPublic) return null;
+  return isPublic
+    ? "A public gateway serves no .localhost names. Use a public one, such as shop.example.com."
+    : "This gateway is for this machine only, so the name has to end in .localhost. A public name needs orcargo gateway install --public, in a terminal.";
+}
 
 export function wrongName(written: string): Wrong | null {
   const text = readName(written);
@@ -31,7 +42,7 @@ export function wrongName(written: string): Wrong | null {
   }
   if (text === "localhost") return "localhost";
   if (text === KEPT) return "kept";
-  return text.endsWith(".localhost") ? null : "public";
+  return parts.length > 1 ? null : "single";
 }
 
 export const WRONG: Record<Wrong, string> = {
@@ -42,5 +53,5 @@ export const WRONG: Record<Wrong, string> = {
     "Between dots: the letters a to z, digits and -, 1 to 63 of them, not starting or ending with -.",
   localhost: "localhost itself cannot be an address; choose one such as shop.localhost.",
   kept: `${KEPT} is kept for Orcargo itself.`,
-  public: "The name has to end in .localhost: public names come later.",
+  single: "A name has a dot, such as shop.localhost or shop.example.com.",
 };

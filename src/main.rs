@@ -349,6 +349,9 @@ fn deploy(
 fn watch(place: &Place, once: bool, test: bool) -> anyhow::Result<ExitCode> {
     let (stack, machine) = open(place)?;
     let mut watcher = Watcher::new(&stack, &machine)?;
+    if let Ok(data) = store::data_folder_here() {
+        watcher = watcher.names_in(data);
+    }
     if test {
         watcher.test()?;
         print("Sent. Look in the chat.\n")?;
@@ -816,7 +819,7 @@ fn carry_out(place: &Place, number: u64, order: &str, listed: bool) -> anyhow::R
         Ok(((stack, machine), order)) => job::work(&stack, &machine, number, &order, &file)?,
         Err(error) => {
             let now = Local::new(PathBuf::new()).now();
-            job::fail(&file, now, &format!("{error:#}"))?;
+            job::fail(&file, now, &said_once(&error))?;
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -922,7 +925,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Init { folder } => start(&folder),
         Command::Config { options, schema } => review_settings(&options, schema),
         Command::Check(options) => check_one(&options),
-        Command::Status(options) => look(&options, |stack, machine| status::run(stack, machine)),
+        Command::Status(options) => look(&options, |stack, machine| {
+            let data = store::data_folder_here().ok();
+            status::run_with_names(stack, machine, data.as_deref())
+        }),
         Command::History(options) => {
             let (stack, machine) = open(&options.place)?;
             let history = History::read(&stack, &machine)?;
@@ -987,9 +993,22 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
+/// An error and what caused it, on one line. Many messages end with their cause already, which is
+/// then not written again.
+fn said_once(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .map(ToString::to_string)
+        .fold(String::new(), |said, cause| match said.as_str() {
+            "" => cause,
+            _ if said.ends_with(&cause) => said,
+            _ => said + ": " + &cause,
+        })
+}
+
 fn main() -> ExitCode {
     run(Cli::parse()).unwrap_or_else(|error| {
-        eprintln!("orcargo: {error:#}");
+        eprintln!("orcargo: {}", said_once(&error));
         ExitCode::from(2)
     })
 }

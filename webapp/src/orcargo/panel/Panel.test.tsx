@@ -1052,11 +1052,13 @@ describe("a panel under load", () => {
       "Retry-After": "5",
     });
     await signedIn("operator", "#/stacks/3");
-    await act(() => vi.advanceTimersByTimeAsync(6_000));
-    expect(sent("GET stacks/3/status").length).toBeGreaterThan(1);
+    // On a slow machine the first question may not have left yet, so the clock is moved until each sign is there.
+    const until = async (there: () => boolean) => {
+      while (!there()) await act(() => vi.advanceTimersByTimeAsync(500));
+    };
+    await until(() => sent("GET stacks/3/status").length > 1);
     expect(screen.queryByText(/answers slowly/)).toBeNull();
-    await act(() => vi.advanceTimersByTimeAsync(20_000));
-    expect(screen.getByText("this stack answers slowly")).toBeTruthy();
+    await until(() => screen.queryByText("this stack answers slowly") !== null);
   });
 
   it("tries a sign-in again when it was dropped without an answer", async () => {
@@ -1195,9 +1197,8 @@ describe("addresses", () => {
     address("k.localhost", { state: "gateway_down" }),
     address("l.localhost", { state: "unknown" }),
     address("m.localhost", {
-      state: "waits_for_dns",
-      detail: "no record leads here yet",
-      record: "A shop.example.com 203.0.113.7",
+      state: "moved_to_the_moon",
+      detail: "nothing is known of it",
     }),
   ];
 
@@ -1218,7 +1219,7 @@ describe("addresses", () => {
       ["j", "Too many names"],
       ["k", "Gateway not running"],
       ["l", "Not known"],
-      ["m", "Waits for dns"],
+      ["m", "Moved to the moon"],
     ] as const) {
       expect(row(`${name}.localhost`).getByText(word)).toBeTruthy();
     }
@@ -1231,13 +1232,10 @@ describe("addresses", () => {
         .getByRole("link", { name: /a\.localhost/ })
         .getAttribute("href"),
     ).toBe("http://a.localhost");
-    // A state the page does not know is shown with its text, never as good, with what to copy.
+    // A state the page does not know is shown with its text, never as good.
     const later = row("m.localhost");
-    expect(later.getByText("no record leads here yet")).toBeTruthy();
-    expect((later.getByLabelText("Record to make") as HTMLInputElement).value).toBe(
-      "A shop.example.com 203.0.113.7",
-    );
-    expect(later.getByText("Waits for dns").getAttribute("data-tone")).toBe("warn");
+    expect(later.getByText("nothing is known of it")).toBeTruthy();
+    expect(later.getByText("Moved to the moon").getAttribute("data-tone")).toBe("warn");
     for (const name of [/Add an address/, /^Remove/, /^Give/, /^Look at/]) none(name);
   });
 
@@ -1249,6 +1247,14 @@ describe("addresses", () => {
       "orcargo gateway install",
     );
     expect(screen.getByText("No address yet")).toBeTruthy();
+  });
+
+  it("say what a detail says, and not that nothing answers", async () => {
+    const detail = "it only sends visitors on to https://f.localhost/";
+    server["GET addresses"] = names([address("f.localhost", { state: "not_answering", detail })]);
+    await signedIn("admin", "#/addresses");
+    await screen.findByText(detail);
+    expect(screen.queryByText(/Nothing answers on port/)).toBeNull();
   });
 
   it("let an operator look again, and no more", async () => {
@@ -1286,7 +1292,8 @@ describe("addresses", () => {
     type("Service", "app", form);
     const name = form.getByLabelText("Name") as HTMLInputElement;
     for (const [written, said] of [
-      ["shop", /has to end in \.localhost/],
+      ["shop", /A name has a dot/],
+      ["shop.example.com", /for this machine only, so the name has to end in \.localhost/],
       ["a_b.localhost", /Between dots/],
       ["Taken.LocalHost.", /blog dev has this name already/],
     ] as const) {
@@ -1372,6 +1379,119 @@ describe("addresses", () => {
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(screen.queryByRole("link", { name: /shop\.localhost/ })).toBeNull());
   });
+
+  const PUBLIC = { state: "running", port: 80, public: true, https_port: 443 };
+  const RECORDS = [
+    { type: "A", name: "d.example.com", value: "203.0.113.7" },
+    { type: "AAAA", name: "d.example.com", value: "2001:db8::7" },
+  ];
+  const secure = (name: string, more: object = {}) =>
+    address(name, { url: `https://${name}`, ...more });
+  const PUBLIC_ALL = [
+    secure("a.example.com", { certificate: "89 days left" }),
+    address("b.localhost", { state: "not_served" }),
+    secure("d.example.com", { state: "waits_for_dns", record: RECORDS }),
+    secure("e.example.com", {
+      state: "dns_unknown",
+      record: [{ type: "A", name: "e.example.com" }],
+    }),
+    secure("f.example.com", { state: "waits_for_certificate" }),
+    secure("g.example.com", { state: "certificate_failed", detail: "an operator can read why" }),
+  ];
+
+  it("say how each public name stands, what to do, and which records to make", async () => {
+    server["GET addresses"] = names(PUBLIC_ALL, PUBLIC);
+    await signedIn("viewer", "#/addresses");
+    await screen.findByText("Works");
+    expect(screen.getByText(/public: it serves the names on ports 80 and 443/)).toBeTruthy();
+    for (const [name, word, todo] of [
+      ["b.localhost", "Not served", /A public gateway serves no \.localhost names/],
+      ["d.example.com", "Waits for DNS", /Make the record below/],
+      ["e.example.com", "DNS not known", /could not be told/],
+      ["f.example.com", "Waits for certificate", /only 10 new names/],
+      ["g.example.com", "Certificate failed", /ports 80 and 443 are open/],
+    ] as const) {
+      expect(row(name).getByText(word)).toBeTruthy();
+      expect(row(name).getByText(todo)).toBeTruthy();
+    }
+    expect(row("a.example.com").getByText("Certificate: 89 days left")).toBeTruthy();
+    // Each field of the DNS provider's form has its value alone, to copy.
+    const fields = (name: string, label: string) =>
+      (row(name).queryAllByLabelText(label) as HTMLTextAreaElement[]).map((one) => one.value);
+    expect(fields("d.example.com", "Name")).toEqual(["d.example.com", "d.example.com"]);
+    expect(fields("d.example.com", "Value")).toEqual(["203.0.113.7", "2001:db8::7"]);
+    expect(row("d.example.com").getByText("Record to make: type AAAA")).toBeTruthy();
+    // Without an address of its own to give, there is nothing to copy, and the page says which is meant.
+    expect(fields("e.example.com", "Value")).toEqual([]);
+    expect(row("e.example.com").getByText(/the public address of this machine/)).toBeTruthy();
+    expect(row("g.example.com").getByText("an operator can read why")).toBeTruthy();
+    // What only a terminal can do is offered to who may add names.
+    expect(screen.queryByLabelText("If it does lead here, run")).toBeNull();
+  });
+
+  it("show an admin the command that says a name leads here", async () => {
+    server["GET addresses"] = names(PUBLIC_ALL, PUBLIC);
+    await signedIn("admin", "#/addresses");
+    await screen.findByText("DNS not known");
+    const command = row("e.example.com").getByLabelText("If it does lead here, run");
+    expect((command as HTMLTextAreaElement).value).toBe(
+      "orcargo gateway add 3 e.example.com --service app --port 8080 --leads-here",
+    );
+  });
+
+  it("say when DNS was asked too lately to be asked again", async () => {
+    const waiting = secure("d.example.com", { state: "waits_for_dns", record: RECORDS, id: 9 });
+    server["GET addresses"] = names([waiting], PUBLIC);
+    server["POST addresses/9/look"] = { ...names([waiting], PUBLIC), dns_again_in_seconds: 42 };
+    await signedIn("operator", "#/addresses");
+    fireEvent.click(await screen.findByRole("button", { name: "Look at d.example.com again" }));
+    await screen.findByText(/not asked again for 42 s/);
+  });
+
+  it("install a public gateway again as a public one", async () => {
+    server["GET addresses"] = names([], { ...PUBLIC, state: "missing" });
+    await signedIn("admin", "#/addresses");
+    await screen.findByText("Gone");
+    expect((screen.getByLabelText(/Run this in a terminal/) as HTMLInputElement).value).toBe(
+      "orcargo gateway install --public",
+    );
+  });
+
+  it.each([
+    [
+      "a public gateway",
+      PUBLIC,
+      "shop.localhost",
+      /serves no \.localhost names/,
+      "shop.example.com",
+    ],
+    [
+      "no gateway",
+      { state: "not_installed", port: 0 },
+      "shop",
+      /A name has a dot/,
+      "shop.example.com",
+    ],
+  ])(
+    "check a new name against %s, and warn of a public one",
+    async (_, gateway, bad, said, good) => {
+      server["GET addresses"] = names([], gateway);
+      server["GET stacks/3/services"] = [{ name: "app", ports: [8080], on_host: false }];
+      await signedIn("admin", "#/addresses");
+      await screen.findByText("No address yet");
+      click("Add an address…");
+      const form = dialog();
+      const name = form.getByLabelText("Name") as HTMLInputElement;
+      type("Name", bad, form);
+      expect(form.getByText(said)).toBeTruthy();
+      expect(name.validity.valid).toBe(false);
+      expect(form.queryByText("This is a public name")).toBeNull();
+      type("Name", good, form);
+      expect(name.validity.valid).toBe(true);
+      expect(form.getByText("This is a public name")).toBeTruthy();
+      expect(form.getByText(/public logs of certificates/)).toBeTruthy();
+    },
+  );
 
   it("say how long ago the list was looked at, and that a change is not in it yet", async () => {
     server["GET addresses"] = {

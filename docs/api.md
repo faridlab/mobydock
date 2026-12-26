@@ -255,7 +255,8 @@ For admins and owners. `invited` never had a password; `shut_out` had one taken 
 
 ## Keys for programs
 
-A key starts with `orc_`. It is sent like a session, and reaches the stacks and the activity only.
+A key starts with `orc_`. It is sent like a session, and reaches the stacks, the activity, `GET addresses` and, as an
+operator, `POST addresses/<id>/look` only.
 
 ### `GET keys`
 
@@ -364,17 +365,25 @@ something was added, removed or given after it was looked at. While a look runs,
 this answers at once with the last list; before the first one it waits, and may answer `429`.
 
 `gateway.state` is `not_installed`, `running`, `stopped`, `missing`, `foreign` or
-`unknown`; `gateway` may also have `current` (whether it runs the Caddy of this program), `refused` and `detail`. The `state` of
-an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `too_many`, `no_service`, `not_reachable`,
-`waiting`, `refused`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `from` is `added` or
-`settings_file`; only an added one has an `id`. An address may also have `decoded` (the name with its `xn--` parts read),
-`taken_by` (a stack, as in `stack`) and `detail`. A viewer reads "an operator can read why" for `refused` and `detail`.
+`unknown`. `gateway.public` says whether it is open to everybody; a public one serves public names with certificates, and no
+`.localhost` name, and then has `https_port`. `gateway` may also have `current` (whether it runs the Caddy of this program),
+`refused` and `detail`.
+
+The `state` of an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `too_many`, `no_service`,
+`not_reachable`, `waiting`, `refused`, `not_served`, `waits_for_dns`, `dns_unknown`, `waits_for_certificate`,
+`certificate_failed`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `not_answering` is
+also an app that only sends visitors on to the https address they asked for; `detail` then says so. `from` is `added`
+or `settings_file`; only an added one has an `id`. An address may also have `decoded` (the name with its `xn--` parts read),
+`taken_by` (a stack, as in `stack`), `detail`, `record` (the DNS records to make, such as
+`[{"type": "A", "name": "shop.example.com", "value": "203.0.113.7"}]`; `value` is left out when the machine does not know its
+public address) and `certificate` (how long it still holds). A viewer reads "an operator can read
+why" for `refused` and `detail`, so also for why a certificate was refused.
 
 ```json answer
 {
   "format": 1,
   "seen_seconds_ago": 0,
-  "gateway": { "state": "not_installed", "port": 0 },
+  "gateway": { "state": "not_installed", "port": 0, "public": false },
   "addresses": [
     { "id": 1, "name": "shop.localhost", "url": "http://shop.localhost",
       "stack": { "number": 1, "name": "shop", "environment": "dev" },
@@ -387,7 +396,8 @@ an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `t
 ### `POST addresses`
 
 `stack` is the number of a stack of the list; `port` is the one inside the container. An important act. `409` says why a name
-cannot be had: taken, added already, no such service.
+cannot be had: taken, added already, no such service. A name that the gateway of this kind does not serve is kept, and its
+state says `not_served`. That a public name leads here can be told in the terminal only, with `--leads-here`.
 
 ```json request
 { "stack": 1, "name": "shop.localhost", "service": "web", "port": 8080 }
@@ -399,13 +409,14 @@ cannot be had: taken, added already, no such service.
 
 ### `POST addresses/<id>/look`
 
-Looks again now, for an added address; the answer is that of `GET addresses`.
+Looks again now, for an added address; the answer is that of `GET addresses`. DNS is asked about a public name once a minute
+at most, however often somebody looks: when it was asked too lately, the answer also has `dns_again_in_seconds`.
 
 ```json answer
 {
   "format": 1,
   "seen_seconds_ago": 0,
-  "gateway": { "state": "not_installed", "port": 0 },
+  "gateway": { "state": "not_installed", "port": 0, "public": false },
   "addresses": [
     { "id": 1, "name": "shop.localhost", "url": "http://shop.localhost",
       "stack": { "number": 1, "name": "shop", "environment": "dev" },

@@ -463,11 +463,7 @@ fn an_address_is_added_looked_at_and_removed_and_written_down_with_who_did_it() 
     for (body, status, part) in [
         (new("shop.localhost", "web"), 409, "added already"),
         (new("other.localhost", "db"), 409, "has no service `db`"),
-        (
-            new("shop.example.com", "web"),
-            400,
-            "public names come later",
-        ),
+        (new("shop", "web"), 400, "has no dot"),
         (
             json!({ "stack": stack }),
             400,

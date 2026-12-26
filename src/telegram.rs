@@ -99,6 +99,7 @@ impl Chat {
             quoted(&format!("text={text}")),
         );
         let args = [
+            "--disable",
             "--silent",
             "--show-error",
             "--max-time",

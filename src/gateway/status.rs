@@ -1,21 +1,26 @@
 //! `orcargo gateway status`: the gateway, and each address. It changes nothing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
 
+use super::leads::{Leads, Record};
+use super::name::Name;
 use super::plan::{self, Address, Plan, Standing};
 use super::{
-    caddy, config, docker, file, gather, looked_at, url, way, GatewayError, Gathered, Projects,
+    caddy, commands, config, docker, file, gather, given, looked_at, unserved, url, way,
+    GatewayError, Gathered, Projects, HOUR, NEW_IN_AN_HOUR,
 };
 use crate::machine::Machine;
 use crate::probe::message_of;
+use crate::report::Outcome;
 use crate::settings::Settings;
-use crate::store::{Number, Store};
+use crate::store::{Certificate, Number, Store};
 use crate::text::ProgramText;
 
 const PROBE: Duration = Duration::from_secs(10);
@@ -70,6 +75,16 @@ pub enum AddressState {
     Waiting,
     /// The gateway refused the configuration that has it.
     Refused,
+    /// A gateway of this kind does not serve such a name.
+    NotServed,
+    /// The name does not lead here yet.
+    WaitsForDns,
+    /// Whether the name leads here could not be told.
+    DnsUnknown,
+    /// The name leads here and has no certificate yet.
+    WaitsForCertificate,
+    /// The certificate authority did not give a certificate.
+    CertificateFailed,
     /// The gateway does not run.
     GatewayDown,
     /// It could not be looked at.
@@ -81,7 +96,13 @@ impl AddressState {
     fn broken(self) -> bool {
         !matches!(
             self,
-            Self::Works | Self::Stopped | Self::Waiting | Self::Unknown
+            Self::Works
+                | Self::Stopped
+                | Self::Waiting
+                | Self::WaitsForDns
+                | Self::DnsUnknown
+                | Self::WaitsForCertificate
+                | Self::Unknown
         )
     }
 
@@ -97,6 +118,11 @@ impl AddressState {
             Self::NotReachable => "out of reach",
             Self::Waiting => "waits to be applied",
             Self::Refused => "refused",
+            Self::NotServed => "not served",
+            Self::WaitsForDns => "waits for DNS",
+            Self::DnsUnknown => "not known whether it leads here",
+            Self::WaitsForCertificate => "waits for a certificate",
+            Self::CertificateFailed => "certificate failed",
             Self::GatewayDown => "gateway not running",
             Self::Unknown => "not known",
         }
@@ -110,6 +136,11 @@ pub struct Gateway {
     pub state: GatewayState,
     /// Its port on this machine; 0 before there was one.
     pub port: u16,
+    /// Whether it is open to everybody.
+    pub public: bool,
+    /// Its port for https, when it is public.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub https_port: Option<u16>,
     /// Whether it runs the Caddy this program would make it with.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<bool>,
@@ -161,6 +192,12 @@ pub struct View {
     /// Why, when the state does not say all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<ProgramText>,
+    /// The DNS records to make, for a public name that does not lead here.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub record: Vec<Record>,
+    /// How long its certificate still holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
 }
 
 /// The answer of `gateway status`.
@@ -184,11 +221,22 @@ fn named(stack: &plan::StackRef) -> StackName {
     }
 }
 
-/// Asks the address through the gateway, as a visitor would.
-fn visit(host: &dyn Machine, name: &str, port: u16) -> (AddressState, Option<String>) {
+/// Asks the address through the gateway, as a visitor would. `https` is the port for a public
+/// name.
+fn visit(
+    host: &dyn Machine,
+    name: &str,
+    port: u16,
+    https: Option<u16>,
+) -> (AddressState, Option<String>) {
     let header = format!("Host: {name}");
-    let address = format!("http://127.0.0.1:{port}/");
-    let args = [
+    let address = https.map_or_else(
+        || format!("http://127.0.0.1:{port}/"),
+        |port| format!("https://{name}:{port}/"),
+    );
+    let resolve = https.map(|port| format!("{name}:{port}:127.0.0.1"));
+    let mut args = vec![
+        "--disable",
         "--silent",
         "--show-error",
         "--max-time",
@@ -199,30 +247,115 @@ fn visit(host: &dyn Machine, name: &str, port: u16) -> (AddressState, Option<Str
         "/dev/null",
         "--dump-header",
         "-",
-        "--header",
-        &header,
-        "--url",
-        &address,
     ];
+    match &resolve {
+        Some(resolve) => args.extend(["--resolve", resolve.as_str()]),
+        None => args.extend(["--header", header.as_str()]),
+    }
+    args.extend(["--url", &address]);
     match host.run("curl", &args, PROBE) {
         Ok(output) if output.success => {
             let own = output.stdout.lines().any(|line| {
                 line.split_once(':')
                     .is_some_and(|(header, _)| header.eq_ignore_ascii_case(caddy::OWN))
             });
-            let state = if own {
-                AddressState::NotAnswering
+            if own {
+                (AddressState::NotAnswering, None)
+            } else if sends_to_itself(&output.stdout, name, https) {
+                (
+                    AddressState::NotAnswering,
+                    Some(circle(name, https.is_some())),
+                )
             } else {
-                AddressState::Works
-            };
-            (state, None)
+                (AddressState::Works, None)
+            }
         }
-        Ok(output) => (
-            AddressState::Unknown,
-            Some(message_of(&Settings::default(), &output.stderr)),
-        ),
+        Ok(output) => {
+            // 35 is a handshake that failed, 60 a certificate that is not trusted.
+            let no_certificate = https.is_some()
+                && ["(35)", "(60)"]
+                    .iter()
+                    .any(|code| output.stderr.contains(code));
+            let state = if no_certificate {
+                AddressState::WaitsForCertificate
+            } else {
+                AddressState::Unknown
+            };
+            let why = message_of(&Settings::default(), &output.stderr);
+            (state, Some(why))
+        }
         Err(error) => (AddressState::Unknown, Some(error.to_string())),
     }
+}
+
+/// Whether an answer only sends the visitor to the https address of what was asked for, the front
+/// page of `name`: behind a gateway that ends https, such a visitor comes back for ever.
+fn sends_to_itself(headers: &str, name: &str, https: Option<u16>) -> bool {
+    let mut lines = headers.lines();
+    let status = lines.next().and_then(|line| line.split_whitespace().nth(1));
+    if !matches!(status, Some("301" | "302" | "303" | "307" | "308")) {
+        return false;
+    }
+    let Some(to) = lines.find_map(|line| {
+        let (header, value) = line.split_once(':')?;
+        header
+            .eq_ignore_ascii_case("location")
+            .then(|| value.trim())
+    }) else {
+        return false;
+    };
+    let Some((scheme, rest)) = to.split_once("://") else {
+        return false;
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, port.parse().ok()),
+        None => (authority, Some(443)),
+    };
+    scheme.eq_ignore_ascii_case("https")
+        && host
+            .strip_suffix('.')
+            .unwrap_or(host)
+            .eq_ignore_ascii_case(name)
+        && port.is_some_and(|port: u16| port == 443 || Some(port) == https)
+        && matches!(path, "" | "/")
+}
+
+/// What to say about [`sends_to_itself`].
+fn circle(name: &str, public: bool) -> String {
+    if public {
+        format!(
+            "it only sends visitors on to https://{name}/, the address they asked for, so a browser goes round in a \
+             circle. Let your proxy or app serve this site as `http://{name}`, or have it trust `X-Forwarded-Proto`"
+        )
+    } else {
+        format!(
+            "it only sends visitors on to https://{name}/, which leads nowhere: this gateway is for this machine \
+             only, without https. Let your proxy or app serve this site as `http://{name}`"
+        )
+    }
+}
+
+/// Why the certificate authority gave no certificate for a name, as Caddy last wrote it. Nothing
+/// when it gave one since.
+fn failure(log: &str, name: &str) -> Option<String> {
+    let lines = log.lines().rev();
+    let mut entries = lines.filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+    let last = entries.find(|entry| {
+        let text = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
+        let given = text("msg").is_some_and(|msg| {
+            msg == "certificate obtained successfully" || msg == "certificate renewed successfully"
+        });
+        // An order that a new configuration broke off is made again at once.
+        let failed = text("level") == Some("error")
+            && text("error").is_some_and(|error| !error.contains("context canceled"));
+        (given || failed)
+            && text("logger").is_some_and(|logger| logger.starts_with("tls."))
+            && text("identifier") == Some(name)
+    })?;
+    let error = last.get("error")?.as_str()?;
+    message_of(&Settings::default(), error).into()
 }
 
 /// What the gateway is doing with what the plan asks.
@@ -232,6 +365,13 @@ struct Now<'a> {
     /// Whether Caddy runs what the plan asks for; nothing when it does not say.
     applied: Option<bool>,
     state: &'a file::State,
+    /// The https port when the gateway is public.
+    https: Option<NonZeroU16>,
+    certificates: &'a BTreeMap<Name, Certificate>,
+    /// How many names were given a certificate in the last hour.
+    lately: usize,
+    /// What Caddy wrote lately.
+    log: String,
 }
 
 /// What became of asking one name, in the order in which the next look takes them up.
@@ -243,6 +383,17 @@ enum Came {
     NotReached,
     /// It was waited for in vain, so it goes behind those that wait for their turn.
     NoAnswer,
+}
+
+/// What is still to be asked about one address through the gateway.
+struct Visit<'a> {
+    name: &'a Name,
+    /// The port for https, for a public name.
+    https: Option<NonZeroU16>,
+    /// What became of asking how it stands; nothing when that is known already.
+    came: Option<Came>,
+    /// Whether to ask how long its certificate holds.
+    certificate: bool,
 }
 
 /// The order in which one look after another asks the names, so that those that do not answer cannot keep the others
@@ -259,12 +410,13 @@ impl Turns {
 }
 
 /// Asks each of these names through the gateway, a few at once and in this order, for `seconds` in all, and writes on it
-/// how it stands.
+/// how it stands. `log` is what Caddy wrote lately, which says why there is no certificate.
 fn visit_all(
     host: &(dyn Machine + Sync),
     port: u16,
     seconds: u64,
-    views: Vec<(&mut View, &mut Came)>,
+    log: &str,
+    views: Vec<(&mut View, &mut Visit<'_>)>,
 ) {
     let end = host.now().saturating_add(seconds);
     let at_once = AT_ONCE.min(views.len());
@@ -277,42 +429,115 @@ fn visit_all(
                     let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
                     queue.next().map(|next| (next, host.now() < end))
                 };
-                let Some(((view, came), in_time)) = next else {
+                let Some(((view, asked), in_time)) = next else {
                     break;
                 };
-                let (state, why) = if in_time {
-                    visit(host, &view.name, port)
-                } else {
-                    let why = format!(
-                        "it was not asked: the names before it took the {seconds} seconds that one list has"
-                    );
-                    (AddressState::Unknown, Some(why))
-                };
-                *came = match state {
-                    _ if !in_time => Came::NotReached,
-                    AddressState::Unknown => Came::NoAnswer,
-                    _ => Came::Answered,
-                };
-                view.state = state;
-                view.detail = why.map(ProgramText::from);
+                if asked.came.is_some() {
+                    let (state, why) = if in_time {
+                        visit_public(host, asked, port, log)
+                    } else {
+                        let why = format!(
+                            "it was not asked: the names before it took the {seconds} seconds that one list has"
+                        );
+                        (AddressState::Unknown, Some(why))
+                    };
+                    asked.came = Some(match state {
+                        _ if !in_time => Came::NotReached,
+                        AddressState::Unknown => Came::NoAnswer,
+                        _ => Came::Answered,
+                    });
+                    view.state = state;
+                    view.detail = why.map(ProgramText::from);
+                }
+                let https = asked.https.filter(|_| asked.certificate && in_time);
+                if let Some(https) = https {
+                    let finding = commands::certificate(host, asked.name, https.get());
+                    if finding.outcome != Outcome::Unknown {
+                        view.certificate = Some(finding.detail.into_string());
+                    }
+                }
             });
         }
     });
 }
 
-/// An address as the plan and the gateway have it, and whether its name must still be asked.
-fn view(plan: &Plan, one: &Address, now: &Now<'_>) -> (View, Option<Came>) {
+/// [`visit`], with what Caddy wrote about a certificate that it did not get.
+fn visit_public(
+    host: &dyn Machine,
+    asked: &Visit<'_>,
+    port: u16,
+    log: &str,
+) -> (AddressState, Option<String>) {
+    let name = asked.name.as_str();
+    let (state, why) = visit(host, name, port, asked.https.map(NonZeroU16::get));
+    if state == AddressState::WaitsForCertificate {
+        if let Some(failed) = failure(log, name) {
+            return (AddressState::CertificateFailed, Some(failed));
+        }
+    }
+    (state, why)
+}
+
+/// The state of one address, and what explains it.
+#[derive(Default)]
+struct Said {
+    detail: Option<String>,
+    record: Vec<Record>,
+}
+
+/// How a public name stands that was not given to Caddy yet.
+fn before_certificate(
+    leads: Option<Leads>,
+    told: bool,
+    now: &Now<'_>,
+    said: &mut Said,
+) -> AddressState {
+    let leads = if told { Some(Leads::Here) } else { leads };
+    match leads {
+        Some(Leads::Here) => {
+            said.detail = Some(if now.lately >= NEW_IN_AN_HOUR {
+                format!("{NEW_IN_AN_HOUR} new names were given a certificate in the last hour")
+            } else {
+                "`serve` asks for it, or `orcargo gateway apply`".to_owned()
+            });
+            AddressState::WaitsForCertificate
+        }
+        Some(Leads::NotYet { why, records }) => {
+            (said.detail, said.record) = (Some(why), records);
+            AddressState::WaitsForDns
+        }
+        Some(Leads::NotKnown { why, records }) => {
+            (said.detail, said.record) = (Some(why), records);
+            AddressState::DnsUnknown
+        }
+        None => {
+            said.detail = Some("DNS did not answer in time".to_owned());
+            AddressState::DnsUnknown
+        }
+    }
+}
+
+/// An address as the plan and the gateway have it, and what must still be asked through the gateway.
+fn view<'a, M: Machine + Send + 'static>(
+    projects: &Projects<M>,
+    plan: &Plan,
+    one: &'a Address,
+    now: &Now<'_>,
+) -> (View, Option<Visit<'a>>) {
+    let name = &one.claim.name;
     let held = plan
         .held
         .iter()
-        .find(|held| held.name == one.claim.name && held.stack == Some(one.stack.number));
+        .find(|held| held.name == *name && held.stack == Some(one.stack.number));
     let joined = || {
         let has = |network: &String| now.row.is_some_and(|row| row.networks.contains(network));
         held.is_some_and(|held| held.upstreams.iter().all(|up| has(&up.network)))
     };
+    let public = now.gateway == GatewayState::Running && now.https.is_some();
+    let given = given(now.certificates, name);
     let mut taken_by = None;
-    let mut detail = None;
-    let mut ask = None;
+    let mut said = Said::default();
+    let mut ask = false;
     let state = match &one.standing {
         Standing::Taken(by) => {
             taken_by = Some(named(by));
@@ -322,19 +547,28 @@ fn view(plan: &Plan, one: &Address, now: &Now<'_>) -> (View, Option<Came>) {
         Standing::TooMany => AddressState::TooMany,
         Standing::NoService => AddressState::NoService,
         Standing::NotReachable(why) => {
-            detail = Some(why.clone());
+            said.detail = Some(why.clone());
             AddressState::NotReachable
         }
         _ if now.gateway == GatewayState::Unknown => AddressState::Unknown,
         _ if now.gateway != GatewayState::Running => AddressState::GatewayDown,
+        _ if unserved(name, public).is_some() => {
+            said.detail = unserved(name, public).map(str::to_owned);
+            AddressState::NotServed
+        }
+        // A person wants to know the record also while the stack is stopped.
+        _ if !name.is_local() && !given => {
+            let told = now.certificates.get(name).is_some_and(|one| one.told);
+            before_certificate(projects.leads(name), told, now, &mut said)
+        }
         Standing::Unknown(why) => {
-            detail = Some(why.clone());
+            said.detail = Some(why.clone());
             AddressState::Unknown
         }
         Standing::Stopped => AddressState::Stopped,
         Standing::Running => match now.applied {
             Some(true) if joined() => {
-                ask = Some(Came::NotReached);
+                ask = true;
                 AddressState::Unknown
             }
             None => AddressState::Unknown,
@@ -342,11 +576,19 @@ fn view(plan: &Plan, one: &Address, now: &Now<'_>) -> (View, Option<Came>) {
             Some(_) => AddressState::Waiting,
         },
     };
+    let https = now.https.filter(|_| !name.is_local());
+    let certificate = public && https.is_some() && given;
+    let asked = (ask || certificate).then_some(Visit {
+        name,
+        https,
+        came: ask.then_some(Came::NotReached),
+        certificate,
+    });
     let view = View {
         id: one.claim.added,
-        name: one.claim.name.to_string(),
-        decoded: one.claim.name.decoded(),
-        url: url(&one.claim.name, now.state.port),
+        name: name.to_string(),
+        decoded: name.decoded(),
+        url: url(name, now.state.port, now.https.map_or(0, NonZeroU16::get)),
         stack: named(&one.stack),
         service: one.claim.service.clone(),
         port: one.claim.port.get(),
@@ -357,9 +599,77 @@ fn view(plan: &Plan, one: &Address, now: &Now<'_>) -> (View, Option<Came>) {
         },
         state,
         taken_by,
-        detail: detail.map(ProgramText::from),
+        detail: said.detail.map(ProgramText::from),
+        record: said.record,
+        certificate: None,
     };
-    (view, ask)
+    (view, asked)
+}
+
+/// How the gateway itself stands, by what Docker showed of it.
+fn state_of(data: &Path, installed: bool, unread: bool, row: Option<&docker::Row>) -> GatewayState {
+    match row {
+        _ if !installed => GatewayState::NotInstalled,
+        _ if unread => GatewayState::Unknown,
+        None => GatewayState::Missing,
+        Some(row) if Some(row.mark.as_str()) != docker::mark_of(data) => GatewayState::Foreign,
+        Some(row) if row.state == "running" => GatewayState::Running,
+        Some(_) => GatewayState::Stopped,
+    }
+}
+
+/// Asks through the gateway what is still to be asked, in turns, and gives the addresses.
+fn ask_through(
+    host: &(dyn Machine + Sync),
+    port: u16,
+    seconds: u64,
+    turns: &mut Turns,
+    log: &str,
+    mut views: Vec<(View, Option<Visit<'_>>)>,
+) -> Vec<View> {
+    let mut to_ask: Vec<_> = views
+        .iter_mut()
+        .filter_map(|(view, asked)| asked.as_mut().map(|asked| (view, asked)))
+        .collect();
+    // Those that only have a certificate to be asked about come last.
+    to_ask.sort_by_key(|(view, asked)| (asked.came.is_none(), turns.place(&view.name)));
+    visit_all(host, port, seconds, log, to_ask);
+    let mut next: Vec<_> = views
+        .iter()
+        .filter_map(|(view, asked)| {
+            let came = asked.as_ref()?.came?;
+            Some((came, turns.place(&view.name), &view.name))
+        })
+        .collect();
+    next.sort_unstable();
+    *turns = Turns(next.into_iter().map(|(_, _, name)| name.clone()).collect());
+    views.into_iter().map(|(view, _)| view).collect()
+}
+
+/// Looks up the public names that have no certificate yet. The answers are only read.
+fn look_up<M: Machine + Send + 'static>(
+    projects: &mut Projects<M>,
+    gathered: &Gathered,
+    plan: &Plan,
+    now: &Now<'_>,
+    wait: Duration,
+) {
+    let gateway = super::listens(now.row);
+    for held in &plan.held {
+        let name = &held.name;
+        let told = now.certificates.get(name).is_some_and(|one| one.told);
+        if name.is_local() || told || given(now.certificates, name) {
+            continue;
+        }
+        if let Some((_, stack)) = gathered
+            .used
+            .iter()
+            .find(|(number, _)| Some(*number) == held.stack)
+        {
+            projects.lead(name, stack, now.state.question.as_ref(), gateway);
+        }
+    }
+    projects.wait_for_names(wait);
 }
 
 /// The stacks whose Compose file asks for another network than there is while the gateway is in it.
@@ -394,6 +704,31 @@ fn in_the_way(host: &dyn Machine, gathered: &Gathered, row: &docker::Row) -> Vec
                 stack.name, stack.environment
             ));
         }
+    }
+    notes
+}
+
+/// What else to say about a gateway: what is in the way of a stack, what of Docker could not be
+/// read, and the networks a running gateway keeps out of.
+fn notes_of(
+    host: &dyn Machine,
+    gathered: &Gathered,
+    row: Option<&docker::Row>,
+    (rows, skipped): (&[docker::Row], usize),
+    plan: &Plan,
+) -> Vec<String> {
+    let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, gathered, row));
+    notes.extend(super::left_out(skipped));
+    if let Some(row) = row.filter(|row| row.state == "running") {
+        // Docker's words are left out: a note is read by everybody who signs in.
+        let (closed, _) = super::closed_to(host, row.https.is_some(), rows, plan, row);
+        notes.extend(closed.into_iter().map(|(network, why)| {
+            if row.networks.contains(&network) {
+                format!("{why}; the gateway stays in that network")
+            } else {
+                format!("the network {network} is not joined: {why}")
+            }
+        }));
     }
     notes
 }
@@ -455,19 +790,16 @@ fn look<M: Machine + Send + 'static>(
         }
     }
     let row = rows.iter().find(|row| row.name == docker::NAME);
-    let gateway = match row {
-        _ if !state.installed => GatewayState::NotInstalled,
-        _ if why.is_some() => GatewayState::Unknown,
-        None => GatewayState::Missing,
-        Some(row) if Some(row.mark.as_str()) != docker::mark_of(data) => GatewayState::Foreign,
-        Some(row) if row.state == "running" => GatewayState::Running,
-        Some(_) => GatewayState::Stopped,
-    };
+    let gateway = state_of(data, state.installed, why.is_some(), row);
     let plan = super::decided(&gathered, containers.as_deref(), skipped);
+    let https = match row {
+        Some(row) => row.https,
+        None => NonZeroU16::new(state.https_port).filter(|_| state.public),
+    };
     let wanted = row
         .and_then(|row| row.address)
         .filter(|_| gateway == GatewayState::Running)
-        .map(|address| config(address, &plan));
+        .map(|address| config(address, &plan, https, &gathered.certificates, &state));
     let applied = match wanted {
         Some(wanted) => match docker::running(host) {
             Ok(running) => Some(running == wanted),
@@ -478,38 +810,48 @@ fn look<M: Machine + Send + 'static>(
         },
         None => None,
     };
+    let public = gateway == GatewayState::Running && https.is_some();
+    let clock = host.now();
+    let lately = gathered
+        .certificates
+        .values()
+        .filter_map(|one| one.given)
+        .filter(|at| clock.saturating_sub(*at) < HOUR)
+        .count();
     let now = Now {
         gateway,
         row,
         applied,
         state: &state,
+        https,
+        certificates: &gathered.certificates,
+        lately,
+        // Without it a failure is only a wait; nothing else depends on it.
+        log: if public {
+            docker::log(host).unwrap_or_default()
+        } else {
+            String::new()
+        },
     };
-    let mut views: Vec<_> = plan
+    if public {
+        let wait = Duration::from_secs(seconds / 3);
+        look_up(projects, &gathered, &plan, &now, wait);
+    }
+    let views = plan
         .addresses
         .iter()
-        .map(|one| view(&plan, one, &now))
+        .map(|one| view(projects, &plan, one, &now))
         .collect();
-    let mut to_ask: Vec<_> = views
-        .iter_mut()
-        .filter_map(|(view, ask)| ask.as_mut().map(|came| (view, came)))
-        .collect();
-    to_ask.sort_by_key(|(view, _)| turns.place(&view.name));
-    visit_all(host, state.port, seconds, to_ask);
-    let mut next: Vec<_> = views
-        .iter()
-        .filter_map(|(view, came)| came.map(|came| (came, turns.place(&view.name), &view.name)))
-        .collect();
-    next.sort_unstable();
-    *turns = Turns(next.into_iter().map(|(_, _, name)| name.clone()).collect());
-    let addresses = views.into_iter().map(|(view, _)| view).collect();
-    let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
-    notes.extend(super::left_out(skipped));
+    let addresses = ask_through(host, state.port, seconds, turns, &now.log, views);
+    let notes = notes_of(host, &gathered, row, (&rows, skipped), &plan);
     let images: BTreeSet<&str> = row.iter().map(|row| row.image.as_str()).collect();
     Ok(Status {
         format: 1,
         gateway: Gateway {
             state: gateway,
             port: state.port,
+            public: https.is_some(),
+            https_port: https.map(NonZeroU16::get),
             current: row.map(|_| images.contains(docker::IMAGE)),
             refused: state
                 .refused
@@ -546,9 +888,12 @@ impl Status {
             GatewayState::NotInstalled => {
                 "There is no gateway. `orcargo gateway install` makes one.".to_owned()
             }
-            GatewayState::Running => {
-                format!("The gateway runs, on 127.0.0.1 and ::1, port {port}.")
-            }
+            GatewayState::Running => match self.gateway.https_port {
+                Some(https) => {
+                    format!("The gateway runs and is public, on ports {port} and {https}.")
+                }
+                None => format!("The gateway runs, on 127.0.0.1 and ::1, port {port}."),
+            },
             GatewayState::Stopped => {
                 "The gateway is there and does not run. `orcargo gateway install` makes it anew."
                     .to_owned()
@@ -567,7 +912,11 @@ impl Status {
             let _: std::fmt::Result = write!(text, "\n{why}");
         }
         if self.gateway.current == Some(false) {
-            text.push_str("\nA newer Caddy is ready: `orcargo gateway install` takes it.");
+            let public = if self.gateway.public { " --public" } else { "" };
+            let _: std::fmt::Result = write!(
+                text,
+                "\nA newer Caddy is ready: `orcargo gateway install{public}` takes it."
+            );
         }
         if let Some(why) = &self.gateway.refused {
             let _: std::fmt::Result = write!(
@@ -607,11 +956,64 @@ impl Status {
             if let Some(why) = &one.detail {
                 let _: std::fmt::Result = write!(text, ": {why}");
             }
+            if let Some(certificate) = &one.certificate {
+                let _: std::fmt::Result = write!(text, "; certificate {certificate}");
+            }
             text.push('\n');
+            for record in &one.record {
+                let _: std::fmt::Result = writeln!(text, "  {:wide$}  make: {record}", "");
+            }
         }
         for note in &self.notes {
             let _: std::fmt::Result = write!(text, "\n{note}\n");
         }
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_a_certificate_failed_is_the_last_error_about_that_name() {
+        let log = concat!(
+            r#"{"level":"error","logger":"tls.obtain","identifier":"shop.example.com","error":"old"}"#,
+            "\n",
+            r#"{"level":"error","logger":"tls.obtain","identifier":"shop.example.com","error":"HTTP 403 unauthorized"}"#,
+            "\n",
+            r#"{"level":"error","logger":"tls.obtain","identifier":"blog.example.com","error":"other"}"#,
+            "\n",
+            r#"{"level":"info","logger":"tls.obtain","identifier":"shop.example.com","error":"not one"}"#,
+            "\nnot json\n",
+        );
+        assert_eq!(
+            failure(log, "shop.example.com").as_deref(),
+            Some("HTTP 403 unauthorized")
+        );
+        assert_eq!(failure(log, "other.example.com"), None);
+    }
+
+    #[test]
+    fn a_failure_before_a_certificate_that_was_given_says_nothing() {
+        let log = concat!(
+            r#"{"level":"error","logger":"tls.obtain","identifier":"shop.example.com","error":"refused"}"#,
+            "\n",
+            r#"{"level":"info","logger":"tls.obtain","msg":"certificate obtained successfully","identifier":"shop.example.com"}"#,
+            "\n",
+        );
+        assert_eq!(failure(log, "shop.example.com"), None);
+        let renewal = r#"{"level":"error","logger":"tls.renew","identifier":"shop.example.com","error":"later"}"#;
+        assert_eq!(
+            failure(&format!("{log}{renewal}"), "shop.example.com").as_deref(),
+            Some("later")
+        );
+        // A new configuration that breaks off an order is no failure of the authority.
+        let broken_off = r#"{"level":"error","logger":"tls.obtain","identifier":"shop.example.com","error":"performing request: context canceled"}"#;
+        assert_eq!(failure(broken_off, "shop.example.com"), None);
+        assert_eq!(
+            failure(&format!("{renewal}\n{broken_off}"), "shop.example.com").as_deref(),
+            Some("later")
+        );
     }
 }

@@ -1,10 +1,12 @@
 //! `orcargo status`: how is the stack now? It changes nothing.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::compose::{self, Container};
 use crate::config::{BackupConfig, Stack};
+use crate::gateway;
 use crate::history::History;
 use crate::machine::Machine;
 use crate::probe::{self, message_of};
@@ -29,9 +31,17 @@ pub struct Seen {
 /// Looks at the services, the disk, the application, the last backup and the last update.
 #[must_use]
 pub fn run(stack: &Stack, machine: &dyn Machine) -> Report {
+    run_with_names(stack, machine, None)
+}
+
+/// The same, with the certificates of the addresses that the gateway of this data folder serves.
+#[must_use]
+pub fn run_with_names(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Report {
     let mut seen = quick(stack, machine);
     let settings = probe::settings(stack, machine).unwrap_or_default();
     seen.findings.extend(slow(stack, machine, &settings));
+    seen.findings
+        .extend(gateway::certificates(stack, machine, data));
     Report::new(
         "status",
         &stack.name,

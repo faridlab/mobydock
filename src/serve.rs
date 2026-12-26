@@ -187,7 +187,7 @@ fn supervise<M>(
                 }
             }
         }
-        keep(&mut watchers, &panel.sites());
+        keep(&mut watchers, &panel.sites(), data);
         if !matches!(stopped.recv_timeout(reread), Err(RecvTimeoutError::Timeout)) {
             break;
         }
@@ -209,7 +209,7 @@ fn read(data: &Path) -> Result<Vec<Listed>, StoreError> {
 }
 
 /// Ends the watchers of stacks that are gone or changed, and starts those that are missing.
-fn keep<M>(watchers: &mut Vec<Watching<M>>, sites: &[Arc<Site<M>>])
+fn keep<M>(watchers: &mut Vec<Watching<M>>, sites: &[Arc<Site<M>>], data: &Path)
 where
     M: Machine + Send + Sync + 'static,
 {
@@ -230,9 +230,10 @@ where
         }
         let (stop, stopped) = mpsc::channel();
         let theirs = site.clone();
+        let data = data.to_owned();
         let thread = std::thread::Builder::new()
             .name(format!("watch {}", site.number))
-            .spawn(move || watch_one(&theirs, &stopped));
+            .spawn(move || watch_one(&theirs, &stopped, &data));
         match thread {
             Ok(thread) => watchers.push(Watching {
                 site: site.clone(),
@@ -245,10 +246,10 @@ where
 }
 
 /// Watches a stack until told to stop. What goes wrong is tried again later.
-fn watch_one<M: Machine>(site: &Site<M>, stopped: &mpsc::Receiver<()>) {
+fn watch_one<M: Machine>(site: &Site<M>, stopped: &mpsc::Receiver<()>, data: &Path) {
     loop {
         // A panic ends this try only. The hook writes where it was.
-        let why = catch_unwind(AssertUnwindSafe(|| look_until(site, stopped)))
+        let why = catch_unwind(AssertUnwindSafe(|| look_until(site, stopped, data)))
             .unwrap_or_else(|_| Some("watching broke off".to_owned()));
         let Some(why) = why else { return };
         note(site, Some(&why));
@@ -259,11 +260,15 @@ fn watch_one<M: Machine>(site: &Site<M>, stopped: &mpsc::Receiver<()>) {
 }
 
 /// Looks again and again. Gives nothing when told to stop, else why it cannot watch.
-fn look_until<M: Machine>(site: &Site<M>, stopped: &mpsc::Receiver<()>) -> Option<String> {
+fn look_until<M: Machine>(
+    site: &Site<M>,
+    stopped: &mpsc::Receiver<()>,
+    data: &Path,
+) -> Option<String> {
     let ready = site.ready.as_ref().ok()?;
     let every = ready.stack.settings.watch.as_ref()?.every.0;
     let mut watcher = match Watcher::new(&ready.stack, &ready.machine) {
-        Ok(watcher) => watcher,
+        Ok(watcher) => watcher.names_in(data.to_owned()),
         Err(error) => return Some(error.to_string()),
     };
     let _lock = match lock::hold(

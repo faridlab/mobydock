@@ -47,6 +47,7 @@ of the bot or chat, needs `systemctl restart orcargo`. With another scheduler, s
 
 - **A problem counts when two looks in a row see it,** so an alert takes one to two minutes, and a bad moment is no alert.
 - **It is silent during `orcargo update` and `rollback`.** An update that ended badly is a problem of its own.
+- **What cannot be checked is no news:** a problem stays open until it is seen to be over, or its setting is taken away.
 - **When Telegram cannot be reached, messages wait** and arrive later with their time.
 - **A good backup or certificate is looked at again after 15 minutes,** not every minute.
 - **A server cannot report its own death.** Let something on another machine look at your address too.

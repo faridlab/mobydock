@@ -5,19 +5,33 @@ break something, and says so here.
 
 ## [Unreleased]
 
-Names for stacks, on your own machine.
+Names for stacks, on your own machine and on a server.
 
-**Before you upgrade:** once this version has opened the data folder, 0.5.0 cannot open its database any more.
+**Before you upgrade:** once this version has opened the data folder, 0.5.0 cannot open its database any more. Keep a copy:
+stop `serve` first (`systemctl stop orcargo.socket orcargo.service`, with `--user` for a service of your own; on a Mac
+`orcargo service remove`, and install it again after), then copy the whole [data folder](docs/guide/stacks.md#the-data-folder).
 
 - `orcargo gateway install` starts one Caddy container that serves names such as `http://shop.localhost`, taken from `routes` in
   `orcargo.yaml` or added with `orcargo gateway add`. No file of a stack changes and no port needs to be published.
   `gateway status`, `give`, `leave`, `apply` and `remove` go with it. See [names for stacks](docs/guide/addresses.md).
+- `orcargo gateway install --public` serves public names on ports 80 and 443 with certificates that Caddy gets and renews. A
+  certificate is asked for only once the name leads to the machine; `gateway status` shows the DNS record to make.
+  Docker opens the ports past a firewall such as `ufw`.
 - The panel has a screen **Addresses**: every name with its link and state, and the gateway. Admins and owners add, remove and
-  give names there; the page of a stack and the list of stacks show the links.
+  give names there; the page of a stack and the list of stacks show the links. For a public name it shows the DNS record to
+  make and how long the certificate holds.
+- `gateway status` does not call an address good when its app only sends visitors on to the same https address, which goes
+  round in a circle, and says what to change.
+- An `orcargo.yaml` that is not valid is explained once, not twice.
 - `orcargo serve` keeps the names right: it hears from Docker when a container is made again.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
 - With a gateway, `update`, `rollback` and the start button leave a network first when the Compose file asks for another one,
   because `docker compose up` would otherwise stop the app and fail.
+- `orcargo status`, `check` and `watch` warn about the certificate of each public address. `check` and `watch` also say when
+  the gateway no longer runs, and `check` calls a route good only when a gateway serves it.
+- The alerts no longer say that a problem is over when it only cannot be checked any more, such as the disk or a certificate. It
+  ends when it is seen to be good, or when its setting is taken away.
+- Orcargo's own `curl` calls, also the Telegram alerts, no longer read `~/.curlrc`; the check of `health.url` still does.
 
 ## [0.5.0] - 2026-12-25
 

@@ -117,6 +117,10 @@ does not say that an update runs. It is what a visitor gets while no container t
 that does. An error that the app itself sends is passed on as it is, and a request with a body is never sent a second time. The page names
 no stack, service or address of the inside.
 
+An app, or a proxy of the stack's own, that answers with a redirect to the very https address that was asked for is not "works" in
+`status` either: behind a gateway that ends https a browser goes round in a circle, and a gateway for this machine has no https at all.
+Only the front page is asked, and only a redirect to the same name and path counts.
+
 A request that is in work when its container stops is cut off; nobody in front can prevent that. *Proof:* a stream of new requests through
 an update that works and one that fails gets answers of the app or this page, and nothing else.
 
@@ -125,14 +129,23 @@ an update that works and one that fails gets answers of the app or this page, an
 - Caddy gets and renews them, from Let's Encrypt or ZeroSSL. They and their private keys are in a volume of the gateway, which `gateway
   remove` keeps and the next `install` uses again. The guide says that it does not belong in a backup that others can read.
 - They are switched on for each public name by Orcargo, never by Caddy's own rule, which also makes a root certificate for local names.
-- **A name is given to Caddy only when it leads here.** Asking too early fails, and Let's Encrypt then refuses more tries for an hour. Until
-  then the address "waits for DNS", and the page and `gateway status` show which record to make: `A shop.example.com → 203.0.113.7`.
-- **It leads here when every address the name has, `A` and `AAAA`, is public and leads here:** it is an address of this machine; or,
-  behind a router, a request to `http://<name>/.well-known/orcargo/<random>` comes back with what only our gateway knows. If neither can
-  be told, it says "not known", and a person may say "it does" with `gateway add --leads-here`, in the terminal only. If that is
+- **A name is given to Caddy only when it leads here.** Asking too early fails, and Let's Encrypt refuses more tries after 5
+  failures for a name in an hour (one more every 12 minutes); after 1152 failures in a row it pauses the name until a person
+  lifts that. It also gives the same set of names 5 certificates in 7 days and a registered domain 50 ([its limits](https://letsencrypt.org/docs/rate-limits/),
+  read on 2026-12-26). Until then the address "waits for DNS", and the page and `gateway status` show which record to make: `A shop.example.com → 203.0.113.7`.
+- **It leads here when every address the name has, `A` and `AAAA`, is public and leads here:** a request to
+  `http://<name>/.well-known/orcargo/<random>` at that address comes back with what only our gateway knows, or it is an address of this
+  machine and the gateway holds port 80 there. With another http port, an address of the machine is asked like any other, because
+  another program may hold port 80. If neither can be told, it says "not known", and a person may say "it does" with `gateway add --leads-here`, in the terminal only. If that is
   wrong, it costs failed tries for that name.
 - **The question cannot be turned on the inside of a network.** It goes to exactly the public address that was judged, follows no redirect,
   takes at most 5 seconds and 1 KB, and only yes or no is shown. One question for each name in a minute.
+- **No stack answers for a certificate authority.** A public gateway does not newly join a network where a container answers
+  to the name of an authority it uses (its name, an alias or its host name), since Docker's DNS would send the requests there.
+  One that it is in already it stays in, and says which container it is in `apply`, `status` and `check`: leaving could take a
+  running site down, of another stack too, for a certificate that may not be due for weeks.
+- **An order is not broken off by the next change:** in the minutes after a name is new, `serve` leaves 20 seconds between two
+  loads while Caddy has no certificate for it yet.
 - **One stack cannot use up the certificates of all:** at most 10 names that have none yet are given to Caddy in an hour. The rest wait and
   say so.
 - Orcargo asks no service on the internet for its own address.
@@ -156,8 +169,8 @@ an update that works and one that fails gets answers of the app or this page, an
   names and services with quotes, braces, newlines and `{env.…}`, which Caddy would replace.
 - **A name that nobody has gets status `421` and no text.** By itself Caddy answers `200`, so a wrong name would look healthy.
 - What a visitor sends as `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `CF-Connecting-IP`,
-  `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Prefix` or `X-Forwarded-Port` is not passed on. The guide warns that an app
-  now sees every visitor come from a private address, so a rule such as "trust the internal network" lets everybody in.
+  `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Prefix` or `X-Forwarded-Port` is not passed on. The guide warns that the
+  connection an app gets always comes from a private address, so a rule such as "trust the internal network" lets everybody in.
 - Caddy has no access log at first: it would hold addresses of visitors.
 
 ## Commands
@@ -166,7 +179,7 @@ an update that works and one that fails gets answers of the app or this page, an
 |---|---|
 | `gateway install [--public] [--http-port N] [--https-port N] [--email …]` | Shows what it will make, asks, starts it. Again: applies a change, or a newer Caddy |
 | `gateway status [--json]` | The gateway, and each address: works, waits for DNS, waits for a certificate, name taken, stack stopped. Changes nothing |
-| `gateway add <stack> <name> --service web --port 8080` | An address that is not in the settings file |
+| `gateway add <stack> <name> --service web --port 8080 [--leads-here]` | An address that is not in the settings file. `--leads-here`: a person says that the name leads here |
 | `gateway remove-address <name>` | Takes that one away |
 | `gateway give <name> <stack>` | Gives a free name to a stack that waits for it |
 | `gateway leave <stack>` | Leaves the networks of a stack until the next `apply`, so that Compose can change them |
@@ -199,6 +212,14 @@ plain file that the gateway leaves in the data folder, not from the database, so
   status` asks every name, for up to two minutes.
 - Only one look runs at a time. While it does, the page gets the last list at once, with its age; a change does not wait for it,
   and a list from before a change says so.
+- DNS is asked about a public name once a minute at most, whoever looks and however often, so looking again cannot make the
+  server send requests at will. `look` says when it was too soon. The page waits 5 seconds for DNS, then says "not known" and
+  shows the answer at a later look.
+- A record to make is given as its type, name and value, as the form of a DNS provider asks for them. The value is left out
+  when the machine does not know its public address; then it is the machine's, or its router's.
+- The page takes the names this gateway serves: `.localhost` names on one for this machine, the others on a public one. Before
+  a public name is added it says that the name must lead here and becomes public in the logs of certificates. `--leads-here` is
+  not on the page: it shows the command for the terminal.
 - `orcargo web` shows the addresses of the list and changes none; a page of folders has none.
 - The page of a stack has its addresses at the top, as links.
 

@@ -9,11 +9,13 @@ use thiserror::Error;
 
 use crate::compose;
 use crate::config::Stack;
+use crate::gateway;
 use crate::history;
 use crate::lock;
 use crate::machine::Machine;
 use crate::probe;
 use crate::report::{Finding, Outcome, Service};
+use crate::settings::Settings;
 use crate::status;
 use crate::telegram::{Chat, ChatError};
 use crate::text::ProgramText;
@@ -164,6 +166,8 @@ pub struct Watcher<'a> {
     memory: Memory,
     /// The last slow answers, and when they were given.
     slow: Option<(u64, Vec<Finding>)>,
+    /// The data folder, for the certificates of the addresses.
+    data: Option<PathBuf>,
 }
 
 impl<'a> Watcher<'a> {
@@ -186,7 +190,15 @@ impl<'a> Watcher<'a> {
             chat,
             memory,
             slow: None,
+            data: None,
         })
+    }
+
+    /// Also looks at the certificates of the addresses that the gateway of this data folder serves.
+    #[must_use]
+    pub fn names_in(mut self, data: PathBuf) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Sends a message to see whether it arrives.
@@ -225,21 +237,29 @@ impl<'a> Watcher<'a> {
 
     /// How everything looks, and whether the services could be seen at all.
     fn looks(&mut self) -> (BTreeMap<String, Look>, bool) {
-        let settings = probe::settings(self.stack, self.machine).unwrap_or_default();
+        let read = probe::settings(self.stack, self.machine).ok();
+        let empty = Settings::default();
+        let settings = read.as_ref().unwrap_or(&empty);
         let seen = status::quick(self.stack, self.machine);
-        let slow = self.slow(&settings);
+        let slow = self.slow(settings);
         let complete = seen.docker
             && !seen
                 .findings
                 .iter()
                 .any(|finding| finding.label == status::SERVICES);
+        // Asked at every look: a gateway that stopped takes every name down.
+        let names = gateway::running(self.stack, self.machine, self.data.as_deref());
         let mut looks = BTreeMap::new();
-        for finding in seen.findings.iter().chain(&slow) {
+        for finding in seen.findings.iter().chain(&slow).chain(&names) {
+            if self.is_off(&finding.label, read.as_ref()) {
+                continue;
+            }
             let detail = finding.detail.clone().into_string();
             let look = match finding.outcome {
                 Outcome::Fail | Outcome::Warn => Look::Bad(detail),
                 Outcome::Ok => Look::Good(detail),
-                Outcome::Unknown => Look::Good(format!("can no longer be checked: {detail}")),
+                // What cannot be looked at is no news: it neither opens nor ends a problem.
+                Outcome::Unknown => Look::Between,
             };
             looks.insert(finding.label.clone(), look);
         }
@@ -255,6 +275,27 @@ impl<'a> Watcher<'a> {
             }
         }
         (looks, complete)
+    }
+
+    /// Whether the settings do not ask for this check. Then it is as one that is not there, which
+    /// ends a problem it had.
+    fn is_off(&self, label: &str, settings: Option<&Settings>) -> bool {
+        let health = &self.stack.settings.health;
+        match label {
+            "backup" => self.stack.settings.backup.is_none(),
+            "application" => health.url.is_none() && health.command.is_none(),
+            "certificate" => {
+                let https = |address: &str| address.starts_with("https://");
+                match &health.certificate {
+                    // An env file that cannot be read says nothing about the address.
+                    Some(certificate) => settings.is_some_and(|settings| {
+                        !https(settings.get(&certificate.address_setting).unwrap_or(""))
+                    }),
+                    None => !health.url.as_deref().is_some_and(https),
+                }
+            }
+            _ => false,
+        }
     }
 
     fn look_at(&self, service: &Service) -> Look {
@@ -280,7 +321,7 @@ impl<'a> Watcher<'a> {
         }
     }
 
-    fn slow(&mut self, settings: &crate::settings::Settings) -> Vec<Finding> {
+    fn slow(&mut self, settings: &Settings) -> Vec<Finding> {
         let now = self.machine.now();
         if let Some((time, findings)) = &self.slow {
             let good = findings
@@ -290,7 +331,12 @@ impl<'a> Watcher<'a> {
                 return findings.clone();
             }
         }
-        let findings = status::slow(self.stack, self.machine, settings);
+        let mut findings = status::slow(self.stack, self.machine, settings);
+        findings.extend(gateway::certificates(
+            self.stack,
+            self.machine,
+            self.data.as_deref(),
+        ));
         self.slow = Some((now, findings.clone()));
         findings
     }
@@ -327,7 +373,13 @@ impl<'a> Watcher<'a> {
         if complete {
             // What is not in the stack any more cannot be a problem.
             let gone: BTreeSet<String> = self.memory.problems.keys().cloned().collect();
+            let unread = looks.contains_key(gateway::CERTIFICATES)
+                || matches!(looks.get(gateway::RUNNING), Some(Look::Between));
             for name in gone {
+                // Without the file of the gateway nobody knows which addresses there are.
+                if unread && gateway::of_names(&name) {
+                    continue;
+                }
                 looks
                     .entry(name)
                     .or_insert_with(|| Look::Good("no longer there".to_owned()));

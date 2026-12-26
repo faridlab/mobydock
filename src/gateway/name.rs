@@ -38,12 +38,13 @@ pub enum NameError {
     /// Ours.
     #[error("`{KEPT}` is kept for Orcargo itself")]
     Kept,
-    /// A name the whole internet could reach.
-    #[error("`{0}` does not end in `.localhost`: public names come later")]
-    Public(String),
+    /// One part only, which no certificate authority serves and no DNS of the internet has.
+    #[error("`{0}` has no dot: use a full name such as `shop.example.com`, or `{0}.localhost`")]
+    Single(String),
 }
 
-/// A name for this machine: lower case, ending in `.localhost`, without a dot at its end.
+/// A name of an address: lower case, without a dot at its end. One that ends in `.localhost` is for
+/// this machine; every other one is public.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Name(String);
@@ -87,7 +88,7 @@ impl Name {
         match text.as_str() {
             "localhost" => Err(NameError::Localhost),
             KEPT => Err(NameError::Kept),
-            _ if !text.ends_with(".localhost") => Err(NameError::Public(owned())),
+            _ if !text.contains('.') => Err(NameError::Single(owned())),
             _ => Ok(Self(text)),
         }
     }
@@ -96,6 +97,13 @@ impl Name {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether the name is only for this machine: it gets no certificate, and a public gateway does
+    /// not serve it.
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.0.ends_with(".localhost")
     }
 
     /// The name as it looks with its `xn--` parts read, so that a look-alike is noticed; nothing
@@ -232,8 +240,7 @@ mod tests {
             ("[::1]", "number"),
             ("localhost", "itself"),
             ("Orcargo.localhost.", "kept"),
-            ("shop.example.com", "public names come later"),
-            ("shop", "public names come later"),
+            ("shop", "no dot"),
             ("shop.localhost..", "not a name"),
             (".localhost", "not a name"),
             ("-a.localhost", "not a name"),
@@ -248,6 +255,17 @@ mod tests {
         ] {
             let error = Name::parse(bad).unwrap_err().to_string();
             assert!(error.contains(word), "{bad:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_for_this_machine_only_when_it_ends_in_localhost() {
+        for (name, local) in [
+            ("shop.localhost", true),
+            ("Shop.Example.COM.", false),
+            ("localhost.example.com", false),
+        ] {
+            assert_eq!(Name::parse(name).unwrap().is_local(), local, "{name}");
         }
     }
 

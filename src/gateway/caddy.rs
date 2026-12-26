@@ -1,10 +1,13 @@
 //! The configuration of Caddy, as JSON built from checked values. No effects here.
 
+use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
 
 use serde_json::{json, Value};
 
+use super::file::Question;
+use super::leads;
 use super::name::Name;
 use super::plan::Upstream;
 
@@ -102,33 +105,153 @@ fn from_outside_only(listen: Ipv4Addr) -> Value {
     })
 }
 
-/// The whole configuration of a gateway for this machine only, listening on the one address where
-/// visitors come in.
-#[must_use]
-pub fn config(listen: Ipv4Addr, routes: &[Route<'_>]) -> Value {
-    let mut all = vec![from_outside_only(listen)];
-    all.extend(routes.iter().map(handle));
-    // A name nobody has: without this Caddy answers 200, and a wrong name looks healthy.
-    all.push(json!({"handle": [{"handler": "static_response", "status_code": 421}]}));
-    // What answers when the gateway could get no answer. An error that the app sends is no such
-    // error, and is passed on as it is.
-    let errors = json!([
+/// What a public gateway has besides.
+#[derive(Debug)]
+pub struct Public<'a> {
+    /// The port of the machine for https, which addresses in a redirect carry.
+    pub https_port: u16,
+    /// The names that have, or are to get, a certificate. Caddy asks for one for these and no
+    /// other.
+    pub certificates: BTreeSet<&'a Name>,
+    /// Where the certificate authority may write to.
+    pub email: Option<&'a str>,
+    /// What is answered to the question whether a name leads here.
+    pub question: Option<&'a Question>,
+}
+
+/// A name nobody has: without this Caddy answers 200, and a wrong name looks healthy.
+fn nobody() -> Value {
+    json!({"handle": [{"handler": "static_response", "status_code": 421}]})
+}
+
+/// What answers when the gateway could get no answer. An error that the app sends is no such error,
+/// and is passed on as it is.
+fn errors() -> Value {
+    json!({"routes": [
         {"match": [{"expression": "{http.error.status_code} == 504"}], "handle": [unavailable(504)], "terminal": true},
         {"match": [{"expression": "{http.error.status_code} >= 502"}], "handle": [unavailable(503)]},
-    ]);
+    ]})
+}
+
+/// The names with the dot that a browser may send.
+fn dotted<'a>(names: impl Iterator<Item = &'a Name>) -> Vec<String> {
+    names
+        .flat_map(|name| [name.to_string(), format!("{name}.")])
+        .collect()
+}
+
+fn server(listen: &str, routes: &[Value]) -> Value {
     json!({
+        "listen": [listen],
+        // Certificates are never made by a rule of Caddy's own: it would make a root
+        // certificate for local names.
+        "automatic_https": {"disable": true},
+        "routes": routes,
+        "errors": errors(),
+    })
+}
+
+/// What a public gateway does with http: it answers the question, sends the names that have a
+/// certificate to https, and shows its own page for the others.
+fn plain_of_public(public: &Public<'_>, routes: &[Route<'_>]) -> Vec<Value> {
+    let mut all = Vec::new();
+    if let Some(question) = public.question {
+        all.push(json!({
+            "match": [{"path": [format!("{}{}", leads::PATH, question.path)]}],
+            "handle": [{"handler": "static_response", "status_code": 200, "body": question.answer}],
+            "terminal": true,
+        }));
+    }
+    let (secure, waiting): (Vec<&Name>, Vec<&Name>) = routes
+        .iter()
+        .map(|route| route.name)
+        .partition(|name| public.certificates.contains(name));
+    if !secure.is_empty() {
+        let port = if public.https_port == 443 {
+            String::new()
+        } else {
+            format!(":{}", public.https_port)
+        };
+        let to = format!("https://{{http.request.host}}{port}{{http.request.uri}}");
+        all.push(json!({
+            "match": [{"host": dotted(secure.into_iter())}],
+            "handle": [{"handler": "static_response", "status_code": 308, "headers": {"Location": [to]}}],
+            "terminal": true,
+        }));
+    }
+    if !waiting.is_empty() {
+        all.push(json!({
+            "match": [{"host": dotted(waiting.into_iter())}],
+            "handle": [unavailable(503)],
+            "terminal": true,
+        }));
+    }
+    all.push(nobody());
+    all
+}
+
+/// The whole configuration, listening on the one address where visitors come in. Without `public`
+/// the routes are answered over http.
+#[must_use]
+pub fn config(listen: Ipv4Addr, routes: &[Route<'_>], public: Option<&Public<'_>>) -> Value {
+    let http = format!("{listen}:80");
+    let mut config = json!({
         "admin": {"listen": format!("unix/{SOCKET}")},
         // What Caddy would write about a request holds the address of the visitor.
         "logging": {"logs": {"default": {"exclude": ["http.log.access", "http.log.error"]}}},
-        "apps": {"http": {"servers": {"web": {
-            "listen": [format!("{listen}:80")],
-            // Certificates are never made by a rule of Caddy's own: it would make a root
-            // certificate for local names.
-            "automatic_https": {"disable": true},
-            "routes": all,
-            "errors": {"routes": errors},
-        }}}},
-    })
+    });
+    let mut apps = serde_json::Map::new();
+    let servers = match public {
+        None => {
+            let mut all = vec![from_outside_only(listen)];
+            all.extend(routes.iter().map(handle));
+            all.push(nobody());
+            json!({"web": server(&http, &all)})
+        }
+        Some(public) => {
+            let mut secure: Vec<Value> = routes
+                .iter()
+                .filter(|route| public.certificates.contains(route.name))
+                .map(handle)
+                .collect();
+            secure.push(nobody());
+            let mut secure = server(&format!("{listen}:443"), &secure);
+            if let Some(secure) = secure.as_object_mut() {
+                secure.insert("tls_connection_policies".to_owned(), json!([{}]));
+                // HTTP/3 is announced with the port Caddy listens on, so it only holds on 443.
+                if public.https_port != 443 {
+                    secure.insert("protocols".to_owned(), json!(["h1", "h2"]));
+                }
+            }
+            if !public.certificates.is_empty() {
+                let names: Vec<&str> = public
+                    .certificates
+                    .iter()
+                    .map(|name| name.as_str())
+                    .collect();
+                let mut tls = json!({"certificates": {"automate": names}});
+                if let (Some(email), Some(tls)) = (public.email, tls.as_object_mut()) {
+                    // The two authorities Caddy uses by itself, each told the address.
+                    let issuers = json!([
+                        {"module": "acme", "email": email},
+                        {"module": "acme", "ca": "https://acme.zerossl.com/v2/DV90", "email": email},
+                    ]);
+                    tls.insert(
+                        "automation".to_owned(),
+                        json!({"policies": [{"subjects": names, "issuers": issuers}]}),
+                    );
+                }
+                apps.insert("tls".to_owned(), tls);
+            }
+            let plain = server(&http, &plain_of_public(public, routes));
+            json!({"web": plain, "secure": secure})
+        }
+    };
+    apps.insert("http".to_owned(), json!({"servers": servers}));
+    if let Some(config) = config.as_object_mut() {
+        config.insert("apps".to_owned(), Value::Object(apps));
+    }
+    config
 }
 
 #[cfg(test)]
@@ -145,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_local_gateway_takes_visitors_from_its_own_network_only() {
-        let config = config(Ipv4Addr::new(10, 0, 0, 2), &[]);
+        let config = config(Ipv4Addr::new(10, 0, 0, 2), &[], None);
         let first = &config["apps"]["http"]["servers"]["web"]["routes"][0];
         assert_eq!(
             first["match"],
@@ -192,6 +315,7 @@ mod tests {
                     port,
                 },
             ],
+            None,
         );
         assert_eq!(config["admin"]["listen"], "unix//run/caddy-admin.sock");
         let server = &config["apps"]["http"]["servers"]["web"];
