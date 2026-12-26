@@ -8,6 +8,7 @@ pub mod act;
 pub mod addresses;
 pub mod apps;
 pub mod asker;
+pub mod backup;
 pub mod check;
 pub mod compose;
 pub mod config;

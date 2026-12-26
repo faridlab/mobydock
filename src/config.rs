@@ -383,7 +383,7 @@ fn two_minutes() -> Length {
     Length(std::time::Duration::from_mins(2))
 }
 
-/// How to learn when the last backup was made.
+/// How to make a backup and learn when the last one was made.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackupConfig {
@@ -391,6 +391,8 @@ pub struct BackupConfig {
     pub max_age: Length,
     /// A command that prints the time of the last backup in seconds since 1970.
     pub last_backup_command: String,
+    /// The command that makes a backup now.
+    pub command: Option<String>,
 }
 
 /// One environment, with everything needed to look at it.

@@ -81,6 +81,44 @@ pub enum Event {
         /// What went wrong, without values of settings.
         message: String,
     },
+    /// A standalone backup begins.
+    BackupStarted {
+        /// When.
+        time: u64,
+        /// Who asked.
+        by: Option<Asker>,
+    },
+    /// A standalone backup ended.
+    BackupFinished {
+        /// When.
+        time: u64,
+        /// Whether a new backup was reported.
+        succeeded: bool,
+    },
+}
+
+/// A standalone backup, independent of the state of a version change.
+#[derive(Debug, Serialize)]
+pub struct Backup {
+    /// When it began.
+    pub started: u64,
+    /// When it ended, absent if it was interrupted.
+    pub finished: Option<u64>,
+    /// Whether the backup succeeded, absent if it was interrupted.
+    pub succeeded: Option<bool>,
+    /// Who asked.
+    pub by: Option<Asker>,
+}
+
+impl Backup {
+    fn sentence(&self) -> String {
+        let result = match self.succeeded {
+            Some(true) => "succeeded",
+            Some(false) => "failed",
+            None => "was interrupted or still runs",
+        };
+        format!("backup {result}, {}", utc(self.started))
+    }
 }
 
 /// One change, put together from its events.
@@ -144,6 +182,9 @@ impl Attempt {
 pub struct History {
     /// The changes.
     pub attempts: Vec<Attempt>,
+    /// Standalone backups, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub backups: Vec<Backup>,
 }
 
 /// The folder where this tool keeps its own files of one environment.
@@ -171,7 +212,7 @@ impl History {
     }
 
     fn parse(text: &str) -> Self {
-        let mut attempts: Vec<Attempt> = Vec::new();
+        let mut history = Self::default();
         // A line cut off by a crash is left out. That is safe: an event is written before its action,
         // so the action did not happen.
         for event in text
@@ -188,7 +229,7 @@ impl History {
                     before,
                     by,
                 } => {
-                    attempts.push(Attempt {
+                    history.attempts.push(Attempt {
                         kind,
                         from,
                         to,
@@ -202,7 +243,7 @@ impl History {
                     });
                 }
                 Event::DatabaseTouched { time } => {
-                    if let Some(last) = attempts.last_mut() {
+                    if let Some(last) = history.attempts.last_mut() {
                         last.before = last.before.or(Some(time));
                     }
                 }
@@ -211,27 +252,50 @@ impl History {
                     ending,
                     message,
                 } => {
-                    if let Some(last) = attempts.last_mut() {
+                    if let Some(last) = history.attempts.last_mut() {
                         last.finished = Some(time);
                         last.ending = Some(ending);
                         last.message = message.into();
                     }
                 }
+                Event::BackupStarted { time, by } => history.backups.push(Backup {
+                    started: time,
+                    finished: None,
+                    succeeded: None,
+                    by,
+                }),
+                Event::BackupFinished { time, succeeded } => {
+                    if let Some(last) = history.backups.last_mut() {
+                        last.finished = Some(time);
+                        last.succeeded = Some(succeeded);
+                    }
+                }
             }
         }
-        Self { attempts }
+        history
     }
 
     /// The history as text for a terminal, newest first.
     #[must_use]
     pub fn text(&self) -> String {
-        if self.attempts.is_empty() {
+        if self.attempts.is_empty() && self.backups.is_empty() {
             return "Nothing was updated yet.\n".to_owned();
         }
-        self.attempts
+        let mut events: Vec<_> = self
+            .attempts
             .iter()
+            .map(|attempt| (attempt.started, attempt.sentence()))
+            .chain(
+                self.backups
+                    .iter()
+                    .map(|backup| (backup.started, backup.sentence())),
+            )
+            .collect();
+        events.sort_by_key(|(time, _)| *time);
+        events
+            .into_iter()
             .rev()
-            .map(|attempt| attempt.sentence() + "\n")
+            .map(|(_, line)| line + "\n")
             .collect()
     }
 }
