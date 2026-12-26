@@ -115,7 +115,9 @@ The design for managed apps is in [apps.md](apps.md).
 - [x] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
   *Proof:* the terminal listed a bind mount and a published port. Declining kept the list untouched.
   Approving created the stack, and the service served the bind-mounted file on the listed port.
-- [ ] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
+- [x] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
+  *Proof:* ran `init` and `stacks add` on a running throwaway stack. Registration kept the container ID,
+  its start time and mounts, both configuration files, and the data in its named volume. See [the guide](guide/stacks.md#adopt-a-running-compose-stack).
 - [x] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
   *Proof:* set, replaced and removed a synthetic secret on a running throwaway app. The replacement took
   effect on the next start. The values were absent from the panel answers, logs, job files, activity and database plaintext.
@@ -127,7 +129,10 @@ The design for managed apps is in [apps.md](apps.md).
   *Proof:* installed each database, wrote a record, backed it up, updated, and wrote a second record.
   Rollback restored the first record and the earlier image. The second record was gone. Both web apps served
   their setup page and completed a backup.
-- [ ] **5.8** The page of an app: its versions, "go back", its variables, its addresses, its logs. `page`
+- [x] **5.8** The page of an app: its versions, "go back", its variables, its addresses, its logs. `page`
+  *Proof:* signed into a throwaway panel in Chrome, opened the app and saw its version, variables,
+  and address. The address served the app through an isolated gateway. Opened the live container
+  log and used **Go back** to start the previous image again.
 - [x] **5.9** Remove a managed app after the owner confirms its name. A successful final backup is required before removing
   its containers. The app files, backups and data volumes stay on the host. `core`
   *Proof:* a wrong name and an ordinary stack order were refused. A failed backup left its container
