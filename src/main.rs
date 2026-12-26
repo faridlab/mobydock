@@ -13,6 +13,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use orcargo::accounts::Accounts;
 use orcargo::addresses::{AddressBook, Addresses};
 use orcargo::asker::Asker;
+use orcargo::backup::{self, BackupError};
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
 use orcargo::gateway::{self, Projects};
@@ -66,8 +67,10 @@ enum Command {
     Check(Look),
     /// How is the stack now? Changes nothing
     Status(Look),
-    /// Which version ran when, and how each update ended. Changes nothing
+    /// Which version ran when, and how each change or backup ended. Changes nothing
     History(Look),
+    /// Make a backup now and verify that a new backup was reported
+    Backup(Place),
     /// Go to another version: check, back up, migrate, start, wait until healthy
     Update {
         /// The version, as in the tag of the image
@@ -1005,6 +1008,20 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 print(&history.text())?;
             }
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Backup(place) => {
+            let (stack, machine) = open(&place)?;
+            match backup::run(&stack, &machine, Asker::at_terminal(&machine)) {
+                Ok(made) => {
+                    print(&format!("Backup made at {}.\n", orcargo::time::utc(made)))?;
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(error @ (BackupError::Failed | BackupError::Unverified)) => {
+                    eprintln!("orcargo: {error}");
+                    Ok(ExitCode::from(1))
+                }
+                Err(error) => Err(error.into()),
+            }
         }
         Command::Update { version, options } => change(&options, |stack, machine, terminal| {
             update::update(stack, machine, terminal, &version)

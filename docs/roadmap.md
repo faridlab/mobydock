@@ -119,7 +119,9 @@ The design for managed apps is in [apps.md](apps.md).
 - [x] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
   *Proof:* set, replaced and removed a synthetic secret on a running throwaway app. The replacement took
   effect on the next start. The values were absent from the panel answers, logs, job files, activity and database plaintext.
-- [ ] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
+- [x] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
+  *Proof:* backed up data from a running throwaway stack, refused a second backup while the first
+  held the lock, and verified that both a successful backup and a later failing command appeared in history.
 - [ ] **5.7** The catalogue: PostgreSQL, MariaDB, Valkey, and a few apps. Each one comes with its backup and restore steps, and
   its passwords are made for it. `build`
   *Proof:* for each database: install, write a row, back up, update, go back with a restore, read the row.
