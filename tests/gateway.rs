@@ -64,6 +64,12 @@ struct State {
     outrun: bool,
     /// The data folder of the volume of the gateway's name, when there is one.
     volume_of: Option<&'static str>,
+    /// Another name that the container of the stack answers to in its network.
+    alias: Option<&'static str>,
+    /// `docker inspect` says this when asked which names containers take.
+    names_fail: Option<&'static str>,
+    /// The address of the container of the stack, when it is not the usual one.
+    moved: Option<&'static str>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -209,6 +215,20 @@ impl Machine for Docker {
                 }
                 said(rows)
             }
+            ["inspect", ..] if line.contains("{{json .NetworkSettings.Networks}}") => {
+                if let Some(why) = state.names_fail {
+                    return Ok(failed(why));
+                }
+                let aliases = serde_json::json!([state.alias.unwrap_or("web")]);
+                said(format!(
+                    "\"/shop-web-1\"\t{}\n",
+                    serde_json::json!({"shop_default": {"Aliases": aliases, "DNSNames": null}})
+                ))
+            }
+            ["inspect", ..] if state.moved.is_some() => said(format!(
+                "c1\tshop_default={},\n",
+                state.moved.unwrap_or_default()
+            )),
             ["inspect", ..] => match state.inspect_fails {
                 Some(why) => failed(why),
                 None => said("c1\tshop_default=172.20.0.2,\n"),
@@ -729,6 +749,125 @@ fn a_name_that_was_not_asked_in_the_time_for_the_whole_list_is_not_known() {
     assert_eq!(not_known.len(), 20 - asked, "{}", status.text());
     let json = serde_json::to_string(&not_known).unwrap();
     assert_eq!(json.matches("was not asked").count(), 20 - asked, "{json}");
+}
+
+#[test]
+fn check_does_not_call_a_route_good_when_no_gateway_serves_it() {
+    let mut test = Test::new("served");
+    test.apply();
+    let stack = loaded_stack(&test);
+    let data = test.data();
+    let outcome = |test: &Test| gateway::findings(&stack, &test.docker, Some(&data))[0].outcome;
+    assert_eq!(outcome(&test), Outcome::Ok);
+    // Installed, and it does not run.
+    test.set(|state| state.runs_as = "exited");
+    assert_eq!(outcome(&test), Outcome::Fail);
+    let running = gateway::running(&stack, &test.docker, Some(&data)).unwrap();
+    assert_eq!(running.outcome, Outcome::Fail, "{}", running.detail);
+    // The file says local, and the container that runs is public.
+    test.set(|state| state.runs_as = "running");
+    test.set(|state| state.public = true);
+    assert_eq!(outcome(&test), Outcome::Fail);
+    // None was ever made.
+    test.set(|state| state.mark = String::new());
+    std::fs::remove_file(data.join("gateway.json")).unwrap();
+    assert_eq!(outcome(&test), Outcome::Warn);
+    assert!(gateway::running(&stack, &test.docker, Some(&data)).is_none());
+}
+
+fn loaded_stack(test: &Test) -> Stack {
+    let mut stack = orcargo::config::load(&test.top.join("shop/orcargo.yaml"), None).unwrap();
+    stack.folder = test.top.join("shop");
+    stack
+}
+
+#[test]
+fn a_file_of_the_gateway_that_cannot_be_read_is_said() {
+    let mut test = Test::new("broken");
+    test.apply();
+    let data = test.data();
+    std::fs::write(data.join("gateway.json"), "{").unwrap();
+    let findings = gateway::certificates(&loaded_stack(&test), &test.docker, Some(&data));
+    let outcomes: Vec<Outcome> = findings.iter().map(|finding| finding.outcome).collect();
+    assert_eq!(outcomes, [Outcome::Unknown]);
+}
+
+#[test]
+fn a_network_where_a_container_takes_the_name_of_an_authority_is_not_joined() {
+    let mut test = Test::new("authority");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.alias = Some("ACME-v02.api.letsencrypt.org."));
+    let applied = test.apply();
+    let said = applied.problems.join("\n");
+    assert!(said.contains("shop-web-1 answers to the name"), "{said}");
+    assert!(!test
+        .did()
+        .iter()
+        .any(|call| call.contains("network connect")));
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    assert!(
+        status.notes.join("\n").contains("answers to the name"),
+        "{:?}",
+        status.notes
+    );
+    // Also one that was joined before the name appeared is left.
+    test.set(|state| state.alias = None);
+    test.apply();
+    test.set(|state| state.alias = Some("api.zerossl.com"));
+    test.did();
+    test.apply();
+    let did = test.did();
+    assert!(
+        did.iter().any(|call| call.contains("network disconnect")),
+        "{did:?}"
+    );
+}
+
+#[test]
+fn a_note_of_the_status_holds_no_text_of_docker() {
+    let mut test = Test::new("unnamed");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.names_fail = Some("Error: the words of Docker"));
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    let notes = status.notes.join("\n");
+    assert!(notes.contains("cannot tell which names"), "{notes}");
+    assert!(!notes.contains("words of Docker"), "{notes}");
+}
+
+#[test]
+fn new_configurations_wait_while_a_first_certificate_is_asked_for() {
+    let mut test = Test::new("order");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.dns = vec!["93.184.216.34"]);
+    let mut pace = Pace::default();
+    let round = |test: &mut Test, pace: &mut Pace| {
+        let data = test.data();
+        pace.happened = true;
+        gateway::apply(&data, &test.docker, &mut test.projects, Round::Served(pace)).unwrap()
+    };
+    let loads = |test: &Test| {
+        test.did()
+            .iter()
+            .filter(|call| *call == "load exec")
+            .count()
+    };
+    for _ in 0..200 {
+        round(&mut test, &mut pace);
+        if test.set(|state| state.running.contains("automate")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    test.did();
+    // The container got another address a few seconds after that load, and no certificate is there.
+    test.set(|state| state.moved = Some("172.20.0.9"));
+    test.set(|state| state.now += 5);
+    let applied = round(&mut test, &mut pace);
+    assert!(applied.again, "{applied:?}");
+    assert_eq!(loads(&test), 0, "{applied:?}");
+    test.set(|state| state.now += 30);
+    round(&mut test, &mut pace);
+    assert_eq!(loads(&test), 1);
 }
 
 /// Makes the pretend gateway public and gives the stack these routes besides `shop.localhost`.

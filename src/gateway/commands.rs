@@ -801,6 +801,8 @@ pub fn findings(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Ve
         Some(data) => file::read(machine, data).map(|state| state.names),
         None => Err("there is no data folder to look in".to_owned()),
     };
+    // What runs says who answers; the file only says what was asked for.
+    let served = data.map(|data| Served::look(machine, data));
     let one = |route: &crate::config::Route| {
         let finding = |outcome, detail: String| {
             Finding::new(format!("route {}", route.name), outcome, detail)
@@ -829,10 +831,11 @@ pub fn findings(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Ve
             }
             Some(_) => {}
         }
-        let public = data
-            .and_then(|data| file::read(machine, data).ok())
-            .filter(|state| state.installed)
-            .map(|state| state.public);
+        let public = match &served {
+            Some(Served::Running { public }) => Some(*public),
+            Some(Served::Not { wanted, .. }) => *wanted,
+            _ => None,
+        };
         if let Some(why) = public.and_then(|public| unserved(&route.name, public)) {
             return finding(Outcome::Fail, why.to_owned());
         }
@@ -854,21 +857,108 @@ pub fn findings(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Ve
                     holder.folder.display()
                 ),
             ),
-            None => finding(
-                Outcome::Ok,
-                format!("to {}, port {}", route.service, route.port),
-            ),
+            None => match &served {
+                Some(Served::Running { .. }) => finding(
+                    Outcome::Ok,
+                    format!("to {}, port {}", route.service, route.port),
+                ),
+                Some(Served::Not { outcome, why, .. }) => finding(*outcome, why.clone()),
+                None => finding(
+                    Outcome::Unknown,
+                    "there is no data folder to look in".to_owned(),
+                ),
+            },
         }
     };
     stack.settings.routes.iter().map(one).collect()
+}
+
+/// Whether a gateway of this data folder serves names now.
+enum Served {
+    Running {
+        public: bool,
+    },
+    Not {
+        outcome: Outcome,
+        why: String,
+        /// The kind the file says was installed.
+        wanted: Option<bool>,
+    },
+}
+
+impl Served {
+    fn look(machine: &dyn Machine, data: &Path) -> Self {
+        let state = file::read(machine, data).unwrap_or_default();
+        let wanted = state.installed.then_some(state.public);
+        let not = |outcome, why: String| Self::Not {
+            outcome,
+            why,
+            wanted,
+        };
+        let rows = match docker::containers(machine) {
+            Ok((rows, _)) => rows,
+            Err(why) => return not(Outcome::Unknown, format!("cannot ask Docker: {why}")),
+        };
+        match rows.into_iter().find(|row| row.name == docker::NAME) {
+            Some(row) if Some(row.mark.as_str()) != docker::mark_of(data) => not(
+                Outcome::Fail,
+                "the gateway of this machine belongs to another data folder, or is not Orcargo's"
+                    .to_owned(),
+            ),
+            Some(row) if row.state == "running" => Self::Running {
+                public: row.https.is_some(),
+            },
+            _ if state.installed => not(
+                Outcome::Fail,
+                "the gateway does not run; `orcargo gateway install` starts it".to_owned(),
+            ),
+            _ => not(
+                Outcome::Warn,
+                "there is no gateway, so nothing answers this name; `orcargo gateway install` makes one"
+                    .to_owned(),
+            ),
+        }
+    }
+}
+
+/// The label of the finding about the gateway itself.
+const RUNNING: &str = "gateway of names";
+/// The label of the finding about certificates that nobody can list.
+pub(crate) const CERTIFICATES: &str = "certificates";
+
+/// Whether a finding of this label is about the gateway or a certificate.
+pub(crate) fn of_names(label: &str) -> bool {
+    label == RUNNING || label == CERTIFICATES || label.split(' ').next() == Some("certificate")
+}
+
+/// Whether the gateway runs, for a stack with names, when the file says one is installed.
+#[must_use]
+pub fn running(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Option<Finding> {
+    let data = data?;
+    // A file that cannot be read is said by [`certificates`].
+    let state = file::read(machine, data).ok()?;
+    let named = !stack.settings.routes.is_empty()
+        || state
+            .names
+            .iter()
+            .any(|holder| holder.folder == stack.folder && holder.environment == stack.environment);
+    if !state.installed || !named {
+        return None;
+    }
+    Some(match Served::look(machine, data) {
+        Served::Running { .. } => Finding::new(RUNNING, Outcome::Ok, "runs"),
+        Served::Not { outcome, why, .. } => Finding::new(RUNNING, outcome, why),
+    })
 }
 
 /// The certificate of each public address of a stack, as the gateway of this machine gives it. It
 /// reads the plain file, not the database.
 #[must_use]
 pub fn certificates(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Vec<Finding> {
-    let Some(state) = data.and_then(|data| file::read(machine, data).ok()) else {
-        return Vec::new();
+    let state = match data.map(|data| file::read(machine, data)) {
+        Some(Ok(state)) => state,
+        Some(Err(why)) => return vec![Finding::new(CERTIFICATES, Outcome::Unknown, why)],
+        None => return Vec::new(),
     };
     if !state.installed || !state.public {
         return Vec::new();

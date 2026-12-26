@@ -135,6 +135,10 @@ an update that works and one that fails gets answers of the app or this page, an
   wrong, it costs failed tries for that name.
 - **The question cannot be turned on the inside of a network.** It goes to exactly the public address that was judged, follows no redirect,
   takes at most 5 seconds and 1 KB, and only yes or no is shown. One question for each name in a minute.
+- **No stack answers for a certificate authority.** A public gateway joins no network, and leaves one, where a container has
+  the name of an authority it uses, since Docker's DNS would send the requests there.
+- **An order is not broken off by the next change:** in the minutes after a name is new, `serve` leaves 20 seconds between two
+  loads while Caddy has no certificate for it yet.
 - **One stack cannot use up the certificates of all:** at most 10 names that have none yet are given to Caddy in an hour. The rest wait and
   say so.
 - Orcargo asks no service on the internet for its own address.
@@ -158,8 +162,8 @@ an update that works and one that fails gets answers of the app or this page, an
   names and services with quotes, braces, newlines and `{env.…}`, which Caddy would replace.
 - **A name that nobody has gets status `421` and no text.** By itself Caddy answers `200`, so a wrong name would look healthy.
 - What a visitor sends as `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `CF-Connecting-IP`,
-  `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Prefix` or `X-Forwarded-Port` is not passed on. The guide warns that an app
-  now sees every visitor come from a private address, so a rule such as "trust the internal network" lets everybody in.
+  `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Prefix` or `X-Forwarded-Port` is not passed on. The guide warns that the
+  connection an app gets always comes from a private address, so a rule such as "trust the internal network" lets everybody in.
 - Caddy has no access log at first: it would hold addresses of visitors.
 
 ## Commands

@@ -33,12 +33,14 @@ use thiserror::Error;
 use crate::config::Stack;
 use crate::lock::{self, LockError};
 use crate::machine::Machine;
+use crate::report::Outcome;
 use crate::stacks::{self, ListError, Listed};
 use crate::store::{AccessError, Added, Certificate, Number, Store, StoreError};
 pub use commands::{
     add, certificates, findings, forget_added, give, install, keep_added, keep_given, leave_stack,
-    remove, remove_address, Install, New, Still,
+    remove, remove_address, running, Install, New, Still,
 };
+pub(crate) use commands::{of_names, CERTIFICATES};
 pub use follow::follow;
 use leads::Leads;
 use name::Name;
@@ -138,12 +140,17 @@ pub struct Applied {
     pub again: bool,
 }
 
+/// The line for a configuration that was loaded.
+const LOADED: &str = "gave the gateway its new configuration";
+
 /// What one round of `serve` saw, so that the next one asks Docker only when something can be new.
 #[derive(Debug, Default)]
 pub struct Pace {
     seen: Option<(u64, Instant, Vec<String>)>,
     /// Docker said something happened.
     pub happened: bool,
+    /// When a configuration was last loaded.
+    loaded: Option<u64>,
 }
 
 /// How [`apply`] is to run.
@@ -569,6 +576,7 @@ pub fn apply<M: Machine + Send + 'static>(
             data,
             host,
             wait,
+            loaded: pace.as_ref().and_then(|pace| pace.loaded),
             store: &mut store,
             gathered: &mut gathered,
             state: &mut state,
@@ -586,6 +594,9 @@ pub fn apply<M: Machine + Send + 'static>(
         file::write(host, data, &state).map_err(GatewayError::File)?;
     }
     if let Some(pace) = pace {
+        if applied.changes.iter().any(|change| change == LOADED) {
+            pace.loaded = Some(host.now());
+        }
         let key = fingerprint(&gathered, projects, &state);
         pace.seen = (!applied.again).then(|| (key, Instant::now(), applied.problems.clone()));
     }
@@ -630,6 +641,8 @@ struct Carried<'a> {
     data: &'a Path,
     host: &'a dyn Machine,
     wait: bool,
+    /// When `serve` last loaded a configuration.
+    loaded: Option<u64>,
     store: &'a mut Store,
     gathered: &'a mut Gathered,
     state: &'a mut file::State,
@@ -678,7 +691,11 @@ impl Carried<'_> {
             self.applied.problems.append(&mut waiting.clone());
             self.state.names = holders(&plan, &self.gathered.stacks, &self.gathered.certificates);
             let asked = (&*self.gathered, &mut *projects, limit);
-            let joined = join(self.host, gateway, &plan, asked, self.applied);
+            let (closed, said) = closed_to(self.host, public, rows, &plan, gateway);
+            let said = said.map(|said| format!("asked which names containers take: {said}"));
+            self.applied.problems.extend(said);
+            let mut joined = join(self.host, gateway, &plan, asked, &closed, self.applied);
+            shut(self.host, &mut joined, &closed, self.applied);
             let wanted = config(
                 address,
                 &plan,
@@ -686,6 +703,20 @@ impl Carried<'_> {
                 &self.gathered.certificates,
                 self.state,
             );
+            if let Some(https) = gateway
+                .https
+                .filter(|_| loaded_just(self.host, self.loaded))
+            {
+                if put_off(self.host, https.get(), &self.gathered.certificates, &wanted) {
+                    self.applied.again = true;
+                    self.applied.problems.push(
+                        "the new configuration waits a moment, so that the certificate being asked for is not \
+                         broken off"
+                            .to_owned(),
+                    );
+                    break;
+                }
+            }
             let loaded = match hand(self.host, &gateway.id, &wanted, self.state, self.applied) {
                 Ok(loaded) => loaded,
                 // The old configuration runs on, and may need the networks the new one does not.
@@ -733,12 +764,166 @@ impl Carried<'_> {
     }
 }
 
+/// The names a public gateway asks for certificates at. It asks Docker's DNS, which answers with a
+/// container of a network it is in before it asks the world.
+const AUTHORITIES: [&str; 3] = [
+    "acme-v02.api.letsencrypt.org",
+    "acme.zerossl.com",
+    "api.zerossl.com",
+];
+
+/// The networks the gateway must not be in, each with why.
+type Closed = BTreeMap<String, String>;
+
+/// Which of these networks hold a container that takes the name of a certificate authority.
+fn closed(
+    host: &dyn Machine,
+    rows: &[docker::Row],
+    networks: &BTreeSet<&str>,
+) -> Result<Closed, String> {
+    let there: Vec<&docker::Row> = rows
+        .iter()
+        .filter(|row| row.name != docker::NAME)
+        .filter(|row| matches!(row.state.as_str(), "running" | "restarting" | "paused"))
+        .filter(|row| {
+            let mut its = row.networks.iter();
+            its.any(|network| networks.contains(network.as_str()))
+        })
+        .collect();
+    let taken = docker::names(host, &there)?;
+    let authority = |name: &str| {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        AUTHORITIES.contains(&name.as_str())
+    };
+    Ok(taken
+        .into_iter()
+        .filter(|(_, network, name)| networks.contains(network.as_str()) && authority(name))
+        .map(|(container, network, name)| {
+            let why = format!(
+                "{container} answers to the name {name} there, and no certificate could be asked for; remove that \
+                 alias or container"
+            );
+            (network, why)
+        })
+        .collect())
+}
+
+/// The networks of a plan, and those the gateway is in.
+fn all_networks<'a>(plan: &'a Plan, gateway: &'a docker::Row) -> BTreeSet<&'a str> {
+    plan.held
+        .iter()
+        .flat_map(|held| &held.upstreams)
+        .map(|upstream| upstream.network.as_str())
+        .chain(gateway.networks.iter().map(String::as_str))
+        .collect()
+}
+
+/// Leaves the networks that are closed, and takes them from those that are joined.
+fn shut(host: &dyn Machine, joined: &mut BTreeSet<String>, closed: &Closed, applied: &mut Applied) {
+    for (network, why) in closed {
+        if !joined.contains(network) {
+            continue;
+        }
+        // Its own network it cannot leave.
+        if network == docker::NAME {
+            applied
+                .problems
+                .push(format!("in the network {network}, {why}"));
+            continue;
+        }
+        match docker::disconnect(host, network) {
+            Ok(()) => {
+                joined.remove(network);
+                applied
+                    .problems
+                    .push(format!("left the network {network}: {why}"));
+            }
+            Err(failed) => applied.problems.push(format!(
+                "cannot leave the network {network}, where {why}: {failed}"
+            )),
+        }
+    }
+}
+
+/// How long `serve` leaves between two loads while a first certificate is asked for, and how long
+/// after a name was given to Caddy that counts.
+const APART: u64 = 20;
+const ORDER: u64 = 10 * 60;
+
+/// The networks a gateway must not be in. Unless it can be told whose names are in a network, a
+/// public gateway joins none. Docker's own words about that come apart from the reasons, which a
+/// viewer of the panel reads.
+fn closed_to(
+    host: &dyn Machine,
+    public: bool,
+    rows: &[docker::Row],
+    plan: &Plan,
+    gateway: &docker::Row,
+) -> (Closed, Option<String>) {
+    if !public {
+        return (Closed::new(), None);
+    }
+    let networks = all_networks(plan, gateway);
+    match closed(host, rows, &networks) {
+        Ok(closed) => (closed, None),
+        Err(said) => {
+            let why = "cannot tell which names its containers take";
+            let closed = networks
+                .into_iter()
+                .filter(|network| !gateway.networks.iter().any(|one| one == network))
+                .map(|network| (network.to_owned(), why.to_owned()))
+                .collect();
+            (closed, Some(said))
+        }
+    }
+}
+
+fn loaded_just(host: &dyn Machine, loaded: Option<u64>) -> bool {
+    loaded.is_some_and(|at| host.now().saturating_sub(at) < APART)
+}
+
+/// Whether loading `wanted` now would break off the order of a first certificate.
+fn put_off(
+    host: &dyn Machine,
+    https: u16,
+    certificates: &BTreeMap<Name, Certificate>,
+    wanted: &Value,
+) -> bool {
+    docker::running(host)
+        .is_ok_and(|running| running != *wanted && ordering(host, https, certificates, &running))
+}
+
+/// Whether Caddy asks for a first certificate now: a load would break the order off.
+fn ordering(
+    host: &dyn Machine,
+    https: u16,
+    certificates: &BTreeMap<Name, Certificate>,
+    running: &Value,
+) -> bool {
+    let asked = running
+        .pointer("/apps/tls/certificates/automate")
+        .and_then(Value::as_array);
+    let now = host.now();
+    asked
+        .into_iter()
+        .flatten()
+        .filter_map(|name| Name::parse(name.as_str()?).ok())
+        .filter(|name| {
+            certificates
+                .get(name)
+                .and_then(|one| one.given)
+                .is_some_and(|at| now.saturating_sub(at) < ORDER)
+        })
+        .any(|name| commands::certificate(host, &name, https).outcome == Outcome::Unknown)
+}
+
 /// Joins the networks of the addresses that the gateway is not in yet. Gives the networks it is in.
 fn join<M: Machine + Send + 'static>(
     host: &dyn Machine,
     gateway: &docker::Row,
     plan: &Plan,
     (gathered, projects, limit): (&Gathered, &mut Projects<M>, Duration),
+    closed: &Closed,
     applied: &mut Applied,
 ) -> BTreeSet<String> {
     // What `up` would do, asked once for each stack and only when it has a network to join.
@@ -752,6 +937,13 @@ fn join<M: Machine + Send + 'static>(
             .find(|(number, _)| Some(*number) == held.stack);
         for upstream in &held.upstreams {
             if joined.contains(&upstream.network) {
+                continue;
+            }
+            if let Some(why) = closed.get(&upstream.network) {
+                applied.problems.push(format!(
+                    "not joining the network {}: {why}",
+                    upstream.network
+                ));
                 continue;
             }
             // A network that Compose is about to make anew is joined once it has done so.
@@ -861,9 +1053,7 @@ fn hand(
     match docker::load(host, &text) {
         Ok(()) => {
             state.refused = None;
-            applied
-                .changes
-                .push("gave the gateway its new configuration".to_owned());
+            applied.changes.push(LOADED.to_owned());
             Ok(true)
         }
         Err(message) => {

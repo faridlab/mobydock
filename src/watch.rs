@@ -244,12 +244,17 @@ impl<'a> Watcher<'a> {
                 .findings
                 .iter()
                 .any(|finding| finding.label == status::SERVICES);
+        // Asked at every look: a gateway that stopped takes every name down.
+        let names = gateway::running(self.stack, self.machine, self.data.as_deref());
         let mut looks = BTreeMap::new();
-        for finding in seen.findings.iter().chain(&slow) {
+        for finding in seen.findings.iter().chain(&slow).chain(&names) {
             let detail = finding.detail.clone().into_string();
             let look = match finding.outcome {
                 Outcome::Fail | Outcome::Warn => Look::Bad(detail),
                 Outcome::Ok => Look::Good(detail),
+                // What cannot be looked at is no news about these: a gateway that stopped would
+                // otherwise end the problem of a certificate.
+                Outcome::Unknown if gateway::of_names(&finding.label) => Look::Between,
                 Outcome::Unknown => Look::Good(format!("can no longer be checked: {detail}")),
             };
             looks.insert(finding.label.clone(), look);
@@ -343,7 +348,12 @@ impl<'a> Watcher<'a> {
         if complete {
             // What is not in the stack any more cannot be a problem.
             let gone: BTreeSet<String> = self.memory.problems.keys().cloned().collect();
+            let unread = looks.contains_key(gateway::CERTIFICATES);
             for name in gone {
+                // Without the file of the gateway nobody knows which addresses there are.
+                if unread && gateway::of_names(&name) {
+                    continue;
+                }
                 looks
                     .entry(name)
                     .or_insert_with(|| Look::Good("no longer there".to_owned()));

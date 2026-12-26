@@ -117,6 +117,7 @@ impl Machine for Server {
         _: Duration,
     ) -> Result<Output, RunError> {
         assert_eq!(program, "curl");
+        assert_eq!(args.first(), Some(&"--disable"));
         assert!(!args.join(" ").contains("bot-secret"), "{args:?}");
         assert!(input.contains(&format!("https://api.telegram.org/bot{TOKEN}/sendMessage")));
         assert!(input.contains("chat_id=-42"), "{input}");
@@ -395,4 +396,21 @@ fn watching_needs_its_settings() {
     let other = stack_with("    watch: {telegram: {token_setting: NOPE, chat_setting: CHAT}}\n");
     let error = Watcher::new(&other, &server).err().unwrap().to_string();
     assert!(error.contains("`NOPE`"), "{error}");
+}
+
+#[test]
+fn a_certificate_that_cannot_be_looked_at_is_no_good_news() {
+    let (server, stack) = (Server::new(), stack());
+    server.certificate.set("Jan 20 08:00:00 2027 GMT");
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    assert_eq!(server.look(&mut watcher, 10).len(), 1);
+    // Nothing answers, so no end date is read: the problem is neither over nor new.
+    server.certificate.set("");
+    server.stays_silent(&mut watcher, 60);
+    server.certificate.set("Jan  1 00:00:00 2030 GMT");
+    let told = server.look(&mut watcher, 60);
+    assert!(
+        told[0].contains("\u{1f7e2} certificate: over after"),
+        "{told:?}"
+    );
 }

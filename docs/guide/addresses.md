@@ -52,7 +52,7 @@ A gateway is either for this machine only (names that end in `.localhost`) or pu
 ### What you need
 
 - A server with a public IPv4 address, and IPv6 if you use it, with ports 80 and 443 free and open in the firewall of your
-  provider.
+  provider. UDP 443 is opened too, for HTTP/3.
 - A domain, and the right to change its DNS records.
 - Docker with the Compose plugin, `curl`, and [Orcargo](../../README.md#install).
 
@@ -139,6 +139,14 @@ orcargo gateway add shop shop.example.com --service web --port 8080 --leads-here
 
 If it does not, the certificate authority refuses, and it allows only a few refusals: Let's Encrypt 5 for one name in an hour.
 
+**Many names under one domain:** Let's Encrypt gives a registered domain (`example.com` with everything under it) 50 new
+certificates in 7 days. The gateway asks for up to 10 new names in an hour, so a machine with many names under one domain
+reaches that in five hours; the next names then wait for days. Renewals, which Caddy announces as such, are not counted.
+
+A container that takes the name of a certificate authority (such as `acme-v02.api.letsencrypt.org`) as an alias would get
+the gateway's requests for certificates. The gateway does not join its network, and `gateway status` says which container it
+is.
+
 ### Certificates
 
 Caddy gets them from Let's Encrypt, or from ZeroSSL, and renews them by itself. They and their private keys are in the Docker
@@ -147,6 +155,8 @@ volume `orcargo-gateway`: do not put it into a backup that others can read. `gat
 same names only 5 certificates in 7 days.
 
 `orcargo status`, `check` and `watch` look at the certificate of each address, and fail when it has less than 14 days left.
+**Nothing warns you by itself:** an alert comes only from `orcargo serve` or `orcargo watch`, for a stack whose settings have a
+[`watch` part](alerts.md). They also tell when the gateway no longer runs.
 
 ### Back to this machine only
 
@@ -233,8 +243,13 @@ The gateway joins the network of each stack that has a name.
 
 ## What to know
 
-- An app sees every visitor come from a private address. A rule such as "trust the internal network" lets everybody in.
-  Headers in which a visitor could claim another address are removed.
+- The connection an app gets always comes from the gateway, a private address: a rule such as "trust the internal network"
+  lets everybody in. The visitor's address is in `X-Forwarded-For`, and headers in which a visitor could claim another one are
+  removed. On Linux it should be the visitor's own address, as Docker passes published ports on there (not yet proven on a real
+  server). On Docker Desktop and similar it is an address of Docker's own network (seen on a Mac), so an app that limits or
+  blocks by address treats all visitors as one.
+- Orcargo runs `curl` for its own questions without your `~/.curlrc`. Only the check of `health.url`, your own address, reads
+  it.
 - A change of the configuration ends open WebSockets after at most an hour, not at once.
 - The gateway listens in a network of its own only, and stacks cannot reach each other through it. A container can still
   reach ports that are open on this machine's own loopback address where Docker lets it, such as through

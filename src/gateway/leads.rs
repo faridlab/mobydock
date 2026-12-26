@@ -90,17 +90,21 @@ pub fn is_public(address: IpAddr) -> bool {
                 || address.is_documentation()
                 || address.is_multicast()
                 || first == 0
+                // Relays of 6to4 (RFC 7526).
+                || (first == 192 && second == 88 && third == 99)
                 || first >= 240
                 // Shared by providers (RFC 6598), for protocols (RFC 6890), for tests (RFC 2544).
                 || (first == 100 && (64..128).contains(&second))
                 || (first == 192 && second == 0 && third == 0)
                 || (first == 198 && (18..20).contains(&second)))
         }
-        // Global unicast is 2000::/3; 2001:db8::/32 and 3fff::/20 are for documentation.
+        // Global unicast is 2000::/3; 2001:db8::/32 and 3fff::/20 are for documentation. 6to4 and
+        // Teredo (2002::/16, 2001::/32) lead to an IPv4 address that was not judged.
         IpAddr::V6(address) => {
             let [first, second, ..] = address.segments();
             first & 0xe000 == 0x2000
-                && !(first == 0x2001 && second == 0x0db8)
+                && !(first == 0x2001 && (second == 0x0db8 || second == 0))
+                && first != 0x2002
                 && !(first == 0x3fff && second & 0xf000 == 0)
         }
     }
@@ -128,7 +132,9 @@ fn ask(machine: &dyn Machine, name: &Name, address: IpAddr, question: &Question)
         IpAddr::V6(address) => format!("{name}:80:[{address}]"),
     };
     let url = format!("http://{name}{PATH}{}", question.path);
+    // `--disable` must be first: no .curlrc may turn on redirects or a proxy.
     let args = [
+        "--disable",
         "--silent",
         "--show-error",
         "--noproxy",
@@ -251,6 +257,10 @@ mod tests {
             "fd00::1",
             "2001:db8::1",
             "::ffff:93.184.216.34",
+            // Ways to carry one kind of address in the other (6to4, Teredo and the 6to4 relays).
+            "2002:c0a8:101::1",
+            "2001::1",
+            "192.88.99.1",
         ] {
             assert!(!is_public(address.parse().unwrap()), "{address}");
         }
@@ -363,6 +373,8 @@ mod tests {
         let net = Net::new(&["93.184.216.34"], "192.168.1.2", Some("ours"));
         assert_eq!(net.look(true), Leads::Here);
         let asked = net.asked.lock().unwrap().join("\n");
+        // No file of the person's own for curl: it could turn on redirects or a proxy.
+        assert!(asked.starts_with("--disable "), "{asked}");
         assert!(
             asked.contains("--resolve shop.example.com:80:93.184.216.34"),
             "{asked}"

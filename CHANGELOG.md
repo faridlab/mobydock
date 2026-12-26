@@ -15,7 +15,9 @@ Names for stacks, on your own machine and on a server.
 - `orcargo gateway install --public` serves public names on ports 80 and 443 with certificates that Caddy gets and renews. A
   certificate is asked for only once the name leads to the machine; `gateway status` shows the DNS record to make.
   Docker opens the ports past a firewall such as `ufw`.
-- `orcargo status`, `check` and `watch` warn about the certificate of each public address.
+- `orcargo status`, `check` and `watch` warn about the certificate of each public address. `check` and `watch` also say when
+  the gateway no longer runs, and `check` calls a route good only when a gateway serves it.
+- Orcargo's own `curl` calls, also the Telegram alerts, no longer read `~/.curlrc`; the check of `health.url` still does.
 - The panel has a screen **Addresses**: every name with its link and state, and the gateway. Admins and owners add, remove and
   give names there; the page of a stack and the list of stacks show the links. For a public name it shows the DNS record to
   make and how long the certificate holds.

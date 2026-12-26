@@ -194,7 +194,9 @@ pub(crate) fn certificate_at(
             "the address does not start with https://",
         );
     }
+    // `--disable` must be first: no .curlrc may turn on redirects or a proxy.
     let mut args = vec![
+        "--disable",
         "--silent",
         "--verbose",
         "--head",
@@ -330,5 +332,66 @@ mod tests {
         let text = "one\ntwo\n\u{1b}[31mthree hunter2222\u{1b}[0m\n\nfour\u{7}\n";
         assert_eq!(message_of(&settings, text), "two | three [hidden] | four");
         assert!(message_of(&settings, &"x".repeat(1_000)).chars().count() <= LONGEST_MESSAGE + 1);
+    }
+
+    #[test]
+    fn a_certificate_is_asked_for_without_the_curlrc_of_the_person() {
+        use crate::machine::{Output, RunError};
+        use std::path::Path;
+
+        struct First(std::cell::RefCell<Vec<String>>);
+        impl Machine for First {
+            fn run(&self, _: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
+                self.0
+                    .borrow_mut()
+                    .extend(args.first().map(ToString::to_string));
+                Err(RunError::Missing("curl".to_owned()))
+            }
+            fn feed(&self, _: &str, _: &[&str], _: &str, _: Duration) -> Result<Output, RunError> {
+                unreachable!()
+            }
+            fn step(
+                &self,
+                _: &str,
+                _: &[(&str, &str)],
+                _: &mut dyn FnMut(&str),
+            ) -> Result<bool, RunError> {
+                unreachable!()
+            }
+            fn read(&self, _: &Path) -> std::io::Result<String> {
+                unreachable!()
+            }
+            fn create(&self, _: &Path, _: &str) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn replace(&self, _: &Path, _: &str) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn list(&self, _: &Path) -> std::io::Result<Vec<String>> {
+                unreachable!()
+            }
+            fn append(&self, _: &Path, _: &str) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn has_variable(&self, _: &str) -> bool {
+                false
+            }
+            fn locked(&self, _: &Path) -> bool {
+                false
+            }
+            fn wait(&self, _: Duration) {}
+            fn exists(&self, _: &Path) -> bool {
+                false
+            }
+            fn port_in_use(&self, _: &str, _: u16) -> bool {
+                false
+            }
+            fn now(&self) -> u64 {
+                0
+            }
+        }
+        let machine = First(std::cell::RefCell::default());
+        certificate(&machine, "https://shop.example.com/");
+        assert_eq!(*machine.0.borrow(), ["--disable"]);
     }
 }
