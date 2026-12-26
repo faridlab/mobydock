@@ -669,11 +669,13 @@ fn notes_of(
     if let Some(row) = row.filter(|row| row.state == "running") {
         // Docker's words are left out: a note is read by everybody who signs in.
         let (closed, _) = super::closed_to(host, row.https.is_some(), rows, plan, row);
-        notes.extend(
-            closed
-                .into_iter()
-                .map(|(network, why)| format!("the network {network} is not joined: {why}")),
-        );
+        notes.extend(closed.into_iter().map(|(network, why)| {
+            if row.networks.contains(&network) {
+                format!("{why}; the gateway stays in that network")
+            } else {
+                format!("the network {network} is not joined: {why}")
+            }
+        }));
     }
     notes
 }

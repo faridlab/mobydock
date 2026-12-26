@@ -921,8 +921,10 @@ impl Served {
     }
 }
 
+/// After this long a name without a certificate is a problem.
+const A_DAY: u64 = 24 * 60 * 60;
 /// The label of the finding about the gateway itself.
-const RUNNING: &str = "gateway of names";
+pub(crate) const RUNNING: &str = "gateway of names";
 /// The label of the finding about certificates that nobody can list.
 pub(crate) const CERTIFICATES: &str = "certificates";
 
@@ -935,8 +937,11 @@ pub(crate) fn of_names(label: &str) -> bool {
 #[must_use]
 pub fn running(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Option<Finding> {
     let data = data?;
-    // A file that cannot be read is said by [`certificates`].
-    let state = file::read(machine, data).ok()?;
+    // Without the file nobody knows whether a gateway is meant to run.
+    let state = match file::read(machine, data) {
+        Ok(state) => state,
+        Err(why) => return Some(Finding::new(RUNNING, Outcome::Unknown, why)),
+    };
     let named = !stack.settings.routes.is_empty()
         || state
             .names
@@ -949,6 +954,48 @@ pub fn running(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Opt
         Served::Running { .. } => Finding::new(RUNNING, Outcome::Ok, "runs"),
         Served::Not { outcome, why, .. } => Finding::new(RUNNING, outcome, why),
     })
+}
+
+/// Containers that take the name of a certificate authority in a network of the gateway or of this
+/// stack, on a public gateway.
+#[must_use]
+pub fn authorities(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Vec<Finding> {
+    let Some(data) = data else {
+        return Vec::new();
+    };
+    let named = !stack.settings.routes.is_empty()
+        || file::read(machine, data).is_ok_and(|state| {
+            state.names.iter().any(|holder| {
+                holder.folder == stack.folder && holder.environment == stack.environment
+            })
+        });
+    if !named
+        || !matches!(
+            Served::look(machine, data),
+            Served::Running { public: true }
+        )
+    {
+        return Vec::new();
+    }
+    let finding = |outcome, why: String| Finding::new("names of authorities", outcome, why);
+    let looked = docker::containers(machine).and_then(|(rows, _)| {
+        let networks = rows
+            .iter()
+            .filter(|row| row.name == docker::NAME || Path::new(&row.folder) == stack.folder)
+            .flat_map(|row| row.networks.iter().map(String::as_str))
+            .collect();
+        super::closed(machine, &rows, &networks)
+    });
+    match looked {
+        Ok(closed) => closed
+            .into_values()
+            .map(|why| finding(Outcome::Fail, why))
+            .collect(),
+        Err(why) => vec![finding(
+            Outcome::Unknown,
+            format!("cannot tell which names the containers take: {why}"),
+        )],
+    }
 }
 
 /// The certificate of each public address of a stack, as the gateway of this machine gives it. It
@@ -982,6 +1029,24 @@ pub fn certificates(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -
             }
             let mut finding = certificate(machine, &holder.name, state.https_port);
             finding.label = label;
+            // Not while the gateway does not run: that says nothing about the certificate.
+            let overdue = finding.outcome == Outcome::Unknown
+                && holder.given.is_some_and(|at| {
+                    machine.now().checked_sub(at).is_some_and(|past| past > A_DAY)
+                })
+                && data.is_some_and(|data| {
+                    matches!(
+                        Served::look(machine, data),
+                        Served::Running { public: true }
+                    )
+                });
+            if overdue {
+                return Finding::new(
+                    finding.label,
+                    Outcome::Fail,
+                    "no certificate a day after it was asked for; `orcargo gateway status` says why",
+                );
+            }
             finding
         })
         .collect()

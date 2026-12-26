@@ -143,9 +143,10 @@ If it does not, the certificate authority refuses, and it allows only a few refu
 certificates in 7 days. The gateway asks for up to 10 new names in an hour, so a machine with many names under one domain
 reaches that in five hours; the next names then wait for days. Renewals, which Caddy announces as such, are not counted.
 
-A container that takes the name of a certificate authority (such as `acme-v02.api.letsencrypt.org`) as an alias would get
-the gateway's requests for certificates. The gateway does not join its network, and `gateway status` says which container it
-is.
+A container that answers to the name of a certificate authority (such as `acme-v02.api.letsencrypt.org`, as its name, an
+alias or its host name) gets the gateway's requests for certificates. The gateway does not join a network with such a container.
+If it is in that network already, it stays, so that the sites there run on, and certificates can then not be asked for or
+renewed: `gateway apply`, `gateway status` and `check` name the container. Remove the name.
 
 ### Certificates
 
@@ -155,6 +156,7 @@ volume `orcargo-gateway`: do not put it into a backup that others can read. `gat
 same names only 5 certificates in 7 days.
 
 `orcargo status`, `check` and `watch` look at the certificate of each address, and fail when it has less than 14 days left.
+A name that has no certificate a day after it was asked for fails in `check` and `watch` too.
 **Nothing warns you by itself:** an alert comes only from `orcargo serve` or `orcargo watch`, for a stack whose settings have a
 [`watch` part](alerts.md). They also tell when the gateway no longer runs.
 

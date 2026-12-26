@@ -26,6 +26,9 @@ pub struct Holder {
     /// Whether the name was given to Caddy to get a certificate for.
     #[serde(default)]
     pub certificate: bool,
+    /// When that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<u64>,
 }
 
 /// What the gateway answers when Orcargo asks whether a name leads to it. Both are random, made once

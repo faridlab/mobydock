@@ -37,10 +37,10 @@ use crate::report::Outcome;
 use crate::stacks::{self, ListError, Listed};
 use crate::store::{AccessError, Added, Certificate, Number, Store, StoreError};
 pub use commands::{
-    add, certificates, findings, forget_added, give, install, keep_added, keep_given, leave_stack,
-    remove, remove_address, running, Install, New, Still,
+    add, authorities, certificates, findings, forget_added, give, install, keep_added, keep_given,
+    leave_stack, remove, remove_address, running, Install, New, Still,
 };
-pub(crate) use commands::{of_names, CERTIFICATES};
+pub(crate) use commands::{of_names, CERTIFICATES, RUNNING};
 pub use follow::follow;
 use leads::Leads;
 use name::Name;
@@ -349,6 +349,7 @@ fn holders(
                 environment: stack.at.environment.clone(),
                 folder: stack.at.folder.clone(),
                 certificate: given(certificates, &held.name),
+                given: certificates.get(&held.name).and_then(|one| one.given),
             })
         })
         .collect()
@@ -404,7 +405,7 @@ fn give_certificates<M: Machine + Send + 'static>(
         .certificates
         .values()
         .filter_map(|one| one.given)
-        .filter(|at| now.saturating_sub(*at) < HOUR)
+        .filter(|at| within(now, *at, HOUR))
         .count();
     let mut lines = Vec::new();
     let mut any = false;
@@ -695,8 +696,8 @@ impl Carried<'_> {
             let (closed, said) = closed_to(self.host, public, rows, &plan, gateway);
             let said = said.map(|said| format!("asked which names containers take: {said}"));
             self.applied.problems.extend(said);
-            let mut joined = join(self.host, gateway, &plan, asked, &closed, self.applied);
-            shut(self.host, &mut joined, &closed, self.applied);
+            let joined = join(self.host, gateway, &plan, asked, &closed, self.applied);
+            report(&joined, &closed, self.applied);
             let wanted = config(
                 address,
                 &plan,
@@ -773,7 +774,7 @@ const AUTHORITIES: [&str; 3] = [
     "api.zerossl.com",
 ];
 
-/// The networks the gateway must not be in, each with why.
+/// The networks the gateway must not join, each with why.
 type Closed = BTreeMap<String, String>;
 
 /// Which of these networks hold a container that takes the name of a certificate authority.
@@ -801,8 +802,8 @@ fn closed(
         .filter(|(_, network, name)| networks.contains(network.as_str()) && authority(name))
         .map(|(container, network, name)| {
             let why = format!(
-                "{container} answers to the name {name} there, and no certificate could be asked for; remove that \
-                 alias or container"
+                "{container} answers to the name {name} in the network {network}, so requests for certificates go \
+                 there; remove that alias or container"
             );
             (network, why)
         })
@@ -819,29 +820,14 @@ fn all_networks<'a>(plan: &'a Plan, gateway: &'a docker::Row) -> BTreeSet<&'a st
         .collect()
 }
 
-/// Leaves the networks that are closed, and takes them from those that are joined.
-fn shut(host: &dyn Machine, joined: &mut BTreeSet<String>, closed: &Closed, applied: &mut Applied) {
+/// Says which of the networks the gateway is in are closed. It stays in them: leaving could take a
+/// running site down, of another stack too, for a certificate that may not be due for weeks.
+fn report(joined: &BTreeSet<String>, closed: &Closed, applied: &mut Applied) {
     for (network, why) in closed {
-        if !joined.contains(network) {
-            continue;
-        }
-        // Its own network it cannot leave.
-        if network == docker::NAME {
-            applied
-                .problems
-                .push(format!("in the network {network}, {why}"));
-            continue;
-        }
-        match docker::disconnect(host, network) {
-            Ok(()) => {
-                joined.remove(network);
-                applied
-                    .problems
-                    .push(format!("left the network {network}: {why}"));
-            }
-            Err(failed) => applied.problems.push(format!(
-                "cannot leave the network {network}, where {why}: {failed}"
-            )),
+        if joined.contains(network) {
+            applied.problems.push(format!(
+                "{why}; the gateway stays in that network, so that what it serves there runs on"
+            ));
         }
     }
 }
@@ -851,7 +837,7 @@ fn shut(host: &dyn Machine, joined: &mut BTreeSet<String>, closed: &Closed, appl
 const APART: u64 = 20;
 const ORDER: u64 = 10 * 60;
 
-/// The networks a gateway must not be in. Unless it can be told whose names are in a network, a
+/// The networks a gateway must not join. Unless it can be told whose names are in a network, a
 /// public gateway joins none. Docker's own words about that come apart from the reasons, which a
 /// viewer of the panel reads.
 fn closed_to(
@@ -879,8 +865,14 @@ fn closed_to(
     }
 }
 
+/// Whether `at` is less than `seconds` before `now`. A time in the future, as after a clock was set
+/// back, counts as long ago, so that it holds nothing up.
+fn within(now: u64, at: u64, seconds: u64) -> bool {
+    now.checked_sub(at).is_some_and(|past| past < seconds)
+}
+
 fn loaded_just(host: &dyn Machine, loaded: Option<u64>) -> bool {
-    loaded.is_some_and(|at| host.now().saturating_sub(at) < APART)
+    loaded.is_some_and(|at| within(host.now(), at, APART))
 }
 
 /// Whether loading `wanted` now would break off the order of a first certificate.
@@ -913,7 +905,7 @@ fn ordering(
             certificates
                 .get(name)
                 .and_then(|one| one.given)
-                .is_some_and(|at| now.saturating_sub(at) < ORDER)
+                .is_some_and(|at| within(now, at, ORDER))
         })
         .any(|name| commands::certificate(host, &name, https).outcome == Outcome::Unknown)
 }
@@ -1047,7 +1039,7 @@ fn hand(
     let text = wanted.to_string();
     let now = host.now();
     if let Some(last) = state.refused.as_ref().filter(|last| {
-        last.container == container && last.config == text && now.saturating_sub(last.at) < AGAIN
+        last.container == container && last.config == text && within(now, last.at, AGAIN)
     }) {
         return Err(refused(&last.message));
     }

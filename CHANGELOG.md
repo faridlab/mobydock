@@ -7,7 +7,9 @@ break something, and says so here.
 
 Names for stacks, on your own machine and on a server.
 
-**Before you upgrade:** once this version has opened the data folder, 0.5.0 cannot open its database any more.
+**Before you upgrade:** once this version has opened the data folder, 0.5.0 cannot open its database any more. Keep a copy:
+stop `serve` first (`systemctl stop orcargo.socket orcargo.service`, with `--user` for a service of your own; on a Mac
+`orcargo service remove`, and install it again after), then copy the whole [data folder](docs/guide/stacks.md#the-data-folder).
 
 - `orcargo gateway install` starts one Caddy container that serves names such as `http://shop.localhost`, taken from `routes` in
   `orcargo.yaml` or added with `orcargo gateway add`. No file of a stack changes and no port needs to be published.

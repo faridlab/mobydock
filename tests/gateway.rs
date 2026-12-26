@@ -70,6 +70,8 @@ struct State {
     names_fail: Option<&'static str>,
     /// The address of the container of the stack, when it is not the usual one.
     moved: Option<&'static str>,
+    /// The host name of the container of the stack.
+    hostname: Option<&'static str>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -221,8 +223,9 @@ impl Machine for Docker {
                 }
                 let aliases = serde_json::json!([state.alias.unwrap_or("web")]);
                 said(format!(
-                    "\"/shop-web-1\"\t{}\n",
-                    serde_json::json!({"shop_default": {"Aliases": aliases, "DNSNames": null}})
+                    "\"/shop-web-1\"\t{}\t\"{}\"\n",
+                    serde_json::json!({"shop_default": {"Aliases": aliases, "DNSNames": null}}),
+                    state.hostname.unwrap_or("c1")
                 ))
             }
             ["inspect", ..] if state.moved.is_some() => said(format!(
@@ -829,17 +832,24 @@ fn a_network_where_a_container_takes_the_name_of_an_authority_is_not_joined() {
         "{:?}",
         status.notes
     );
-    // Also one that was joined before the name appeared is left.
+    // One that was joined before the name appeared stays: leaving could take a running site down.
     test.set(|state| state.alias = None);
     test.apply();
     test.set(|state| state.alias = Some("api.zerossl.com"));
     test.did();
-    test.apply();
+    let applied = test.apply();
     let did = test.did();
     assert!(
-        did.iter().any(|call| call.contains("network disconnect")),
+        !did.iter().any(|call| call.contains("network disconnect")),
         "{did:?}"
     );
+    let said = applied.problems.join("\n");
+    assert!(said.contains("shop-web-1 answers to the name"), "{said}");
+    let stack = loaded_stack(&test);
+    let found = gateway::authorities(&stack, &test.docker, Some(&test.data()));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].outcome, Outcome::Fail);
+    assert!(found[0].detail.clone().into_string().contains("shop-web-1"));
 }
 
 #[test]
@@ -885,6 +895,11 @@ fn new_configurations_wait_while_a_first_certificate_is_asked_for() {
     assert!(applied.again, "{applied:?}");
     assert_eq!(loads(&test), 0, "{applied:?}");
     test.set(|state| state.now += 30);
+    round(&mut test, &mut pace);
+    assert_eq!(loads(&test), 1);
+    // A clock that was set back holds nothing up.
+    test.set(|state| state.now -= 500);
+    test.set(|state| state.moved = Some("172.20.0.11"));
     round(&mut test, &mut pace);
     assert_eq!(loads(&test), 1);
 }
@@ -1393,5 +1408,18 @@ fn a_stack_that_leaves_the_list_while_its_address_is_added_is_said_to_be_unknown
     assert!(
         matches!(error, GatewayError::List(ListError::Unknown(_))),
         "{error}"
+    );
+}
+
+#[test]
+fn a_host_name_of_a_container_counts_as_a_name_it_answers_to() {
+    let mut test = Test::new("hostname");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.hostname = Some("acme.zerossl.com"));
+    let applied = test.apply();
+    let said = applied.problems.join("\n");
+    assert!(
+        said.contains("answers to the name acme.zerossl.com"),
+        "{said}"
     );
 }
