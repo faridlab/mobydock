@@ -27,6 +27,9 @@ const PAUSE: Duration = Duration::from_secs(2);
 /// Why a change did not start, or how it failed.
 #[derive(Debug, Error)]
 pub enum UpdateError {
+    /// Only the removal can continue once the final backup has been made.
+    #[error("this app has entered removal")]
+    Removing,
     /// The settings file has no update steps.
     #[error("no `update` steps are set for this environment")]
     NotSet,
@@ -125,6 +128,9 @@ impl<'a> Change<'a> {
         machine: &'a dyn Machine,
         person: &'a mut dyn Person,
     ) -> Result<Self, UpdateError> {
+        if crate::act::removal_started(stack, machine) {
+            return Err(UpdateError::Removing);
+        }
         let Some(setting) = &stack.settings.version_setting else {
             return Err(UpdateError::NotSet);
         };

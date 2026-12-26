@@ -401,6 +401,19 @@ A confirmed owner removes a variable from future starts.
 {}
 ```
 
+### `POST stacks/<id>/remove`
+
+A freshly confirmed owner orders removal of a managed app. The job makes the final backup first.
+Its ID is used with the stack's usual job endpoint.
+
+```json request
+{"name":"database"}
+```
+
+```json answer
+{"id":1}
+```
+
 ### `DELETE stacks/<id>`
 
 Takes the stack off the list. Nothing of the stack is touched.

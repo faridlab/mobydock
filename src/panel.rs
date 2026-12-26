@@ -25,7 +25,7 @@ use crate::report::Report;
 use crate::stacks::{Listed, State};
 use crate::store::Number;
 use crate::text::{self, ProgramText};
-use crate::{check, compose, status, version, watch};
+use crate::{act, check, compose, status, version, watch};
 
 /// Pages that ask at the same time get one look: it runs Docker and the commands of the stack.
 const FRESH: Duration = Duration::from_secs(5);
@@ -376,6 +376,34 @@ impl<M: Machine + Sync> Panel<M> {
             .clone()
     }
 
+    pub(crate) fn remove_app(&self, number: Number, who: &Asker, name: String) -> Answer {
+        let sites = self.sites();
+        let site = sites
+            .iter()
+            .find(|site| site.number == number && site.managed)
+            .ok_or_else(unknown)?;
+        let ready = site.ready.as_ref().map_err(|_| {
+            refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the app settings cannot be used",
+            )
+        })?;
+        if ready.stack.name != name {
+            return Err(refuse(
+                StatusCode::BAD_REQUEST,
+                "type the app's name to remove it",
+            ));
+        }
+        if act::removed(&ready.stack, &ready.machine) {
+            return Err(refuse(StatusCode::CONFLICT, "the app was removed already"));
+        }
+        ready.begin_order(
+            &self.launch,
+            who,
+            &Order::Change(job::ChangeOrder::RemoveApp { name }),
+        )
+    }
+
     /// Answers a request. A change goes on in a program of its own.
     ///
     /// # Errors
@@ -541,6 +569,9 @@ impl<M: Machine + Sync> Site<M> {
         if let Some(fields) = overview.as_object_mut() {
             if self.managed {
                 fields.insert("managed".to_owned(), json!(true));
+                if ready.is_some_and(|ready| act::removed(&ready.stack, &ready.machine)) {
+                    fields.insert("removed".to_owned(), json!(true));
+                }
             }
             if let Some(why) = why {
                 fields.insert("problem".to_owned(), json!(ProgramText::from(why)));
@@ -747,6 +778,13 @@ impl<M: Machine + Sync> Ready<M> {
     fn begin(&self, launch: &Launch, asker: &Asker, body: &str) -> Answer {
         let order: Order = object(body)
             .ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "this is not something to do"))?;
+        if order.is_removal() {
+            return Err(refuse(StatusCode::FORBIDDEN, "use the app removal form"));
+        }
+        self.begin_order(launch, asker, &order)
+    }
+
+    fn begin_order(&self, launch: &Launch, asker: &Asker, order: &Order) -> Answer {
         let jobs = self.jobs();
         let last = jobs
             .last()
@@ -758,7 +796,7 @@ impl<M: Machine + Sync> Ready<M> {
                 format!("\"{}\" still runs", last.title),
             ));
         }
-        let order_text = text_of(&order)?;
+        let order_text = text_of(order)?;
         let (id, file) = jobs
             .begin(&order.title(), self.machine.now(), Some(asker))
             .map_err(|error| match error.kind() {

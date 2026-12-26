@@ -60,6 +60,10 @@ Orcargo uses its ordinary stack commands for the generated files. Adopting a sta
 existing folder and leaves its files and data there.
 
 Creating an image or catalogue app in the panel requires a freshly confirmed owner session.
-A pasted Compose file is reviewed and approved in the terminal, where Orcargo will show its host
-access and published ports before it runs. The removal flow takes a final backup first and keeps
-the files, backups and volumes.
+A pasted Compose file is reviewed and approved in the terminal, where Orcargo shows its host
+access and published ports.
+
+To remove a managed app, choose **Remove app** and type its name. The background job must verify
+a final backup before it removes the containers. A failed backup ends the job and leaves the
+containers in place. The active stack list drops the app after successful removal, and the activity
+still links to the job. Its files, backups and volumes stay on the host.

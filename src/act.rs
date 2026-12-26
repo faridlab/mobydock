@@ -1,5 +1,9 @@
 //! Starting and stopping what a stack already has. Going to another version is the work of `update`.
 
+mod removal;
+
+pub(crate) use removal::{removal_started, remove, removed};
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -39,6 +43,9 @@ pub enum Action {
 /// Why it was not done.
 #[derive(Debug, Error)]
 pub enum ActError {
+    /// An app was removed or the removal is in progress.
+    #[error("this app has entered removal")]
+    Removing,
     /// The version that would start may not fit the database.
     #[error("{0}. Starting it now could run a version that does not fit the database: finish the update, or go back")]
     Unfinished(String),
@@ -90,6 +97,9 @@ pub fn run(
     person: &mut dyn Person,
     action: &Action,
 ) -> Result<(), ActError> {
+    if removal_started(stack, machine) {
+        return Err(ActError::Removing);
+    }
     let settings = probe::settings(stack, machine).map_err(ActError::Settings)?;
     let docker = |error: String| ActError::Docker(message_of(&settings, &error));
     if !matches!(action, Action::Stop { .. } | Action::StopAll) {

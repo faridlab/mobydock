@@ -35,6 +35,9 @@ docker compose run --rm -T --no-deps snapshot tar -C /data -cf - . > "$staged"
 test -s "$staged"
 mv "$staged" "$archive"
 date +%s > backups/latest
+if [ "${ORCARGO_FINAL_BACKUP:-0}" = 1 ]; then
+  resume=false
+fi
 "#;
 
 const RESTORE: &str = r#"set -eu

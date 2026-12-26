@@ -133,7 +133,10 @@ The design for managed apps is in [apps.md](apps.md).
   *Proof:* signed into a throwaway panel in Chrome, opened the app and saw its version, variables,
   and address. The address served the app through an isolated gateway. Opened the live container
   log and used **Go back** to start the previous image again.
-- [ ] **5.9** Remove an app: a last backup, stop, remove its containers. Its data stays until a person removes it by name. `core`
+- [x] **5.9** Remove a managed app after the owner confirms its name. A successful final backup is required before removing
+  its containers. The app files, backups and data volumes stay on the host. `core`
+  *Proof:* a wrong name and an ordinary stack order were refused. A failed backup left its container
+  running. A successful removal kept the app folder, the archive and the named data volume.
 
 ## 0.8.0: your code, built
 

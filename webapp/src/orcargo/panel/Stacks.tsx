@@ -3,6 +3,7 @@ import { ToneChip } from "@/components/desk/ToneChip";
 import { Callout } from "@/components/page/Callout";
 import { Card } from "@/components/page/Card";
 import { api, type Stack, send } from "../api";
+import { JobWindow } from "../JobWindow";
 import s from "../page.module.css";
 import { Button, Mark } from "../parts";
 import { running, wrong } from "../report";
@@ -29,7 +30,7 @@ export function Stacks({
   problems: Watch[] | undefined;
   addresses: Address[] | undefined;
 }) {
-  const all = stacks.seen?.value;
+  const all = stacks.seen?.value.filter((stack) => !stack.removed);
   // What each row found: what needs fixing comes first. Rows of the same kind keep the order of the list.
   const [ranks, setRanks] = useState<Record<number, number>>({});
   const [creating, setCreating] = useState<"image" | "catalogue">();
@@ -274,6 +275,51 @@ function TakeOff({ stack, onDone }: { stack: Stack; onDone: () => void }) {
   );
 }
 
+function RemoveApp({ stack }: { stack: Stack }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  return (
+    <Card title="Remove app">
+      <p>
+        Orcargo must finish a final backup before it removes the containers. Files, backups and
+        volumes are kept.
+      </p>
+      <Button
+        onClick={() => {
+          setName("");
+          setOpen(true);
+        }}
+      >
+        Remove app…
+      </Button>
+      {open ? (
+        <ActWindow
+          title="Remove app"
+          yes="Back up and remove"
+          danger
+          onClose={() => setOpen(false)}
+          work={async () => {
+            const job = await send<{ id: number }>(`stacks/${stack.number}/remove`, "POST", {
+              name,
+            });
+            setOpen(false);
+            go(`stacks/${stack.number}/change/${job.id}`);
+          }}
+        >
+          <p>Type {stack.name} to confirm.</p>
+          <Field
+            label="App name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            autoFocus
+          />
+        </ActWindow>
+      ) : null}
+    </Card>
+  );
+}
+
 /** One stack, with everything that the role of the person allows. */
 export function StackPage({
   me,
@@ -311,13 +357,28 @@ export function StackPage({
             ? "There is no stack with this number on the list."
             : (stacks.problem ?? "One moment…")}
         </p>
+      ) : stack.removed ? (
+        <>
+          <Callout tone="neutral" title="App removed">
+            Its files, backups and volumes are still available on the host.
+          </Callout>
+          {route.change !== undefined && atLeast(me.role, "operator") ? (
+            <JobWindow
+              stack={stack.number}
+              environment={stack.environment}
+              only={route.change}
+              onClose={() => go(`stacks/${stack.number}`)}
+              onEnd={stacks.again}
+            />
+          ) : null}
+        </>
       ) : stack.problem ? (
         <Callout tone="bad" title="This stack cannot be used" role="alert">
           <span className={s.why}>{stack.problem}</span>
         </Callout>
       ) : (
         <StackView
-          key={stack.number}
+          key={`${stack.number}/${route.change ?? ""}`}
           number={stack.number}
           stack={stack}
           addresses={addressesOf(addresses, stack.number)}
@@ -327,8 +388,11 @@ export function StackPage({
           onChangeClosed={() => go(`stacks/${stack.number}`)}
         />
       )}
-      {stack?.managed && !stack.problem && me.role === "owner" ? (
-        <Variables key={stack.number} number={stack.number} />
+      {stack?.managed && !stack.problem && !stack.removed && me.role === "owner" ? (
+        <>
+          <Variables key={stack.number} number={stack.number} />
+          <RemoveApp key={`remove/${stack.number}`} stack={stack} />
+        </>
       ) : null}
       {stack && atLeast(me.role, "admin") ? (
         <TakeOff
