@@ -128,7 +128,10 @@ The design for managed apps is in [apps.md](apps.md).
   Rollback restored the first record and the earlier image. The second record was gone. Both web apps served
   their setup page and completed a backup.
 - [ ] **5.8** The page of an app: its versions, "go back", its variables, its addresses, its logs. `page`
-- [ ] **5.9** Remove an app: a last backup, stop, remove its containers. Its data stays until a person removes it by name. `core`
+- [x] **5.9** Remove a managed app after the owner confirms its name. A successful final backup is required before removing
+  its containers. The app files, backups and data volumes stay on the host. `core`
+  *Proof:* a wrong name and an ordinary stack order were refused. A failed backup left its container
+  running. A successful removal kept the app folder, the archive and the named data volume.
 
 ## 0.8.0: your code, built
 

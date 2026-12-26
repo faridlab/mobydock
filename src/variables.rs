@@ -83,6 +83,8 @@ pub(crate) enum Error {
     Version,
     #[error("the stack is not a managed app")]
     Missing,
+    #[error("this app has entered removal")]
+    Removing,
     #[error(transparent)]
     Access(#[from] AccessError),
     #[error(transparent)]
@@ -204,6 +206,9 @@ pub(crate) fn apply(
         return Err(Error::Version);
     }
     let _lock = lock::change(&stack)?;
+    if crate::act::removal_started(&stack, machine) {
+        return Err(Error::Removing);
+    }
     let dotenv = stack.folder.join(".env");
     let mode = trust::entry(&dotenv).map_err(|_| Error::Env)?;
     if stack.settings.env_file.as_deref() != Some(Path::new(".env"))

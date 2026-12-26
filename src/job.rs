@@ -45,6 +45,11 @@ pub enum Order {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChangeOrder {
+    /// Take the final backup and remove a managed app's containers.
+    RemoveApp {
+        /// The name the owner typed.
+        name: String,
+    },
     /// `orcargo update`.
     Update {
         /// To which one.
@@ -68,6 +73,10 @@ pub enum Choice {
 }
 
 impl Order {
+    pub(crate) const fn is_removal(&self) -> bool {
+        matches!(self, Self::Change(ChangeOrder::RemoveApp { .. }))
+    }
+
     /// What the person sees as its name.
     #[must_use]
     pub fn title(&self) -> String {
@@ -79,6 +88,7 @@ impl Order {
             Self::Act(Action::StopAll) => "Stop everything".to_owned(),
             Self::Change(ChangeOrder::Update { version }) => format!("Update to {version}"),
             Self::Change(ChangeOrder::Rollback { .. }) => "Go back".to_owned(),
+            Self::Change(ChangeOrder::RemoveApp { .. }) => "Remove app".to_owned(),
         }
     }
 
@@ -103,6 +113,9 @@ impl Order {
                 });
                 update::rollback(stack, machine, person, database)
                     .map_err(|error| error.to_string())
+            }
+            Self::Change(ChangeOrder::RemoveApp { name }) => {
+                act::remove(stack, machine, person, name).map_err(|error| error.to_string())
             }
         }
     }

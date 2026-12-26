@@ -39,13 +39,14 @@ pub enum BackupError {
 /// When the backup could not start or its result could not be verified.
 pub fn run(stack: &Stack, machine: &dyn Machine, by: Option<Asker>) -> Result<u64, BackupError> {
     let _lock = lock::change(stack)?;
-    under_lock(stack, machine, by)
+    under_lock(stack, machine, by, false)
 }
 
 pub(crate) fn under_lock(
     stack: &Stack,
     machine: &dyn Machine,
     by: Option<Asker>,
+    final_backup: bool,
 ) -> Result<u64, BackupError> {
     let backup = stack
         .settings
@@ -61,7 +62,8 @@ pub(crate) fn under_lock(
     let started = machine.now();
     history::write(stack, machine, &Event::BackupStarted { time: started, by })?;
     // A backup script can write the data itself, so its output never enters the history.
-    let result = match machine.step(command, &[], &mut |_| {}) {
+    let flags = [("ORCARGO_FINAL_BACKUP", if final_backup { "1" } else { "0" })];
+    let result = match machine.step(command, &flags, &mut |_| {}) {
         Ok(true) => status::backup_time(backup, machine, &settings)
             .map_err(|_| BackupError::Unverified)
             .and_then(|made| {

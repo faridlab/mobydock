@@ -308,6 +308,56 @@ pub fn project(stack: &Stack, machine: &dyn Machine) -> Result<Project, String> 
     .map_err(|error| format!("cannot read the answer of docker compose config: {error}"))
 }
 
+/// The exact container IDs for a Compose project, refusing a project shared with another folder.
+pub(crate) fn owned_container_ids(
+    stack: &Stack,
+    machine: &dyn Machine,
+) -> Result<Vec<String>, String> {
+    let project = project(stack, machine)?;
+    let folder = stack
+        .folder
+        .to_str()
+        .ok_or_else(|| "the app folder is not text".to_owned())?;
+    let filter = format!("label=com.docker.compose.project={}", project.name);
+    let rows = docker(
+        machine,
+        &[
+            "ps",
+            "-a",
+            "--no-trunc",
+            "--filter",
+            &filter,
+            "--format",
+            r#"{{json .ID}}{{"\t"}}{{json (.Label "com.docker.compose.project.working_dir")}}"#,
+        ],
+        LIMIT,
+    )?;
+    if !rows.success {
+        return Err(rows.stderr);
+    }
+    rows.stdout
+        .lines()
+        .map(|line| {
+            let (id, owner) = line
+                .split_once('\t')
+                .ok_or("Docker returned an unreadable container")?;
+            let owner: String =
+                serde_json::from_str(owner).map_err(|_| "Docker returned no app folder")?;
+            if owner != folder {
+                return Err(
+                    "the Compose project contains a container from another folder".to_owned(),
+                );
+            }
+            let id: String =
+                serde_json::from_str(id).map_err(|_| "Docker returned no container ID")?;
+            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("Docker gave an invalid container ID".to_owned());
+            }
+            Ok(id)
+        })
+        .collect()
+}
+
 /// Starts the stack as its files describe it now.
 ///
 /// # Errors

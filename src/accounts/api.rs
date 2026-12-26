@@ -135,6 +135,12 @@ struct RemoveVariable {
     name: variables::Name,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveApp {
+    name: String,
+}
+
 /// An address that takes nothing.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -282,6 +288,9 @@ pub(crate) fn answer<M: Machine + Sync>(
         }
         (Some(accounts), Endpoint::ImageApp | Endpoint::CatalogueApp) => {
             create_app(accounts, request)
+        }
+        (Some(accounts), Endpoint::RemoveApp(number)) => {
+            remove_app(accounts, panel, request, number)
         }
         (Some(accounts), Endpoint::AppVariables(number)) => text(
             &accounts
@@ -437,13 +446,33 @@ fn create_app(accounts: &Accounts, request: &Request<'_>) -> Answer {
     text(&serde_json::json!({"number": app.number}))
 }
 
+fn remove_app<M: Machine + Sync>(
+    accounts: &Accounts,
+    panel: &Panel<M>,
+    request: &Request<'_>,
+    number: crate::store::Number,
+) -> Answer {
+    let by = session(request.caller)?;
+    let actor = accounts.change(|change, now| {
+        let actor = change.may_edit_app(by, now)?;
+        if !change.managed_app(number)? {
+            return Err(AccessError::NotFound);
+        }
+        Ok(actor)
+    })?;
+    let asked: RemoveApp = read(request.body)?;
+    panel.remove_app(number, &actor, asked.name)
+}
+
 fn variable_refusal(error: variables::Error) -> Refusal {
     use variables::Error as E;
     match error {
         E::Access(error) => refusal(&error),
         E::Missing => unknown(),
         E::Name | E::Value | E::Version => bad(&error),
-        E::Lock(crate::lock::LockError::Busy(_)) => refuse(StatusCode::CONFLICT, error.to_string()),
+        E::Removing | E::Lock(crate::lock::LockError::Busy(_)) => {
+            refuse(StatusCode::CONFLICT, error.to_string())
+        }
         _ => refuse(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     }
 }
