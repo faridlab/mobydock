@@ -96,7 +96,7 @@ Run everything below as the same user: the list of stacks and who holds which na
    ```
 
    ```text
-   https://shop.example.com  1 shop (production) web:8080  waits for DNS: the name has no address
+   https://shop.example.com  1 shop (production) web:8080  waits for DNS: the name has no address yet
                              make: A shop.example.com → 203.0.113.7
    ```
 

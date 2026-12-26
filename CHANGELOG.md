@@ -15,11 +15,6 @@ Names for stacks, on your own machine and on a server.
 - `orcargo gateway install --public` serves public names on ports 80 and 443 with certificates that Caddy gets and renews. A
   certificate is asked for only once the name leads to the machine; `gateway status` shows the DNS record to make.
   Docker opens the ports past a firewall such as `ufw`.
-- `orcargo status`, `check` and `watch` warn about the certificate of each public address. `check` and `watch` also say when
-  the gateway no longer runs, and `check` calls a route good only when a gateway serves it.
-- The alerts no longer say that a problem is over when it only cannot be checked any more, such as the disk or a certificate. It
-  ends when it is seen to be good, or when its setting is taken away.
-- Orcargo's own `curl` calls, also the Telegram alerts, no longer read `~/.curlrc`; the check of `health.url` still does.
 - The panel has a screen **Addresses**: every name with its link and state, and the gateway. Admins and owners add, remove and
   give names there; the page of a stack and the list of stacks show the links. For a public name it shows the DNS record to
   make and how long the certificate holds.
@@ -27,6 +22,11 @@ Names for stacks, on your own machine and on a server.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
 - With a gateway, `update`, `rollback` and the start button leave a network first when the Compose file asks for another one,
   because `docker compose up` would otherwise stop the app and fail.
+- `orcargo status`, `check` and `watch` warn about the certificate of each public address. `check` and `watch` also say when
+  the gateway no longer runs, and `check` calls a route good only when a gateway serves it.
+- The alerts no longer say that a problem is over when it only cannot be checked any more, such as the disk or a certificate. It
+  ends when it is seen to be good, or when its setting is taken away.
+- Orcargo's own `curl` calls, also the Telegram alerts, no longer read `~/.curlrc`; the check of `health.url` still does.
 
 ## [0.5.0] - 2026-12-25
 

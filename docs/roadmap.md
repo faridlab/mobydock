@@ -95,7 +95,8 @@ What a person gets, how the gateway reaches a stack, and the rules it keeps are 
   waits for it. `gateway`
   *Proof:* a real server with a real name. Built and proven against a test certificate authority; the real server is missing.
 - [ ] **4.4** Addresses on the page: add, remove, the state of each certificate. `page`
-  *Done for names of this machine; the state of certificates comes with public names.*
+  *Built: add, remove, the state of each name and how long its certificate holds. A real certificate has not been seen on the
+  page: that comes with the real server of 4.3.*
 - [x] **4.5** Visitors see "back soon" while an update has the app stopped. It ends with the update, also a failed one. `gateway`
 - [ ] **4.6** A stack that brings its own proxy keeps it; the guide says how to move to the shared one. `project`
 
