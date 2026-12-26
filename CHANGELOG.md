@@ -17,6 +17,8 @@ Names for stacks, on your own machine and on a server.
   Docker opens the ports past a firewall such as `ufw`.
 - `orcargo status`, `check` and `watch` warn about the certificate of each public address. `check` and `watch` also say when
   the gateway no longer runs, and `check` calls a route good only when a gateway serves it.
+- The alerts no longer say that a problem is over when it only cannot be checked any more, such as the disk or a certificate. It
+  ends when it is seen to be good, or when its setting is taken away.
 - Orcargo's own `curl` calls, also the Telegram alerts, no longer read `~/.curlrc`; the check of `health.url` still does.
 - `orcargo serve` keeps the names right: it hears from Docker when a container is made again.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
