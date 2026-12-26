@@ -100,6 +100,22 @@ pub trait Machine {
     /// `AlreadyExists` when the name is taken, or why the file cannot be written.
     fn create(&self, path: &Path, text: &str) -> std::io::Result<()>;
 
+    /// Makes a new directory for its owner only. Its parent must already exist.
+    ///
+    /// # Errors
+    /// When the name is taken or the directory cannot be made.
+    fn create_private_folder(&self, _path: &Path) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    /// Writes a new file that only its owner can read, even when moved outside its folder.
+    ///
+    /// # Errors
+    /// As [`Self::create`].
+    fn create_private(&self, _path: &Path, _text: &str) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
     /// The names of the files in a folder, in order. A name that is not UTF-8 is left out.
     ///
     /// # Errors
@@ -290,6 +306,22 @@ fn stream_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender
     });
 }
 
+fn create_file(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all());
+    if written.is_err() {
+        // Half a file would stand in the way of the next try.
+        std::fs::remove_file(path)?;
+    }
+    written
+}
+
 impl Machine for Local {
     fn run(&self, program: &str, args: &[&str], limit: Duration) -> Result<Output, RunError> {
         self.feed(program, args, "", limit)
@@ -435,15 +467,16 @@ impl Machine for Local {
     }
 
     fn create(&self, path: &Path, text: &str) -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-        let written = file
-            .write_all(text.as_bytes())
-            .and_then(|()| file.sync_all());
-        if written.is_err() {
-            // Half a file would stand in the way of the next try.
-            std::fs::remove_file(path)?;
-        }
-        written
+        create_file(path, text, 0o666)
+    }
+
+    fn create_private(&self, path: &Path, text: &str) -> std::io::Result<()> {
+        create_file(path, text, 0o600)
+    }
+
+    fn create_private_folder(&self, path: &Path) -> std::io::Result<()> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new().mode(0o700).create(path)
     }
 
     fn list(&self, folder: &Path) -> std::io::Result<Vec<String>> {

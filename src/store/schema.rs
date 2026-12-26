@@ -135,6 +135,12 @@ pub(super) const STEPS: &[&str] = &[
         given INTEGER
     ) STRICT;
 ",
+    "
+    CREATE TABLE apps (
+        stack INTEGER PRIMARY KEY REFERENCES stacks ON DELETE CASCADE,
+        files BLOB NOT NULL
+    ) STRICT;
+",
 ];
 
 fn version(connection: &Connection) -> rusqlite::Result<i64> {
@@ -257,7 +263,7 @@ mod tests {
                     VALUES (1, 0, 'stack_added', '1: shop dev', '');",
             )
             .unwrap();
-        migrate(&mut connection, path, STEPS).unwrap();
+        migrate(&mut connection, path, &STEPS[..3]).unwrap();
         for (table, rows) in [
             ("stacks", 1),
             ("people", 1),
@@ -273,6 +279,9 @@ mod tests {
             matches!(error, StoreError::Newer { found: 3, .. }),
             "{error}"
         );
+        migrate(&mut connection, path, STEPS).unwrap();
+        assert_eq!(count(&connection, "stacks").unwrap(), 1);
+        assert_eq!(count(&connection, "apps").unwrap(), 0);
     }
 
     #[test]

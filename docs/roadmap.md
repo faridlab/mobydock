@@ -102,9 +102,12 @@ What a person gets, how the gateway reaches a stack, and the rules it keeps are 
 
 ## 0.7.0: apps from an image, a Compose file, or the catalogue
 
-- [ ] **5.1** An app that Orcargo makes: a folder with a Compose file, an env file and `orcargo.yaml`, written from what the
+The design for managed apps is in [apps.md](apps.md).
+
+- [x] **5.1** An app that Orcargo makes: a folder with a Compose file, an env file and `orcargo.yaml`, written from what the
   panel stores. It also runs by hand with `docker compose`. `core`
-  *Proof:* copy the folder to another machine and start it there without Orcargo.
+  *Proof:* generated a throwaway app on macOS, copied the three files into an isolated Linux Docker
+  host, and started it there using only Compose. It read a setting from the copied `.env` and exited successfully.
 - [ ] **5.2** A new app from an image, also from a private registry. `build`
 - [ ] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
 - [x] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`

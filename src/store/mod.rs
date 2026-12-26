@@ -7,6 +7,7 @@
 
 mod access;
 mod activity;
+mod apps;
 mod folder;
 mod gateway;
 mod keys;
@@ -134,6 +135,10 @@ fn database(path: &Path) -> impl FnOnce(rusqlite::Error) -> StoreError + '_ {
 }
 
 impl Store {
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Opens the store in this folder, and makes what is missing.
     ///
     /// # Errors

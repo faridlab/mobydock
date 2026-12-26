@@ -12,6 +12,10 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use orcargo::apps::{self, Name, Source};
+use orcargo::machine::Local;
+use orcargo::people::Moment;
+use orcargo::store::Store;
 use serde_json::Value;
 
 const SETTINGS: &str = "
@@ -86,6 +90,51 @@ impl Drop for Machine {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn a_managed_app_has_ordinary_private_files_and_is_in_the_stack_list() {
+    let machine = Machine::new("managed");
+    let root = machine.0.join("data");
+    let mut store = Store::create(&root).unwrap();
+    let local = Local::new(machine.0.clone());
+    let compose = "services: {web: {image: alpine, env_file: .env}}\n";
+    let secret = "a-setting-that-must-not-be-in-the-database";
+    let env = format!("APP_SECRET={secret}\n");
+    let app = apps::make(
+        &mut store,
+        &local,
+        Name::parse("Example".into()).unwrap(),
+        Source { compose, env: &env },
+        None,
+        Moment(42),
+    )
+    .unwrap();
+    assert!(app.stack.is_some());
+    assert_eq!(
+        std::fs::read_to_string(app.folder.join("compose.yaml")).unwrap(),
+        compose
+    );
+    let dotenv = app.folder.join(".env");
+    assert_eq!(std::fs::read_to_string(&dotenv).unwrap(), env);
+    assert_eq!(
+        std::fs::metadata(dotenv).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(&app.folder).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    for file in ["orcargo.db", "orcargo.db-wal"] {
+        let bytes = std::fs::read(root.join(file)).unwrap();
+        assert!(!bytes
+            .windows(secret.len())
+            .any(|part| part == secret.as_bytes()));
+    }
+    let (code, list) = machine.list();
+    assert_eq!(code, 0);
+    assert_eq!(list[0]["name"], "Example");
+    assert_eq!(list[0]["state"], "ok");
 }
 
 #[test]
