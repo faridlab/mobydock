@@ -112,7 +112,9 @@ The design for managed apps is in [apps.md](apps.md).
   *Proof:* a throwaway owner session created and started an app from a public image and another
   from an authenticated registry. The registry refused an anonymous manifest request, and the
   private app's image reference was absent from the local cache before the start.
-- [ ] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
+- [x] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
+  *Proof:* the terminal listed a bind mount and a published port. Declining kept the list untouched.
+  Approving created the stack, and the service served the bind-mounted file on the listed port.
 - [x] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
   *Proof:* ran `init` and `stacks add` on a running throwaway stack. Registration kept the container ID,
   its start time and mounts, both configuration files, and the data in its named volume. See [the guide](guide/stacks.md#adopt-a-running-compose-stack).
