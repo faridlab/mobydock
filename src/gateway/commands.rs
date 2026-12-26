@@ -914,8 +914,7 @@ impl Served {
             ),
             _ => not(
                 Outcome::Warn,
-                "there is no gateway, so nothing answers this name; `orcargo gateway install` makes one"
-                    .to_owned(),
+                "there is no gateway for this name; `orcargo gateway install` makes one".to_owned(),
             ),
         }
     }

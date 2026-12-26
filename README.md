@@ -111,7 +111,7 @@ migrate, how to start.
 | [Alerts](docs/guide/alerts.md) | `watch` with Telegram, as a service of the system |
 | [The list of stacks](docs/guide/stacks.md) | `stacks`, the data folder, what to back up |
 | [In a browser](docs/guide/browser.md) | What the page can do, its key, and using it on a server |
-| [Names for stacks](docs/guide/addresses.md) | `http://shop.localhost`, and `https://shop.example.com` on a server: the gateway, certificates, taken ports and networks |
+| [Names for stacks](docs/guide/addresses.md) | `http://shop.localhost`, and `https://shop.example.com` on a server: the gateway, certificates, taken ports, networks, and moving from a proxy of your own |
 | [One program for all stacks](docs/guide/serve.md) | `serve`: the alerts and the panel for every stack of the list |
 | [People and keys](docs/guide/people.md) | Accounts, roles, keys for programs, and what to do when locked out |
 | [Good to know](docs/guide/good-to-know.md) | Exit codes, what is hidden in messages, override files |

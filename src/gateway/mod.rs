@@ -113,7 +113,7 @@ pub enum GatewayError {
     VolumeElsewhere(String),
     /// Something holds the port.
     #[error(
-        "port {port} is taken by {by}; nothing was started. Stop that first, or choose another port with --http-port"
+        "port {port} is taken by {by}; nothing was started. Stop that first, or choose another port with --http-port, or --https-port for https"
     )]
     PortTaken {
         /// The port.

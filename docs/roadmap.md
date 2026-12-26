@@ -98,7 +98,7 @@ What a person gets, how the gateway reaches a stack, and the rules it keeps are 
   *Built: add, remove, the state of each name and how long its certificate holds. A real certificate has not been seen on the
   page: that comes with the real server of 4.3.*
 - [x] **4.5** Visitors see "back soon" while an update has the app stopped. It ends with the update, also a failed one. `gateway`
-- [ ] **4.6** A stack that brings its own proxy keeps it; the guide says how to move to the shared one. `project`
+- [x] **4.6** A stack that brings its own proxy keeps it; the guide says how to move to the shared one. `project`
 
 ## 0.7.0: apps from an image, a Compose file, or the catalogue
 

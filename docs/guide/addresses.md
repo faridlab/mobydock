@@ -192,6 +192,9 @@ addresses then have it, such as `http://shop.localhost:8080`:
 orcargo gateway install --http-port 8080
 ```
 
+For the https port of a public gateway it is `--https-port`. A stack with a proxy of its own on these ports:
+[moving from it](#moving-from-a-proxy-of-your-own).
+
 ## Browsers and `.localhost`
 
 Chrome, Firefox, Edge and `curl` send every name that ends in `.localhost` to this machine by themselves. Some programs ask
@@ -261,8 +264,126 @@ The gateway joins the network of each stack that has a name.
 
 ## Moving from a proxy of your own
 
-A stack with its own proxy keeps it. To move to the gateway: give the stack its `routes`, stop publishing the ports of the
-proxy, and install the gateway.
+A stack that has its own Caddy, nginx or Traefik can keep it. Nothing has to change: Orcargo leaves a stack without `routes`
+as it is.
+
+The one limit is that ports 80 and 443 have one owner. While your proxy has them, `gateway install --public` starts nothing:
+
+```text
+orcargo: port 80 is taken by the container `shop-proxy-1` of the stack `shop`; nothing was started. Stop that first, or
+choose another port with --http-port, or --https-port for https
+```
+
+So on a server you either stay with your proxy, or the gateway takes over every name of the proxy at once. On a laptop, a
+gateway on another port runs beside your proxy.
+
+What follows was tried on one computer, with a Caddy of the stack's own, names that end in `.localhost` and other ports in
+the place of 80 and 443. Not tried: a real server, certificates, visitors during the change, nginx and Traefik.
+
+### What your proxy may do that the gateway does not
+
+The gateway leads a whole name to one port of one service. It does not choose a service by the path, add headers of your
+own to answers, ask for a password, serve files, or set a limit for uploads. If your proxy does any of this, there are two
+ways: stay with it, or let the gateway lead to it.
+
+### Let the gateway lead to your proxy
+
+The proxy stays a service of the stack and keeps its paths, headers, passwords and limits. Only the gateway is in front of
+it, and does the certificates.
+
+```yaml
+    routes:
+      - name: shop.example.com
+        service: proxy    # your proxy
+        port: 80          # its plain http port, inside the container
+```
+
+Change the proxy in three ways. For Caddy:
+
+1. **Answer plain http.** Write `http://shop.example.com {`, not `shop.example.com {`. The second sends every visitor on
+   to https, and behind the gateway that goes round in a circle, while `orcargo gateway status` still says `works`.
+2. **Believe the gateway about the visitor,** at the top of the Caddyfile:
+
+   ```caddyfile
+   {
+       servers {
+           trusted_proxies static private_ranges
+       }
+   }
+   ```
+
+   Without this the app gets the gateway's address as the visitor's, and `http` as `X-Forwarded-Proto` also for a visitor
+   who came over https. With it, `X-Forwarded-For` holds the visitor and then the gateway, and `X-Forwarded-Proto` is passed
+   on. It trusts every container that reaches the proxy.
+3. **Take its `ports:` away.**
+
+nginx and Traefik need the same: plain http inside, and the `X-Forwarded-*` headers of the gateway passed on, not written
+anew.
+
+A proxy on the network of the host, or one installed on the system outside Compose, cannot be led to. Keep it, or move all
+of what it does.
+
+### One stack on a laptop
+
+1. Write the `routes`, and run `orcargo stacks add .`
+2. Try beside your proxy: `orcargo gateway install --http-port 8080`, then open `http://shop.localhost:8080`.
+3. Take the `ports:` of the proxy away, and run `docker compose up -d`.
+4. `orcargo gateway install --http-port 80`.
+
+To go back: `orcargo gateway remove`, put the `ports:` back, `docker compose up -d`.
+
+### A server with several stacks
+
+Move all names to the gateway in one step, still leading to your proxy. After that, take stacks out of the proxy one by one.
+
+**Before, at any time:**
+
+1. **See that your proxy keeps its certificates in a volume.** For Caddy that is `/data`, and its image does not make one
+   by itself: without a volume, making the container anew loses the certificates, and going back would ask for new ones.
+   To keep them, run `docker compose cp proxy:/data ./proxy-data`, mount `./proxy-data:/data`, and `docker compose up -d`.
+   That folder holds private keys: keep it out of git.
+2. In the stack of the proxy, write `routes` for **every name the proxy serves**, each leading to the proxy, and run
+   `orcargo stacks add .` Nothing changes yet; `orcargo check` says that there is no gateway for these names.
+3. Try whether the gateway reaches an app, beside your proxy and without touching it:
+
+   ```sh
+   orcargo gateway install --http-port 8080
+   orcargo gateway add shop try.localhost --service web --port 8080
+   curl http://try.localhost:8080
+   orcargo gateway remove-address try.localhost
+   orcargo gateway remove
+   ```
+
+   The public names are listed as not served, which is expected here. This does not try a proxy that chooses by the name.
+   **Do not try a public gateway on other ports on the server:** where a name already leads to it, the gateway asks for a
+   certificate, the certificate authority looks on port 80 or 443, where your proxy answers, and it allows only a few
+   failures.
+4. Keep a copy of the Compose file and the proxy's configuration as they are, and write the new ones.
+
+**The change,** at a quiet hour:
+
+```sh
+docker compose up -d                        # with the new files: the proxy lets go of 80 and 443
+orcargo gateway install --public --email you@example.com
+orcargo gateway status
+```
+
+From the first command until a name has its certificate, the name does not answer well: http shows the "not available" page
+and https fails. Then run `orcargo service install`.
+
+**To go back:** `orcargo gateway remove`, put the old files back, `docker compose up -d`. The volume of the gateway stays, with
+its certificates, for another try.
+
+**Later, one stack at a time.** To lead a name straight to its app, give that stack its own `routes`, take the name out of
+the `routes` of the proxy's stack, and run:
+
+```sh
+orcargo gateway apply && orcargo gateway give blog.example.com 2    # 2 is the number in `orcargo stacks`
+```
+
+Between the two commands the name answers nothing, so run them together. Until the old stack gives the name up, it keeps
+it and the new one is shown as "name taken". Going back is the same the other way round. The proxy and its stack keep running
+for the names that are still theirs.
 
 ## Taking it away
 
