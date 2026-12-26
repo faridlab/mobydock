@@ -14,6 +14,7 @@ use super::activity::{self, At};
 use super::{Accounts, WEB};
 use crate::apps;
 use crate::asker::{Caller, Role};
+use crate::catalogue;
 use crate::http::{Endpoint, ForNobody, Vouched};
 use crate::image_app;
 use crate::machine::{Local, Machine};
@@ -119,6 +120,13 @@ struct Settings {
 struct ImageApp {
     name: String,
     image: image_app::Reference,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogueApp {
+    name: String,
+    recipe: catalogue::Recipe,
 }
 
 #[derive(Deserialize)]
@@ -272,7 +280,9 @@ pub(crate) fn answer<M: Machine + Sync>(
             panel.forget(number);
             text(&Done {})
         }
-        (Some(accounts), Endpoint::ImageApp) => create_image_app(accounts, request),
+        (Some(accounts), Endpoint::ImageApp | Endpoint::CatalogueApp) => {
+            create_app(accounts, request)
+        }
         (Some(accounts), Endpoint::AppVariables(number)) => text(
             &accounts
                 .with(|store| variables::listed(store, number))
@@ -380,13 +390,29 @@ fn bad(why: &impl ToString) -> Refusal {
     refuse(StatusCode::BAD_REQUEST, why.to_string())
 }
 
-fn create_image_app(accounts: &Accounts, request: &Request<'_>) -> Answer {
+fn create_app(accounts: &Accounts, request: &Request<'_>) -> Answer {
     let by = session(request.caller)?;
     let now = accounts.now();
     accounts.change(|change, now| change.may_create_app(by, now))?;
-    let asked: ImageApp = read(request.body)?;
-    let name = apps::Name::parse(asked.name).map_err(|error| bad(&error))?;
-    let compose = asked.image.compose();
+    let (name, draft) = if matches!(request.endpoint, Endpoint::CatalogueApp) {
+        let asked: CatalogueApp = read(request.body)?;
+        let draft = asked.recipe.generate().map_err(|_| {
+            refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the app files could not be prepared",
+            )
+        })?;
+        (asked.name, draft)
+    } else {
+        let asked: ImageApp = read(request.body)?;
+        let draft = apps::Draft {
+            compose: asked.image.compose(),
+            env: String::new(),
+            settings: String::new(),
+        };
+        (asked.name, draft)
+    };
+    let name = apps::Name::parse(name).map_err(|error| bad(&error))?;
     let actor = &request.caller.ok_or_else(unknown)?.asker;
     let machine = Local::new(accounts.data.clone());
     let app = accounts
@@ -395,10 +421,7 @@ fn create_image_app(accounts: &Accounts, request: &Request<'_>) -> Answer {
                 store,
                 &machine,
                 name,
-                apps::Source {
-                    compose: &compose,
-                    env: "",
-                },
+                draft.definition(),
                 Some(actor),
                 now,
                 |change| change.may_create_app(by, accounts.now()),

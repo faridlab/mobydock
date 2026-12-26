@@ -124,9 +124,11 @@ The design for managed apps is in [apps.md](apps.md).
 - [x] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
   *Proof:* backed up data from a running throwaway stack, refused a second backup while the first
   held the lock, and verified that both a successful backup and a later failing command appeared in history.
-- [ ] **5.7** The catalogue: PostgreSQL, MariaDB, Valkey, and a few apps. Each one comes with its backup and restore steps, and
-  its passwords are made for it. `build`
-  *Proof:* for each database: install, write a row, back up, update, go back with a restore, read the row.
+- [x] **5.7** The catalogue: PostgreSQL, MariaDB, Valkey, Uptime Kuma and Gitea. Each comes with backup and
+  restore steps. Orcargo generates the database passwords, and the web apps use their first-user setup screens. `build`
+  *Proof:* installed each database, wrote a record, backed it up, updated, and wrote a second record.
+  Rollback restored the first record and the earlier image. The second record was gone. Both web apps served
+  their setup page and completed a backup.
 - [ ] **5.8** The page of an app: its versions, "go back", its variables, its addresses, its logs. `page`
 - [ ] **5.9** Remove an app: a last backup, stop, remove its containers. Its data stays until a person removes it by name. `core`
 

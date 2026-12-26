@@ -357,6 +357,18 @@ when the panel refreshes its list.
 {"number":1}
 ```
 
+### `POST apps/catalogue`
+
+A confirmed owner makes a stack using `postgresql`, `mariadb`, `valkey`, `uptime_kuma`, or `gitea`.
+
+```json request
+{"name":"database","recipe":"postgresql"}
+```
+
+```json answer
+{"number":2}
+```
+
 ### `GET stacks/<id>/variables`
 
 The names of a managed app's variables and whether they are secret.

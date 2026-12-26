@@ -32,7 +32,7 @@ export function Stacks({
   const all = stacks.seen?.value;
   // What each row found: what needs fixing comes first. Rows of the same kind keep the order of the list.
   const [ranks, setRanks] = useState<Record<number, number>>({});
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"image" | "catalogue">();
   const [created, setCreated] = useState<number>();
   const onRank = useCallback((number: number, rank: number) => {
     setRanks((was) => (was[number] === rank ? was : { ...was, [number]: rank }));
@@ -42,13 +42,17 @@ export function Stacks({
     <>
       <h1 className={s.title}>Stacks</h1>
       {me.role === "owner" ? (
-        <Button onClick={() => setCreating(true)}>New app from an image</Button>
+        <div className={s.bar}>
+          <Button onClick={() => setCreating("image")}>New app from an image</Button>
+          <Button onClick={() => setCreating("catalogue")}>New app from the catalogue</Button>
+        </div>
       ) : null}
       {creating && me.role === "owner" ? (
-        <NewImage
-          onClose={() => setCreating(false)}
+        <NewApp
+          kind={creating}
+          onClose={() => setCreating(undefined)}
           onCreated={(number) => {
-            setCreating(false);
+            setCreating(undefined);
             setCreated(number);
             stacks.again();
           }}
@@ -101,22 +105,26 @@ export function Stacks({
   );
 }
 
-function NewImage({
+function NewApp({
+  kind,
   onClose,
   onCreated,
 }: {
+  kind: "image" | "catalogue";
   onClose: () => void;
   onCreated: (number: number) => void;
 }) {
   const [name, setName] = useState("");
   const [image, setImage] = useState("");
+  const [recipe, setRecipe] = useState("postgresql");
   return (
     <ActWindow
-      title="New app from an image"
+      title={kind === "image" ? "New app from an image" : "New app from the catalogue"}
       yes="Create app"
       onClose={onClose}
       work={async () => {
-        const app = await send<{ number: number }>("apps/image", "POST", { name, image });
+        const body = kind === "image" ? { name, image } : { name, recipe };
+        const app = await send<{ number: number }>(`apps/${kind}`, "POST", body);
         onCreated(app.number);
       }}
     >
@@ -128,14 +136,27 @@ function NewImage({
         required
         autoFocus
       />
-      <Field
-        label="Image"
-        value={image}
-        onChange={(event) => setImage(event.target.value)}
-        placeholder="nginx:1.28"
-        maxLength={512}
-        required
-      />
+      {kind === "image" ? (
+        <Field
+          label="Image"
+          value={image}
+          onChange={(event) => setImage(event.target.value)}
+          placeholder="nginx:1.28"
+          maxLength={512}
+          required
+        />
+      ) : (
+        <label className={s.field}>
+          App
+          <select value={recipe} onChange={(event) => setRecipe(event.target.value)}>
+            <option value="postgresql">PostgreSQL</option>
+            <option value="mariadb">MariaDB</option>
+            <option value="valkey">Valkey</option>
+            <option value="uptime_kuma">Uptime Kuma</option>
+            <option value="gitea">Gitea</option>
+          </select>
+        </label>
+      )}
     </ActWindow>
   );
 }
