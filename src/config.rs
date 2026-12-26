@@ -156,7 +156,7 @@ pub struct Environment {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
-    /// The name, such as `shop.localhost`.
+    /// The name, such as `shop.example.com` or `shop.localhost`.
     pub name: Name,
     /// The service of the Compose file.
     pub service: String,
@@ -574,10 +574,7 @@ environments:
             assert!(error.contains(word), "{error}");
         }
         for (routes, word) in [
-            (
-                "{name: shop.example.com, service: web, port: 80}",
-                "public names come later",
-            ),
+            ("{name: shop, service: web, port: 80}", "no dot"),
             ("{name: shop.localhost, service: web, port: 0}", "0"),
             ("{name: shop.localhost, service: web}", "port"),
         ] {

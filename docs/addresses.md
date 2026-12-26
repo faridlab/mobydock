@@ -125,8 +125,10 @@ an update that works and one that fails gets answers of the app or this page, an
 - Caddy gets and renews them, from Let's Encrypt or ZeroSSL. They and their private keys are in a volume of the gateway, which `gateway
   remove` keeps and the next `install` uses again. The guide says that it does not belong in a backup that others can read.
 - They are switched on for each public name by Orcargo, never by Caddy's own rule, which also makes a root certificate for local names.
-- **A name is given to Caddy only when it leads here.** Asking too early fails, and Let's Encrypt then refuses more tries for an hour. Until
-  then the address "waits for DNS", and the page and `gateway status` show which record to make: `A shop.example.com → 203.0.113.7`.
+- **A name is given to Caddy only when it leads here.** Asking too early fails, and Let's Encrypt refuses more tries after 5
+  failures for a name in an hour (one more every 12 minutes); after 1152 failures in a row it pauses the name until a person
+  lifts that. It also gives the same set of names 5 certificates in 7 days and a registered domain 50 ([its limits](https://letsencrypt.org/docs/rate-limits/),
+  read on 2026-12-26). Until then the address "waits for DNS", and the page and `gateway status` show which record to make: `A shop.example.com → 203.0.113.7`.
 - **It leads here when every address the name has, `A` and `AAAA`, is public and leads here:** it is an address of this machine; or,
   behind a router, a request to `http://<name>/.well-known/orcargo/<random>` comes back with what only our gateway knows. If neither can
   be told, it says "not known", and a person may say "it does" with `gateway add --leads-here`, in the terminal only. If that is
@@ -166,7 +168,7 @@ an update that works and one that fails gets answers of the app or this page, an
 |---|---|
 | `gateway install [--public] [--http-port N] [--https-port N] [--email …]` | Shows what it will make, asks, starts it. Again: applies a change, or a newer Caddy |
 | `gateway status [--json]` | The gateway, and each address: works, waits for DNS, waits for a certificate, name taken, stack stopped. Changes nothing |
-| `gateway add <stack> <name> --service web --port 8080` | An address that is not in the settings file |
+| `gateway add <stack> <name> --service web --port 8080 [--leads-here]` | An address that is not in the settings file. `--leads-here`: a person says that the name leads here |
 | `gateway remove-address <name>` | Takes that one away |
 | `gateway give <name> <stack>` | Gives a free name to a stack that waits for it |
 | `gateway leave <stack>` | Leaves the networks of a stack until the next `apply`, so that Compose can change them |

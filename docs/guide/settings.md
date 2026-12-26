@@ -99,7 +99,7 @@ Sizes are written like `500MB` or `10GB`, times like `30s`, `5m`, `26h` or `7d`.
 | `server.folder` | The folder on the server, as a full path | Required in `server` |
 | `server.tag_prefix` | What stands before the version in a git tag | Nothing: the tag is `1.5.0` |
 | `routes` | The [addresses](addresses.md) of the stack, through the gateway | None |
-| `routes.name` | A name for this machine, ending in `.localhost`, such as `shop.localhost` | Required in a route |
+| `routes.name` | A name ending in `.localhost` for this machine, such as `shop.localhost`, or a public one for a [public gateway](addresses.md#on-a-server) | Required in a route |
 | `routes.service` | The service of the Compose file that takes the visitors | Required in a route |
 | `routes.port` | The port inside its containers; it need not be published | Required in a route |
 | `watch.every` | The time between two looks, at least `10s` | `1m` |

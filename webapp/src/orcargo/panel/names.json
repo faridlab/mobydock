@@ -1,27 +1,33 @@
 [
   {
     "written": "shop.localhost",
-    "wrong": null
+    "wrong": null,
+    "local": true
   },
   {
     "written": "Shop.LocalHost",
-    "wrong": null
+    "wrong": null,
+    "local": true
   },
   {
     "written": "shop.localhost.",
-    "wrong": null
+    "wrong": null,
+    "local": true
   },
   {
     "written": "a.b.localhost",
-    "wrong": null
+    "wrong": null,
+    "local": true
   },
   {
     "written": "xn--bcher-kva.localhost",
-    "wrong": null
+    "wrong": null,
+    "local": true
   },
   {
     "written": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
-    "wrong": null
+    "wrong": null,
+    "local": true
   },
   {
     "written": "",
@@ -97,14 +103,35 @@
   },
   {
     "written": "shop.example.com",
-    "wrong": "public"
+    "wrong": null,
+    "local": false
   },
   {
     "written": "shop",
-    "wrong": "public"
+    "wrong": "single"
   },
   {
     "written": "shoplocalhost",
-    "wrong": "public"
+    "wrong": "single"
+  },
+  {
+    "written": "Shop.Example.COM.",
+    "wrong": null,
+    "local": false
+  },
+  {
+    "written": "localhost.example.com",
+    "wrong": null,
+    "local": false
+  },
+  {
+    "written": "xn--bcher-kva.example.com",
+    "wrong": null,
+    "local": false
+  },
+  {
+    "written": "a.b",
+    "wrong": null,
+    "local": false
   }
 ]

@@ -9,6 +9,7 @@
 
 use std::fmt::Write as _;
 use std::fs::Permissions;
+use std::net::IpAddr;
 use std::num::NonZeroU16;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,9 @@ use std::time::Duration;
 
 use orcargo::config::Stack;
 use orcargo::gateway::name::Name;
-use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projects, Round, Turns};
+use orcargo::gateway::{
+    self, file, AddressState, GatewayError, Install, New, Pace, Projects, Round, Turns,
+};
 use orcargo::machine::{Held, Local, Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::report::Outcome;
@@ -27,6 +30,10 @@ use orcargo::update::Person;
 
 /// What the pretend Docker holds.
 #[derive(Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "switches of a pretend Docker"
+)]
 struct State {
     /// The gateway: its data folder label, and empty when there is none.
     mark: String,
@@ -40,6 +47,10 @@ struct State {
     in_the_way: bool,
     /// The port that somebody else holds.
     taken: Option<u16>,
+    /// The gateway is public.
+    public: bool,
+    /// What DNS answers for every name.
+    dns: Vec<&'static str>,
     calls: Vec<String>,
     now: u64,
     /// The line of `docker ps` that cannot be read.
@@ -162,6 +173,7 @@ impl Machine for Docker {
                     "",
                     "",
                     "",
+                    "",
                 ]);
                 if state.odd_row == OddRow::OfTheStack {
                     "what\tis this\n".clone_into(&mut rows);
@@ -186,6 +198,7 @@ impl Machine for Docker {
                         gateway::docker::IMAGE,
                         "10.213.217.2",
                         "127.0.0.1:80->80/tcp",
+                        if state.public { "443" } else { "" },
                     ]);
                 }
                 if state.odd_row == OddRow::Another {
@@ -201,6 +214,11 @@ impl Machine for Docker {
                 said("orcargo-gateway\t10.213.217.0/29,\n")
             }
             ["network", "inspect", ..] => said("shop_default\t172.20.0.0/16,\n"),
+            ["network", "connect", .., network, _]
+                if state.joined.iter().any(|one| one == network) =>
+            {
+                failed("Error response from daemon: endpoint already exists in network")
+            }
             ["network", "connect", .., network, _] => {
                 state.joined.push((*network).to_owned());
                 said("")
@@ -273,6 +291,15 @@ impl Machine for Docker {
     }
     fn now(&self) -> u64 {
         self.state.lock().unwrap().now
+    }
+    fn resolve(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        let dns = &self.state.lock().unwrap().dns;
+        Ok(dns.iter().map(|one| one.parse().unwrap()).collect())
+    }
+    fn source_address(&self, to: IpAddr) -> Option<IpAddr> {
+        // The machine has this one address of the internet.
+        let mine: IpAddr = "93.184.216.34".parse().unwrap();
+        (to.is_ipv4()).then_some(mine)
     }
 }
 
@@ -520,7 +547,7 @@ fn what_is_not_ours_or_not_there_is_left_alone() {
         &test.docker,
         &mut test.projects,
         &mut Yes(Vec::new()),
-        None,
+        &Install::default(),
     )
     .unwrap_err();
     assert!(matches!(error, GatewayError::Elsewhere(_)), "{error}");
@@ -546,7 +573,10 @@ fn a_taken_port_starts_nothing() {
         &test.docker,
         &mut test.projects,
         &mut Yes(Vec::new()),
-        NonZeroU16::new(7550),
+        &Install {
+            http_port: NonZeroU16::new(7550),
+            ..Install::default()
+        },
     )
     .unwrap_err();
     assert!(matches!(error, GatewayError::PortTaken { .. }), "{error}");
@@ -570,6 +600,7 @@ fn an_address_is_added_only_for_a_service_that_can_have_one_and_a_free_name() {
             name: &name,
             service,
             port: NonZeroU16::new(80).unwrap(),
+            leads_here: false,
         };
         gateway::add(
             &data,
@@ -694,6 +725,228 @@ fn a_name_that_was_not_asked_in_the_time_for_the_whole_list_is_not_known() {
     assert_eq!(not_known.len(), 20 - asked, "{}", status.text());
     let json = serde_json::to_string(&not_known).unwrap();
     assert_eq!(json.matches("was not asked").count(), 20 - asked, "{json}");
+}
+
+/// Makes the pretend gateway public and gives the stack these routes besides `shop.localhost`.
+fn make_public(test: &Test, names: &[&str]) {
+    let file = test.top.join("shop/orcargo.yaml");
+    let mut yaml = std::fs::read_to_string(&file).unwrap();
+    for name in names {
+        writeln!(yaml, "      - {{name: {name}, service: web, port: 8080}}").unwrap();
+    }
+    std::fs::write(&file, yaml).unwrap();
+    test.set(|state| state.public = true);
+    let state = file::State {
+        installed: true,
+        port: 80,
+        public: true,
+        https_port: 443,
+        question: Some(file::Question {
+            path: "asked".to_owned(),
+            answer: "ours".to_owned(),
+        }),
+        ..file::State::default()
+    };
+    file::write(&test.docker, &test.data(), &state).unwrap();
+}
+
+/// What the pretend Caddy was last given.
+fn loaded(test: &Test) -> serde_json::Value {
+    serde_json::from_str(&test.set(|state| state.running.clone())).unwrap()
+}
+
+#[test]
+fn a_public_name_is_given_a_certificate_only_once_it_leads_here() {
+    let mut test = Test::new("public");
+    make_public(&test, &["shop.example.com"]);
+    // DNS leads somewhere the internet cannot reach: it waits, and Caddy is not told.
+    test.set(|state| state.dns = vec!["192.168.1.9"]);
+    let applied = test.apply();
+    let said = applied.problems.join("\n");
+    assert!(said.contains("shop.example.com waits for DNS"), "{said}");
+    assert!(
+        said.contains("A shop.example.com → 93.184.216.34"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "shop.localhost of shop (dev): a public gateway serves no `.localhost` names"
+        ),
+        "{said}"
+    );
+    let config = loaded(&test);
+    assert!(config["apps"].get("tls").is_none(), "{config}");
+    let given = config.to_string();
+    assert!(!given.contains("shop.localhost"), "{given}");
+    // Its names are open to everybody, so it asks no visitor where it came from.
+    assert!(!given.contains("remote_ip"), "{given}");
+    assert!(given.contains("/.well-known/orcargo/asked"), "{given}");
+    // Nothing is sent to https that has no certificate to come.
+    assert!(!given.contains("308"), "{given}");
+
+    // Later it leads here: the certificate is asked for, http goes to https.
+    test.set(|state| state.dns = vec!["93.184.216.34"]);
+    let mut projects = fresh(&test);
+    gateway::apply(&test.data(), &test.docker, &mut projects, Round::Now).unwrap();
+    let config = loaded(&test);
+    assert_eq!(
+        config["apps"]["tls"]["certificates"]["automate"],
+        serde_json::json!(["shop.example.com"])
+    );
+    let given = config.to_string();
+    assert!(given.contains("10.213.217.2:443"), "{given}");
+    assert!(
+        given.contains("https://{http.request.host}{http.request.uri}"),
+        "{given}"
+    );
+    let holders = file::read(&test.docker, &test.data()).unwrap().names;
+    assert!(holders.iter().any(|one| one.certificate), "{holders:?}");
+
+    // DNS that changes later takes nothing back: Caddy goes on renewing.
+    test.set(|state| state.dns = vec!["192.168.1.9"]);
+    let mut projects = fresh(&test);
+    gateway::apply(&test.data(), &test.docker, &mut projects, Round::Now).unwrap();
+    assert_eq!(loaded(&test)["apps"]["tls"], config["apps"]["tls"]);
+}
+
+/// What a new run of a command knows: nothing.
+fn fresh(test: &Test) -> Projects<Docker> {
+    let theirs = test.docker.clone();
+    Projects::new(move |_: &Stack| theirs.clone())
+}
+
+#[test]
+fn a_certificate_given_at_once_joins_no_network_twice() {
+    let mut test = Test::new("twice");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.dns = vec!["93.184.216.34"]);
+    let applied = test.apply();
+    assert_eq!(
+        applied
+            .problems
+            .iter()
+            .find(|one| one.contains("cannot join")),
+        None
+    );
+}
+
+#[test]
+fn ten_new_names_an_hour_are_given_and_the_others_wait() {
+    let mut test = Test::new("hour");
+    let names: Vec<String> = (10..22).map(|n| format!("a{n}.example.com")).collect();
+    make_public(&test, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    test.set(|state| state.dns = vec!["93.184.216.34"]);
+    let automated = |test: &Test| {
+        loaded(test)["apps"]["tls"]["certificates"]["automate"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let applied = test.apply();
+    assert_eq!(automated(&test), 10);
+    let waits = applied
+        .problems
+        .iter()
+        .filter(|line| line.contains("10 new names"))
+        .count();
+    assert_eq!(waits, 2, "{applied:?}");
+    // Also a program that starts anew counts them, from the database.
+    test.set(|state| state.now += 3_000);
+    let mut projects = fresh(&test);
+    gateway::apply(&test.data(), &test.docker, &mut projects, Round::Now).unwrap();
+    assert_eq!(automated(&test), 10);
+    test.set(|state| state.now += 700);
+    let mut projects = fresh(&test);
+    gateway::apply(&test.data(), &test.docker, &mut projects, Round::Now).unwrap();
+    assert_eq!(automated(&test), 12);
+}
+
+#[test]
+fn a_person_can_say_that_a_name_leads_here() {
+    let mut test = Test::new("told");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.dns = vec!["192.168.1.9"]);
+    let data = test.data();
+    let add = |test: &mut Test, name: &str| {
+        let name = Name::parse(name).unwrap();
+        let new = New {
+            stack: Which::Written("shop"),
+            name: &name,
+            service: "web",
+            port: NonZeroU16::new(8080).unwrap(),
+            leads_here: true,
+        };
+        gateway::add(
+            &data,
+            &test.docker,
+            &mut test.projects,
+            &new,
+            None,
+            Moment(2),
+        )
+        .map_err(|error| error.to_string())
+    };
+    let error = add(&mut test, "other.localhost").unwrap_err();
+    assert!(error.contains("public name"), "{error}");
+    // For a name of the settings file it only says that it leads here.
+    add(&mut test, "shop.example.com").unwrap();
+    assert_eq!(
+        loaded(&test)["apps"]["tls"]["certificates"]["automate"],
+        serde_json::json!(["shop.example.com"])
+    );
+    assert_eq!(
+        Store::existing(&data)
+            .unwrap()
+            .unwrap()
+            .added_addresses()
+            .unwrap(),
+        []
+    );
+}
+
+#[test]
+fn a_public_name_on_a_local_gateway_is_not_served() {
+    let mut test = Test::new("local");
+    make_public(&test, &["shop.example.com"]);
+    test.set(|state| state.public = false);
+    test.set(|state| state.dns = vec!["93.184.216.34"]);
+    let applied = test.apply();
+    let said = applied.problems.join("\n");
+    assert!(
+        said.contains("needs `orcargo gateway install --public`"),
+        "{said}"
+    );
+    let given = test.set(|state| state.running.clone());
+    assert!(!given.contains("example.com"), "{given}");
+    assert!(given.contains("shop.localhost"), "{given}");
+}
+
+#[test]
+fn status_names_the_record_and_changes_nothing() {
+    let mut test = Test::new("record");
+    make_public(&test, &["shop.example.com"]);
+    test.apply();
+    test.did();
+    let before = file::read(&test.docker, &test.data()).unwrap();
+    let status = gateway::status(&test.data(), &test.docker, &mut test.projects).unwrap();
+    let one = status
+        .addresses
+        .iter()
+        .find(|one| one.name == "shop.example.com")
+        .unwrap();
+    assert_eq!(one.state, AddressState::WaitsForDns);
+    assert_eq!(one.url, "https://shop.example.com");
+    assert_eq!(one.record, ["A shop.example.com → 93.184.216.34"]);
+    let local = status
+        .addresses
+        .iter()
+        .find(|one| one.name == "shop.localhost")
+        .unwrap();
+    assert_eq!(local.state, AddressState::NotServed);
+    assert!(status.gateway.public);
+    assert_eq!(status.gateway.https_port, Some(443));
+    assert_eq!(test.did(), [""; 0]);
+    assert_eq!(file::read(&test.docker, &test.data()).unwrap(), before);
 }
 
 #[test]
@@ -824,7 +1077,7 @@ fn an_install_that_somebody_else_outran_removes_nothing() {
         &test.docker,
         &mut test.projects,
         &mut Yes(Vec::new()),
-        None,
+        &Install::default(),
     )
     .unwrap_err();
     assert!(error.to_string().contains("already exists"), "{error}");
@@ -852,7 +1105,7 @@ fn a_volume_of_another_data_folder_is_refused() {
         &test.docker,
         &mut test.projects,
         &mut Yes(Vec::new()),
-        None,
+        &Install::default(),
     )
     .unwrap_err();
     // There may be no gateway any more that `gateway remove` could be run for.
@@ -914,6 +1167,7 @@ fn a_stack_that_leaves_the_list_while_its_address_is_added_is_said_to_be_unknown
         name: &name,
         service: "web",
         port: NonZeroU16::new(80).unwrap(),
+        leads_here: false,
     };
     let data = test.data();
     // Stands for somebody who takes the stack off after it was looked at.

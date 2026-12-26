@@ -338,7 +338,8 @@ Builds and backups will run the same way.
 `serve` also keeps the gateway up to date, on a thread of its own: it follows `docker events` and applies what changed
 ([addresses](addresses.md)). With nothing new it asks Docker once a minute, with four commands (`ps`, `inspect`,
 `network inspect`, and one inside the gateway), and Compose once in five minutes for each stack that has a name. A gateway
-that is down or a stack that is slow holds up nothing else.
+that is down or a stack that is slow holds up nothing else. On a public gateway it also asks DNS, once a minute, about each
+name that waits for a certificate, on a thread of its own.
 
 ### Starting with the machine
 

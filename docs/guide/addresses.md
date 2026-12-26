@@ -1,10 +1,10 @@
 # Names for stacks
 
-On a laptop, every stack can have a name of its own, such as `http://shop.localhost`, instead of a port number. One Caddy
-container for the machine, the gateway, takes the visitors and passes them on. Orcargo only writes its configuration: nothing
-in your Compose files changes, and no port needs to be published.
+Every stack can have a name of its own instead of a port number: `http://shop.localhost` on your laptop, or
+`https://shop.example.com` on a server. One Caddy container for the machine, the gateway, takes the visitors and passes them on.
+Orcargo only writes its configuration: nothing in your Compose files changes, and no port needs to be published.
 
-This is for this machine only. Every name ends in `.localhost`; public names with certificates come later.
+The first part is for your own machine; [On a server](#on-a-server) is for names that everybody can reach.
 
 ## Start
 
@@ -43,6 +43,115 @@ A stack that cannot have the settings file changed gets a name from the terminal
 ```sh
 orcargo gateway add shop blog.localhost --service blog --port 3000
 orcargo gateway remove-address blog.localhost
+```
+
+## On a server
+
+A gateway is either for this machine only (names that end in `.localhost`) or public (every other name), never both.
+
+### What you need
+
+- A server with a public IPv4 address, and IPv6 if you use it, with ports 80 and 443 free and open in the firewall of your
+  provider.
+- A domain, and the right to change its DNS records.
+- Docker with the Compose plugin, `curl`, and [Orcargo](../../README.md#install).
+
+Run everything below as the same user: the list of stacks and who holds which name belong to that user.
+
+### From a fresh machine to a working name
+
+1. Give the stack its name in `orcargo.yaml`:
+
+   ```yaml
+   environments:
+     production:
+       compose_file: compose.yaml
+       routes:
+         - name: shop.example.com
+           service: web      # a service of the Compose file
+           port: 8080        # the port inside its containers
+   ```
+
+2. Start the stack and put it on [the list](stacks.md):
+
+   ```sh
+   cd /srv/shop
+   docker compose up -d
+   orcargo stacks add .
+   ```
+
+3. Make the public gateway. It shows what it will make, and asks:
+
+   ```sh
+   orcargo gateway install --public --email you@example.com
+   ```
+
+   **Docker opens ports 80 and 443 past a firewall such as `ufw`:** what the firewall forbids does not hold for them.
+   `--email` is where the certificate authority may write to; it can be left out.
+
+4. Ask what is missing:
+
+   ```sh
+   orcargo gateway status
+   ```
+
+   ```text
+   https://shop.example.com  1 shop (production) web:8080  waits for DNS: the name has no address
+                             make: A shop.example.com → 203.0.113.7
+   ```
+
+   The address after the arrow is the server's own. Where the server cannot tell it, such as behind a router, it says "the
+   public address of this machine, or of its router".
+
+   Make that record where the DNS of your domain is. If there is an `AAAA` record for the name, it must lead to this server
+   too: remove one that does not.
+
+5. Keep the gateway up to date, also after a restart of the machine:
+
+   ```sh
+   orcargo service install
+   ```
+
+   Once the name leads here, `serve` notices it within minutes and asks for the certificate. Without the service, run
+   `orcargo gateway apply`.
+
+6. Run `orcargo gateway status` until the address says `works`, and open `https://shop.example.com`. Who comes over http is
+   sent to https.
+
+### What an address says
+
+| It says | What to do |
+|---|---|
+| waits for DNS | Make the record it shows. DNS can take a while to be seen everywhere |
+| not known whether it leads here | The server could not tell; see below |
+| waits for a certificate | Wait a little. Only 10 new names are asked for in an hour |
+| certificate failed | Read the reason under it. Caddy tries again by itself, later each time |
+| not served | A `.localhost` name on a public gateway, or a public name on a local one |
+
+A certificate is asked for only when every address of the name, `A` and `AAAA`, is public and leads to this server: it is an
+address of the machine, or a request to it on port 80 comes back with what only this gateway knows (a server behind a router
+that forwards 80 and 443). If the router does not let the server reach its own public address, or a line in `/etc/hosts` gives
+the name a loopback address, Orcargo cannot tell. When you are sure that the name leads here, say so:
+
+```sh
+orcargo gateway add shop shop.example.com --service web --port 8080 --leads-here
+```
+
+If it does not, the certificate authority refuses, and it allows only a few refusals: Let's Encrypt 5 for one name in an hour.
+
+### Certificates
+
+Caddy gets them from Let's Encrypt, or from ZeroSSL, and renews them by itself. They and their private keys are in the Docker
+volume `orcargo-gateway`: do not put it into a backup that others can read. `gateway remove` keeps the volume and the next
+`install` uses it again, so no new certificate is needed. Do not delete the volume to "start fresh": Let's Encrypt gives the
+same names only 5 certificates in 7 days.
+
+`orcargo status`, `check` and `watch` look at the certificate of each address, and fail when it has less than 14 days left.
+
+### Back to this machine only
+
+```sh
+orcargo gateway install      # without --public: it warns that no public name answers after this
 ```
 
 ## In the panel
@@ -141,5 +250,5 @@ proxy, and install the gateway.
 orcargo gateway remove
 ```
 
-This stops the gateway, leaves all networks and removes the gateway's own. The volume `orcargo-gateway` with its last
-configuration stays; `docker volume rm orcargo-gateway` removes it. Who holds which name is kept for the next time.
+This stops the gateway, leaves all networks and removes the gateway's own. The volume `orcargo-gateway` with its certificates
+and last configuration stays; `docker volume rm orcargo-gateway` removes it. Who holds which name is kept for the next time.

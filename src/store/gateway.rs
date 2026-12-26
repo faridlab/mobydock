@@ -1,5 +1,7 @@
-//! The rows of the gateway: the addresses a person added, and who holds each name.
+//! The rows of the gateway: the addresses a person added, who holds each name, and which public
+//! names were given to Caddy.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU16;
 
 use rusqlite::types::Type;
@@ -22,6 +24,30 @@ pub struct Added {
     pub service: String,
     /// The port inside its containers.
     pub port: NonZeroU16,
+}
+
+/// A public name on its way to a certificate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Certificate {
+    /// Whether a person said that the name leads here.
+    pub told: bool,
+    /// When it was first given to Caddy, in seconds since 1970.
+    pub given: Option<u64>,
+}
+
+fn certificates(connection: &Connection) -> rusqlite::Result<BTreeMap<Name, Certificate>> {
+    connection
+        .prepare("SELECT name, told, given FROM certificates")?
+        .query_map([], |row| {
+            let certificate = Certificate {
+                told: row.get(1)?,
+                given: row
+                    .get::<_, Option<i64>>(2)?
+                    .map(|at| at.max(0).unsigned_abs()),
+            };
+            Ok((name(row, 0)?, certificate))
+        })?
+        .collect()
 }
 
 /// A value that this program did not write, such as a name it refuses.
@@ -80,6 +106,14 @@ impl Store {
     pub fn held_names(&self) -> Result<Vec<Held>, StoreError> {
         held(&self.connection).map_err(database(&self.path))
     }
+
+    /// The public names that a person spoke for or that were given to Caddy.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn certificates(&self) -> Result<BTreeMap<Name, Certificate>, StoreError> {
+        certificates(&self.connection).map_err(database(&self.path))
+    }
 }
 
 impl Change<'_> {
@@ -113,6 +147,37 @@ impl Change<'_> {
     pub fn remove_address(&self, name: &Name) -> Result<(), StoreError> {
         self.transaction
             .execute("DELETE FROM addresses WHERE name = ?1", [name.as_str()])
+            .map(drop)
+            .map_err(|source| self.error(source))
+    }
+
+    /// Keeps that a person says the name leads here.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn tell_leads_here(&self, name: &Name) -> Result<(), StoreError> {
+        self.transaction
+            .execute(
+                "INSERT INTO certificates (name, told) VALUES (?1, 1)
+                 ON CONFLICT (name) DO UPDATE SET told = 1",
+                [name.as_str()],
+            )
+            .map(drop)
+            .map_err(|source| self.error(source))
+    }
+
+    /// Keeps when a name was first given to Caddy.
+    ///
+    /// # Errors
+    /// When the database cannot be used.
+    pub fn give_certificate(&self, name: &Name, now: u64) -> Result<(), StoreError> {
+        let now = i64::try_from(now).unwrap_or(i64::MAX);
+        self.transaction
+            .execute(
+                "INSERT INTO certificates (name, given) VALUES (?1, ?2)
+                 ON CONFLICT (name) DO UPDATE SET given = COALESCE(given, ?2)",
+                params![name.as_str(), now],
+            )
             .map(drop)
             .map_err(|source| self.error(source))
     }

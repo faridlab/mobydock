@@ -9,6 +9,7 @@ use thiserror::Error;
 
 use crate::compose;
 use crate::config::Stack;
+use crate::gateway;
 use crate::history;
 use crate::lock;
 use crate::machine::Machine;
@@ -164,6 +165,8 @@ pub struct Watcher<'a> {
     memory: Memory,
     /// The last slow answers, and when they were given.
     slow: Option<(u64, Vec<Finding>)>,
+    /// The data folder, for the certificates of the addresses.
+    data: Option<PathBuf>,
 }
 
 impl<'a> Watcher<'a> {
@@ -186,7 +189,15 @@ impl<'a> Watcher<'a> {
             chat,
             memory,
             slow: None,
+            data: None,
         })
+    }
+
+    /// Also looks at the certificates of the addresses that the gateway of this data folder serves.
+    #[must_use]
+    pub fn names_in(mut self, data: PathBuf) -> Self {
+        self.data = Some(data);
+        self
     }
 
     /// Sends a message to see whether it arrives.
@@ -290,7 +301,12 @@ impl<'a> Watcher<'a> {
                 return findings.clone();
             }
         }
-        let findings = status::slow(self.stack, self.machine, settings);
+        let mut findings = status::slow(self.stack, self.machine, settings);
+        findings.extend(gateway::certificates(
+            self.stack,
+            self.machine,
+            self.data.as_deref(),
+        ));
         self.slow = Some((now, findings.clone()));
         findings
     }

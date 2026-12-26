@@ -93,7 +93,7 @@ What a person gets, how the gateway reaches a stack, and the rules it keeps are 
   *Proof:* two stacks under names without ports; one stops and the other still answers; a broken route changes nothing.
 - [ ] **4.3** On a server: public names with certificates that renew themselves. The page says which DNS record is needed and
   waits for it. `gateway`
-  *Proof:* a real server with a real name.
+  *Proof:* a real server with a real name. Built and proven against a test certificate authority; the real server is missing.
 - [ ] **4.4** Addresses on the page: add, remove, the state of each certificate. `page`
   *Done for names of this machine; the state of certificates comes with public names.*
 - [x] **4.5** Visitors see "back soon" while an update has the app stopped. It ends with the update, also a failed one. `gateway`
