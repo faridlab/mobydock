@@ -255,7 +255,8 @@ For admins and owners. `invited` never had a password; `shut_out` had one taken 
 
 ## Keys for programs
 
-A key starts with `orc_`. It is sent like a session, and reaches the stacks and the activity only.
+A key starts with `orc_`. It is sent like a session, and reaches the stacks, the activity, `GET addresses` and, as an
+operator, `POST addresses/<id>/look` only.
 
 ### `GET keys`
 

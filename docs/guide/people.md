@@ -47,7 +47,7 @@ that stops; who has none can then only set one up.
 ## Keys for programs
 
 Make a key on **My account**: a name, a role (at most operator, and your own) and how many days it works (90
-unless said, at most 365). It is shown once, starts with `orc_`, and reaches the stacks and the activity only. It ends with its
+unless said, at most 365). It is shown once, starts with `orc_`, and reaches the stacks, the activity and the addresses only, which it cannot change. It ends with its
 person: when they are removed, shut out or reset, or their role falls below that of the key.
 
 ## Locked out, or an account in wrong hands

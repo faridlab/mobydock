@@ -135,8 +135,10 @@ an update that works and one that fails gets answers of the app or this page, an
   wrong, it costs failed tries for that name.
 - **The question cannot be turned on the inside of a network.** It goes to exactly the public address that was judged, follows no redirect,
   takes at most 5 seconds and 1 KB, and only yes or no is shown. One question for each name in a minute.
-- **No stack answers for a certificate authority.** A public gateway joins no network, and leaves one, where a container has
-  the name of an authority it uses, since Docker's DNS would send the requests there.
+- **No stack answers for a certificate authority.** A public gateway does not newly join a network where a container answers
+  to the name of an authority it uses (its name, an alias or its host name), since Docker's DNS would send the requests there.
+  One that it is in already it stays in, and says which container it is in `apply`, `status` and `check`: leaving could take a
+  running site down, of another stack too, for a certificate that may not be due for weeks.
 - **An order is not broken off by the next change:** in the minutes after a name is new, `serve` leaves 20 seconds between two
   loads while Caddy has no certificate for it yet.
 - **One stack cannot use up the certificates of all:** at most 10 names that have none yet are given to Caddy in an hour. The rest wait and

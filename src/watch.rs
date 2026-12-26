@@ -15,6 +15,7 @@ use crate::lock;
 use crate::machine::Machine;
 use crate::probe;
 use crate::report::{Finding, Outcome, Service};
+use crate::settings::Settings;
 use crate::status;
 use crate::telegram::{Chat, ChatError};
 use crate::text::ProgramText;
@@ -236,9 +237,11 @@ impl<'a> Watcher<'a> {
 
     /// How everything looks, and whether the services could be seen at all.
     fn looks(&mut self) -> (BTreeMap<String, Look>, bool) {
-        let settings = probe::settings(self.stack, self.machine).unwrap_or_default();
+        let read = probe::settings(self.stack, self.machine).ok();
+        let empty = Settings::default();
+        let settings = read.as_ref().unwrap_or(&empty);
         let seen = status::quick(self.stack, self.machine);
-        let slow = self.slow(&settings);
+        let slow = self.slow(settings);
         let complete = seen.docker
             && !seen
                 .findings
@@ -248,7 +251,7 @@ impl<'a> Watcher<'a> {
         let names = gateway::running(self.stack, self.machine, self.data.as_deref());
         let mut looks = BTreeMap::new();
         for finding in seen.findings.iter().chain(&slow).chain(&names) {
-            if self.is_off(&finding.label) {
+            if self.is_off(&finding.label, read.as_ref()) {
                 continue;
             }
             let detail = finding.detail.clone().into_string();
@@ -276,11 +279,21 @@ impl<'a> Watcher<'a> {
 
     /// Whether the settings do not ask for this check. Then it is as one that is not there, which
     /// ends a problem it had.
-    fn is_off(&self, label: &str) -> bool {
+    fn is_off(&self, label: &str, settings: Option<&Settings>) -> bool {
         let health = &self.stack.settings.health;
         match label {
             "backup" => self.stack.settings.backup.is_none(),
             "application" => health.url.is_none() && health.command.is_none(),
+            "certificate" => {
+                let https = |address: &str| address.starts_with("https://");
+                match &health.certificate {
+                    // An env file that cannot be read says nothing about the address.
+                    Some(certificate) => settings.is_some_and(|settings| {
+                        !https(settings.get(&certificate.address_setting).unwrap_or(""))
+                    }),
+                    None => !health.url.as_deref().is_some_and(https),
+                }
+            }
             _ => false,
         }
     }
@@ -308,7 +321,7 @@ impl<'a> Watcher<'a> {
         }
     }
 
-    fn slow(&mut self, settings: &crate::settings::Settings) -> Vec<Finding> {
+    fn slow(&mut self, settings: &Settings) -> Vec<Finding> {
         let now = self.machine.now();
         if let Some((time, findings)) = &self.slow {
             let good = findings
@@ -360,7 +373,8 @@ impl<'a> Watcher<'a> {
         if complete {
             // What is not in the stack any more cannot be a problem.
             let gone: BTreeSet<String> = self.memory.problems.keys().cloned().collect();
-            let unread = looks.contains_key(gateway::CERTIFICATES);
+            let unread = looks.contains_key(gateway::CERTIFICATES)
+                || matches!(looks.get(gateway::RUNNING), Some(Look::Between));
             for name in gone {
                 // Without the file of the gateway nobody knows which addresses there are.
                 if unread && gateway::of_names(&name) {
