@@ -15,6 +15,7 @@ mod shapes;
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -110,19 +111,29 @@ impl Machine for Pretend {
 /// A folder of one test, with a stack in it.
 struct Folder(PathBuf, Meanwhile);
 
+/// Sets the rights, whatever new files get here: a settings file that others can change is refused.
+fn allow(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
 impl Folder {
     fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::SeqCst);
-        let path =
-            std::env::temp_dir().join(format!("orcargo-accounts-{}-{count}", std::process::id()));
+        // Beside the test program, not in the folder for temporary files: on many machines everybody
+        // writes in that one, and a stack in such a folder is refused.
+        let program = std::env::current_exe().unwrap();
+        let name = format!("orcargo-accounts-{}-{count}", std::process::id());
+        let path = program.parent().unwrap().join(name);
         std::fs::create_dir_all(&path).unwrap();
+        allow(&path, 0o755);
         std::fs::write(
             path.join(config::FILE_NAME),
             "version: 1\nname: shop\nenvironments:\n  dev:\n    compose_file: compose.yaml\n    \
              env_file: .env\n",
         )
         .unwrap();
+        allow(&path.join(config::FILE_NAME), 0o644);
         Self(path, Meanwhile::default())
     }
 
