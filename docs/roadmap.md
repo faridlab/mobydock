@@ -107,7 +107,9 @@ What a person gets, how the gateway reaches a stack, and the rules it keeps are 
   *Proof:* copy the folder to another machine and start it there without Orcargo.
 - [ ] **5.2** A new app from an image, also from a private registry. `build`
 - [ ] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
-- [ ] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
+- [x] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
+  *Proof:* ran `init` and `stacks add` on a running throwaway stack. Registration kept the container ID,
+  its start time and mounts, both configuration files, and the data in its named volume. See [the guide](guide/stacks.md#adopt-a-running-compose-stack).
 - [ ] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
   *Proof:* a test finds the value in no answer, log, job file or activity line.
 - [ ] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
