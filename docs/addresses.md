@@ -204,6 +204,8 @@ plain file that the gateway leaves in the data folder, not from the database, so
 - DNS is asked about a public name once a minute at most, whoever looks and however often, so looking again cannot make the
   server send requests at will. `look` says when it was too soon. The page waits 5 seconds for DNS, then says "not known" and
   shows the answer at a later look.
+- A record to make is given as its type, name and value, as the form of a DNS provider asks for them. The value is left out
+  when the machine does not know its public address; then it is the machine's, or its router's.
 - The page takes the names this gateway serves: `.localhost` names on one for this machine, the others on a public one. Before
   a public name is added it says that the name must lead here and becomes public in the logs of certificates. `--leads-here` is
   not on the page: it shows the command for the terminal.

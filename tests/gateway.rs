@@ -940,7 +940,12 @@ fn status_names_the_record_and_changes_nothing() {
         .unwrap();
     assert_eq!(one.state, AddressState::WaitsForDns);
     assert_eq!(one.url, "https://shop.example.com");
-    assert_eq!(one.record, ["A shop.example.com → 93.184.216.34"]);
+    let record: Vec<String> = one.record.iter().map(ToString::to_string).collect();
+    assert_eq!(record, ["A shop.example.com → 93.184.216.34"]);
+    assert_eq!(
+        serde_json::to_value(&one.record).unwrap(),
+        serde_json::json!([{ "type": "A", "name": "shop.example.com", "value": "93.184.216.34" }])
+    );
     let local = status
         .addresses
         .iter()

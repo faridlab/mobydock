@@ -8,6 +8,14 @@ export interface AddressStack {
   environment: string;
 }
 
+/** A record as the form of a DNS provider asks for it. */
+export interface DnsRecord {
+  type: string;
+  name: string;
+  /** Left out when the machine does not know its public address. */
+  value?: string;
+}
+
 export interface Address {
   /** Only one that was added here or in a terminal has a number; one of a settings file has none. */
   id?: number;
@@ -24,7 +32,7 @@ export interface Address {
   taken_by?: AddressStack;
   detail?: string;
   /** The DNS records to make, for a public name that does not lead here. */
-  record?: string[];
+  record?: DnsRecord[];
   /** How long its certificate still holds. */
   certificate?: string;
 }

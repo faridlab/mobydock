@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::leads::Leads;
+use super::leads::{Leads, Record};
 use super::name::Name;
 use super::plan::{self, Address, Plan, Standing};
 use super::{
@@ -194,7 +194,7 @@ pub struct View {
     pub detail: Option<ProgramText>,
     /// The DNS records to make, for a public name that does not lead here.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub record: Vec<String>,
+    pub record: Vec<Record>,
     /// How long its certificate still holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certificate: Option<String>,
@@ -425,7 +425,7 @@ fn visit_public(
 #[derive(Default)]
 struct Said {
     detail: Option<String>,
-    record: Vec<String>,
+    record: Vec<Record>,
 }
 
 /// How a public name stands that was not given to Caddy yet.

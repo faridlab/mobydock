@@ -526,9 +526,11 @@ impl Machine for Local {
     fn resolve(&self, name: &str) -> Result<Vec<IpAddr>, String> {
         // The dot at the end keeps the search list of the machine out of it.
         let asked = format!("{name}.");
-        let found = (asked.as_str(), 0)
-            .to_socket_addrs()
-            .map_err(|error| error.to_string())?;
+        let found = match (asked.as_str(), 0).to_socket_addrs() {
+            Ok(found) => found,
+            Err(error) if no_such_name(&error.to_string()) => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
+        };
         let mut all: Vec<IpAddr> = found.map(|address| address.ip()).collect();
         all.sort_unstable();
         all.dedup();
@@ -545,6 +547,19 @@ impl Machine for Local {
         socket.connect((to, 9)).ok()?;
         socket.local_addr().ok().map(|address| address.ip())
     }
+}
+
+/// Whether a resolver said that there is no address for the name, which is no failure of its own. The system
+/// gives only its sentence for this: these are those of macOS, glibc and musl.
+fn no_such_name(message: &str) -> bool {
+    [
+        "nodename nor servname provided",
+        "Name or service not known",
+        "No address associated with",
+        "Name does not resolve",
+    ]
+    .iter()
+    .any(|one| message.contains(one))
 }
 
 /// A program that is stopped when this is dropped.
@@ -618,6 +633,17 @@ mod tests {
 
     fn sh(script: &str, limit: Duration) -> Result<Output, RunError> {
         Local::new(std::env::temp_dir()).run("sh", &["-c", script], limit)
+    }
+
+    #[test]
+    fn a_name_without_an_address_is_told_apart_from_a_resolver_that_fails() {
+        let said =
+            |text: &str| no_such_name(&format!("failed to lookup address information: {text}"));
+        assert!(said("nodename nor servname provided, or not known"));
+        assert!(said("Name or service not known"));
+        assert!(said("No address associated with hostname"));
+        assert!(!said("Temporary failure in name resolution"));
+        assert!(!said("Non-recoverable failure in name resolution"));
     }
 
     #[test]

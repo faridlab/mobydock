@@ -120,7 +120,7 @@
 .button[data-tone="danger"] {
   border-color: transparent;
   background: var(--bb-bad-fill);
-  color: #fff;
+  color: var(--bb-on-ink);
 }
 .button:disabled {
   opacity: 0.5;
@@ -415,7 +415,7 @@
   box-sizing: border-box;
   border-radius: 10px;
   background: var(--bb-bad-fill);
-  color: #fff;
+  color: var(--bb-on-ink);
   font-size: 12px;
   font-weight: 600;
   line-height: 20px;
@@ -645,4 +645,18 @@
 }
 .field input[aria-invalid="true"] {
   border-color: var(--bb-bad);
+}
+/* The fields of one DNS record, kept together. */
+.record {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--bb-border);
+  border-radius: var(--bb-r-ctl);
+}
+.record legend {
+  padding: 0 4px;
 }

@@ -373,7 +373,8 @@ The `state` of an address is `works`, `not_answering`, `stopped`, `name_taken`, 
 `certificate_failed`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `from` is `added`
 or `settings_file`; only an added one has an `id`. An address may also have `decoded` (the name with its `xn--` parts read),
 `taken_by` (a stack, as in `stack`), `detail`, `record` (the DNS records to make, such as
-`["A shop.example.com → 203.0.113.7"]`) and `certificate` (how long it still holds). A viewer reads "an operator can read
+`[{"type": "A", "name": "shop.example.com", "value": "203.0.113.7"}]`; `value` is left out when the machine does not know its
+public address) and `certificate` (how long it still holds). A viewer reads "an operator can read
 why" for `refused` and `detail`, so also for why a certificate was refused.
 
 ```json answer

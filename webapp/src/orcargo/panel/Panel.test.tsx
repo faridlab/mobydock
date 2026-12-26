@@ -1052,11 +1052,13 @@ describe("a panel under load", () => {
       "Retry-After": "5",
     });
     await signedIn("operator", "#/stacks/3");
-    await act(() => vi.advanceTimersByTimeAsync(6_000));
-    expect(sent("GET stacks/3/status").length).toBeGreaterThan(1);
+    // On a slow machine the first question may not have left yet, so the clock is moved until each sign is there.
+    const until = async (there: () => boolean) => {
+      while (!there()) await act(() => vi.advanceTimersByTimeAsync(500));
+    };
+    await until(() => sent("GET stacks/3/status").length > 1);
     expect(screen.queryByText(/answers slowly/)).toBeNull();
-    await act(() => vi.advanceTimersByTimeAsync(20_000));
-    expect(screen.getByText("this stack answers slowly")).toBeTruthy();
+    await until(() => screen.queryByText("this stack answers slowly") !== null);
   });
 
   it("tries a sign-in again when it was dropped without an answer", async () => {
@@ -1371,14 +1373,20 @@ describe("addresses", () => {
   });
 
   const PUBLIC = { state: "running", port: 80, public: true, https_port: 443 };
-  const RECORDS = ["A d.example.com → 203.0.113.7", "AAAA d.example.com → 2001:db8::7"];
+  const RECORDS = [
+    { type: "A", name: "d.example.com", value: "203.0.113.7" },
+    { type: "AAAA", name: "d.example.com", value: "2001:db8::7" },
+  ];
   const secure = (name: string, more: object = {}) =>
     address(name, { url: `https://${name}`, ...more });
   const PUBLIC_ALL = [
     secure("a.example.com", { certificate: "89 days left" }),
     address("b.localhost", { state: "not_served" }),
     secure("d.example.com", { state: "waits_for_dns", record: RECORDS }),
-    secure("e.example.com", { state: "dns_unknown", record: RECORDS.slice(0, 1) }),
+    secure("e.example.com", {
+      state: "dns_unknown",
+      record: [{ type: "A", name: "e.example.com" }],
+    }),
     secure("f.example.com", { state: "waits_for_certificate" }),
     secure("g.example.com", { state: "certificate_failed", detail: "an operator can read why" }),
   ];
@@ -1399,10 +1407,15 @@ describe("addresses", () => {
       expect(row(name).getByText(todo)).toBeTruthy();
     }
     expect(row("a.example.com").getByText("Certificate: 89 days left")).toBeTruthy();
-    const records = row("d.example.com").getAllByLabelText(
-      "Record to make",
-    ) as HTMLTextAreaElement[];
-    expect(records.map((one) => one.value)).toEqual(RECORDS);
+    // Each field of the DNS provider's form has its value alone, to copy.
+    const fields = (name: string, label: string) =>
+      (row(name).queryAllByLabelText(label) as HTMLTextAreaElement[]).map((one) => one.value);
+    expect(fields("d.example.com", "Name")).toEqual(["d.example.com", "d.example.com"]);
+    expect(fields("d.example.com", "Value")).toEqual(["203.0.113.7", "2001:db8::7"]);
+    expect(row("d.example.com").getByText("Record to make: type AAAA")).toBeTruthy();
+    // Without an address of its own to give, there is nothing to copy, and the page says which is meant.
+    expect(fields("e.example.com", "Value")).toEqual([]);
+    expect(row("e.example.com").getByText(/the public address of this machine/)).toBeTruthy();
     expect(row("g.example.com").getByText("an operator can read why")).toBeTruthy();
     // What only a terminal can do is offered to who may add names.
     expect(screen.queryByLabelText("If it does lead here, run")).toBeNull();

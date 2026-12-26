@@ -419,18 +419,24 @@ fn give_certificates<M: Machine + Send + 'static>(
                 "{name} waits for a certificate: {NEW_IN_AN_HOUR} new names were given one in the last hour"
             ),
             Some(Leads::NotYet { why, records }) => {
-                format!("{name} waits for DNS: {why}. Make: {}", records.join(", "))
+                format!("{name} waits for DNS: {why}. Make: {}", in_a_line(&records))
             }
             Some(Leads::NotKnown { why, records }) => format!(
                 "whether {name} leads here is not known: {why}. The record it needs: {}. If it does, `orcargo gateway \
                  add <stack> {name} --service <service> --port <port> --leads-here` says so",
-                records.join(", ")
+                in_a_line(&records)
             ),
             None => continue,
         };
         lines.push(line);
     }
     Ok((lines, any))
+}
+
+/// Records on one line, as a sentence names them.
+fn in_a_line(records: &[leads::Record]) -> String {
+    let all: Vec<String> = records.iter().map(ToString::to_string).collect();
+    all.join(", ")
 }
 
 /// What is needed to look up names.

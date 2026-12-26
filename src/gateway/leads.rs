@@ -4,8 +4,11 @@
 //! A name leads here when every address it has, `A` and `AAAA`, is public and leads here: it is an
 //! address of this machine, or a request sent to it comes back with what only our gateway knows.
 
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
+
+use serde::Serialize;
 
 use super::file::Question;
 use super::name::Name;
@@ -21,6 +24,30 @@ const OUTSIDE: [IpAddr; 2] = [
     IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888)),
 ];
 
+/// A DNS record that leads a name to this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Record {
+    /// `A` or `AAAA`.
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    /// The name of the record.
+    pub name: String,
+    /// What it holds; nothing when the machine does not know its public address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<IpAddr>,
+}
+
+/// One line, for the terminal.
+impl fmt::Display for Record {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {} → ", self.kind, self.name)?;
+        match self.value {
+            Some(address) => write!(f, "{address}"),
+            None => f.write_str("the public address of this machine, or of its router"),
+        }
+    }
+}
+
 /// The answer about one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Leads {
@@ -31,14 +58,14 @@ pub enum Leads {
         /// Why.
         why: String,
         /// The records to make.
-        records: Vec<String>,
+        records: Vec<Record>,
     },
     /// It could not be told. A person may say that it does.
     NotKnown {
         /// Why.
         why: String,
         /// The records it needs.
-        records: Vec<String>,
+        records: Vec<Record>,
     },
 }
 
@@ -80,14 +107,16 @@ pub fn is_public(address: IpAddr) -> bool {
 }
 
 /// The records that lead a name to this machine, as far as the machine knows its own address.
-fn records(machine: &dyn Machine, name: &Name) -> Vec<String> {
+fn records(machine: &dyn Machine, name: &Name) -> Vec<Record> {
     let [v4, v6] = OUTSIDE.map(|to| machine.source_address(to).filter(|from| is_public(*from)));
-    let mut records = vec![match v4 {
-        Some(address) => format!("A {name} → {address}"),
-        None => format!("A {name} → the public address of this machine, or of its router"),
-    }];
-    if let Some(address) = v6 {
-        records.push(format!("AAAA {name} → {address}"));
+    let record = |kind, value| Record {
+        kind,
+        name: name.to_string(),
+        value,
+    };
+    let mut records = vec![record("A", v4)];
+    if v6.is_some() {
+        records.push(record("AAAA", v6));
     }
     records
 }
@@ -187,7 +216,7 @@ pub fn look(machine: &dyn Machine, name: &Name, question: Option<&Question>, ipv
     }
 }
 
-fn not_yet(why: String, records: Vec<String>) -> Leads {
+fn not_yet(why: String, records: Vec<Record>) -> Leads {
     Leads::NotYet { why, records }
 }
 
@@ -385,14 +414,22 @@ mod tests {
         let Leads::NotYet { records, .. } = net.look(true) else {
             panic!("no address leads nowhere");
         };
-        assert_eq!(records[0], "A shop.example.com → 93.184.216.34");
+        assert_eq!(records[0].to_string(), "A shop.example.com → 93.184.216.34");
         let net = Net::new(&[], "192.168.1.2", None);
         let Leads::NotYet { records, .. } = net.look(true) else {
             panic!("no address leads nowhere");
         };
         assert_eq!(
             records,
-            ["A shop.example.com → the public address of this machine, or of its router"]
+            [Record {
+                kind: "A",
+                name: "shop.example.com".to_owned(),
+                value: None,
+            }]
+        );
+        assert_eq!(
+            records[0].to_string(),
+            "A shop.example.com → the public address of this machine, or of its router"
         );
     }
 }

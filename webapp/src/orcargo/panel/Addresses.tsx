@@ -11,7 +11,7 @@ import { AddressLink } from "./AddressLinks";
 import { Field, Problem, useSending } from "./fields";
 import { isLocal, readName, unserved, WRONG, wrongName } from "./name";
 import { atLeast } from "./session";
-import { type Address, type Names, type Service, stateOf } from "./states";
+import { type Address, type DnsRecord, type Names, type Service, stateOf } from "./states";
 import type { Me } from "./types";
 
 const INSTALL = "orcargo gateway install";
@@ -240,7 +240,7 @@ function Row({ one, admin, children }: { one: Address; admin: boolean; children:
         ) : null}
         {one.certificate ? <span className={s.quiet}>Certificate: {one.certificate}</span> : null}
         {one.record?.map((record) => (
-          <Copy key={record} long label="Record to make" value={record} />
+          <ToMake key={record.type} record={record} />
         ))}
         {admin && one.state === "dns_unknown" ? (
           <Copy long label="If it does lead here, run" value={leadsHere(one)} />
@@ -253,6 +253,25 @@ function Row({ one, admin, children }: { one: Address; admin: boolean; children:
       </span>
       <span className={s.actions}>{children}</span>
     </li>
+  );
+}
+
+/** A DNS record to make: what goes into each field of the provider's form, and a button that copies it alone. */
+function ToMake({ record }: { record: DnsRecord }) {
+  const { type, name, value } = record;
+  return (
+    <fieldset className={s.record}>
+      <legend>Record to make: type {type}</legend>
+      <Copy long label="Name" value={name} />
+      {value === undefined ? (
+        <span className={s.quiet}>
+          Value: the public {type === "AAAA" ? "IPv6 " : ""}address of this machine, or of its
+          router. The panel does not know it.
+        </span>
+      ) : (
+        <Copy long label="Value" value={value} />
+      )}
+    </fieldset>
   );
 }
 
