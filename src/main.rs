@@ -1,6 +1,6 @@
 //! The `orcargo` command.
 
-use std::io::{BufRead as _, IsTerminal as _, Write as _};
+use std::io::{BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
@@ -30,7 +30,7 @@ use orcargo::store::{self, AccessError, Store};
 use orcargo::update::{self, Database, Person, UpdateError};
 use orcargo::version::Version;
 use orcargo::watch::{self, Watcher};
-use orcargo::{check, config, job, lock, review, status, trust};
+use orcargo::{apps, check, compose_app, config, job, lock, review, status, trust};
 
 mod gateway_command;
 mod service_command;
@@ -196,6 +196,16 @@ enum ListAction {
     Add {
         /// The folder with its `orcargo.yaml`, such as `shop` or `shop:production`
         stack: PathBuf,
+    },
+    /// Make an app from a self-contained Compose document
+    Compose {
+        /// The app's name in the list
+        name: String,
+        /// A Compose file, or - to read standard input
+        file: PathBuf,
+        /// Approve the host access shown in the preview
+        #[arg(long, short)]
+        yes: bool,
     },
     /// Remove a stack from the list; nothing of the stack is touched
     Remove {
@@ -716,7 +726,56 @@ fn here_or_listed(place: &Place) -> anyhow::Result<Shown> {
     Ok(Shown::List(list))
 }
 
-/// `orcargo stacks`: the list, and the two changes to it.
+fn make_from_compose(
+    folder: &Path,
+    machine: &Local,
+    name: String,
+    file: &Path,
+    yes: bool,
+    now: Moment,
+) -> anyhow::Result<stacks::Listed> {
+    let name = apps::Name::parse(name)?;
+    let document = if file == Path::new("-") {
+        let mut document = String::new();
+        std::io::stdin()
+            .lock()
+            .take(compose_app::MAX_BYTES + 1)
+            .read_to_string(&mut document)
+            .context("cannot read the pasted Compose document")?;
+        document
+    } else {
+        machine
+            .read(file)
+            .context("cannot read the Compose document")?
+    };
+    let preview = compose_app::Preview::parse(&document)?;
+    print("Host access declared by this Compose document\n")?;
+    if preview.effects().is_empty() {
+        print("  None found.\n")?;
+    } else {
+        print(preview.effects())?;
+    }
+    let mut terminal = Terminal::new(yes, machine);
+    if !terminal.agrees("Create the app from this Compose document?") {
+        bail!("app creation was declined");
+    }
+    preview.verify(machine)?;
+    let mut store = Store::create(folder)?;
+    let by = terminal.asker();
+    Ok(apps::make(
+        &mut store,
+        machine,
+        name,
+        apps::Source {
+            compose: preview.document(),
+            env: "",
+        },
+        by.as_ref(),
+        now,
+    )?)
+}
+
+/// `orcargo stacks`: the list and the ways to change it.
 fn list_stacks(action: Option<ListAction>, json: bool) -> anyhow::Result<ExitCode> {
     let folder = store::data_folder_here()?;
     // Who changes the list and when, for the activity of the panel.
@@ -741,6 +800,14 @@ fn list_stacks(action: Option<ListAction>, json: bool) -> anyhow::Result<ExitCod
                 added.name,
                 added.environment,
                 added.folder.display()
+            ))?;
+        }
+        Some(ListAction::Compose { name, file, yes }) => {
+            let app = make_from_compose(&folder, &machine, name, &file, yes, now)?;
+            print(&format!(
+                "Created app {} in {}.\n",
+                app.number,
+                app.folder.display()
             ))?;
         }
         Some(ListAction::Remove { stack }) => {

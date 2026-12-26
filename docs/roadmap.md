@@ -112,7 +112,9 @@ The design for managed apps is in [apps.md](apps.md).
   *Proof:* a throwaway owner session created and started an app from a public image and another
   from an authenticated registry. The registry refused an anonymous manifest request, and the
   private app's image reference was absent from the local cache before the start.
-- [ ] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
+- [x] **5.3** A new app from a pasted Compose file. Orcargo names what would reach outside its own containers, and asks. `build`
+  *Proof:* the terminal listed a bind mount and a published port. Declining kept the list untouched.
+  Approving created the stack, and the service served the bind-mounted file on the listed port.
 - [ ] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
 - [ ] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
   *Proof:* a test finds the value in no answer, log, job file or activity line.

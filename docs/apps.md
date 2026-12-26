@@ -20,6 +20,17 @@ For a private image, use the full reference, such as `registry.example.com/team/
 the registry with `docker login registry.example.com` as the system account that runs `orcargo serve`,
 with its Docker context and credential store. Compose uses that sign-in when it pulls the image.
 
+## Import Compose in the terminal
+
+Run `orcargo stacks compose site compose.yaml` to import a self-contained file. Read the preview
+of published ports, host mounts and other host access, then approve the import. To paste from a
+pipe, use `-` as the file and give `--yes` to approve the host access shown in the preview.
+Once registered, open the app in the panel and choose **Start**, or run `docker compose up -d`
+in its folder.
+
+Use the adoption flow for projects that use includes, separate env or configuration files,
+or local builds.
+
 ## Adopt or remove a stack
 
 Orcargo uses its ordinary stack commands for the generated files. Adopting a stack registers its
