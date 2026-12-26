@@ -289,7 +289,11 @@ export function StackPage({
   onTakenOff: (number: number) => void;
 }) {
   const stack = stacks.seen?.value.find((one) => one.number === route.number);
-  const title = stack?.managed ? stack.name : stack ? `${stack.name}, ${stack.environment}` : "Stack";
+  const title = stack?.managed
+    ? stack.name
+    : stack
+      ? `${stack.name}, ${stack.environment}`
+      : "Stack";
   useEffect(() => {
     if (!stack || stack.problem) document.title = `${title} · Orcargo`;
   }, [title, stack]);
