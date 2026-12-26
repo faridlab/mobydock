@@ -274,17 +274,22 @@ fn visit(
     }
 }
 
-/// Why the certificate authority gave no certificate for a name, as Caddy last wrote it.
+/// Why the certificate authority gave no certificate for a name, as Caddy last wrote it. Nothing
+/// when it gave one since.
 fn failure(log: &str, name: &str) -> Option<String> {
     let lines = log.lines().rev();
     let mut entries = lines.filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
-    entries.find_map(|entry| {
+    let last = entries.find(|entry| {
         let text = |key: &str| entry.get(key).and_then(serde_json::Value::as_str);
-        let about = text("level") == Some("error")
+        let given = text("msg").is_some_and(|msg| {
+            msg == "certificate obtained successfully" || msg == "certificate renewed successfully"
+        });
+        (given || text("level") == Some("error") && text("error").is_some())
             && text("logger").is_some_and(|logger| logger.starts_with("tls."))
-            && text("identifier") == Some(name);
-        about.then(|| message_of(&Settings::default(), text("error")?).into())?
-    })
+            && text("identifier") == Some(name)
+    })?;
+    let error = last.get("error")?.as_str()?;
+    message_of(&Settings::default(), error).into()
 }
 
 /// What the gateway is doing with what the plan asks.
@@ -750,5 +755,21 @@ mod tests {
             Some("HTTP 403 unauthorized")
         );
         assert_eq!(failure(log, "other.example.com"), None);
+    }
+
+    #[test]
+    fn a_failure_before_a_certificate_that_was_given_says_nothing() {
+        let log = concat!(
+            r#"{"level":"error","logger":"tls.obtain","identifier":"shop.example.com","error":"refused"}"#,
+            "\n",
+            r#"{"level":"info","logger":"tls.obtain","msg":"certificate obtained successfully","identifier":"shop.example.com"}"#,
+            "\n",
+        );
+        assert_eq!(failure(log, "shop.example.com"), None);
+        let renewal = r#"{"level":"error","logger":"tls.renew","identifier":"shop.example.com","error":"later"}"#;
+        assert_eq!(
+            failure(&format!("{log}{renewal}"), "shop.example.com").as_deref(),
+            Some("later")
+        );
     }
 }
