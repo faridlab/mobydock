@@ -506,7 +506,7 @@ An important act. Nothing of the stack is touched; an address of a settings file
 ## The stacks
 
 `stacks`, `stacks/<id>/...` and `problems` answer as for `orcargo web`; their shapes are typed in
-`webapp/src/orcargo/api.ts`.
+`webapp/src/orcargo/api.ts`. A stack created by Orcargo includes `"managed": true` in the list.
 
 `GET stacks/<id>/services`, for an admin, lists the services of the Compose file with the ports it names, to choose from:
 `[{"name": "web", "ports": [8080], "on_host": false}]`.

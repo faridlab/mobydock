@@ -201,6 +201,7 @@ pub(crate) fn make_when(
         file: FILE_NAME.into(),
         environment: ENVIRONMENT.into(),
         name: name.0,
+        managed: true,
     }))
 }
 

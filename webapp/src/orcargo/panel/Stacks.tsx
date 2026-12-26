@@ -289,7 +289,11 @@ export function StackPage({
   onTakenOff: (number: number) => void;
 }) {
   const stack = stacks.seen?.value.find((one) => one.number === route.number);
-  const title = stack ? `${stack.name}, ${stack.environment}` : "Stack";
+  const title = stack?.managed
+    ? stack.name
+    : stack
+      ? `${stack.name}, ${stack.environment}`
+      : "Stack";
   useEffect(() => {
     if (!stack || stack.problem) document.title = `${title} · Orcargo`;
   }, [title, stack]);
@@ -323,6 +327,9 @@ export function StackPage({
           onChangeClosed={() => go(`stacks/${stack.number}`)}
         />
       )}
+      {stack?.managed && !stack.problem && me.role === "owner" ? (
+        <Variables key={stack.number} number={stack.number} />
+      ) : null}
       {stack && atLeast(me.role, "admin") ? (
         <TakeOff
           key={stack.number}
@@ -332,9 +339,6 @@ export function StackPage({
             go("stacks");
           }}
         />
-      ) : null}
-      {stack && !stack.problem && me.role === "owner" ? (
-        <Variables key={stack.number} number={stack.number} />
       ) : null}
     </>
   );

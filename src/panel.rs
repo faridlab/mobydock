@@ -150,6 +150,7 @@ pub(crate) struct Site<M> {
     pub(crate) number: Number,
     pub(crate) name: String,
     pub(crate) environment: String,
+    managed: bool,
     /// Why it cannot be used, when it cannot.
     pub(crate) ready: Result<Ready<M>, State>,
     look: Mutex<Option<Look>>,
@@ -166,12 +167,14 @@ impl<M> Site<M> {
         number: Number,
         name: String,
         environment: String,
+        managed: bool,
         ready: Result<Ready<M>, State>,
     ) -> Self {
         Self {
             number,
             name,
             environment,
+            managed,
             ready,
             look: Mutex::new(None),
             ended: Mutex::default(),
@@ -182,8 +185,13 @@ impl<M> Site<M> {
 
     /// Whether this is still what the list says, so what was learned about it stays.
     fn is(&self, listed: &Listed) -> bool {
-        if (self.number, &self.name, &self.environment)
-            != (listed.number, &listed.name, &listed.environment)
+        if (self.number, &self.name, &self.environment, self.managed)
+            != (
+                listed.number,
+                &listed.name,
+                &listed.environment,
+                listed.managed,
+            )
         {
             return false;
         }
@@ -287,6 +295,7 @@ impl<M: Machine + Sync> Panel<M> {
                     Number(number),
                     stack.name.clone(),
                     stack.environment.clone(),
+                    false,
                     Ok(Ready { stack, machine }),
                 ))
             })
@@ -352,6 +361,7 @@ impl<M: Machine + Sync> Panel<M> {
                     listed.number,
                     listed.name,
                     listed.environment,
+                    listed.managed,
                     ready,
                 ))
             })
@@ -528,8 +538,13 @@ impl<M: Machine + Sync> Site<M> {
             "can_restore": set.is_some_and(|set| !set.rollback.restore_database.is_empty()),
         });
         let why = self.ready.as_ref().err().and_then(State::sentence);
-        if let (Some(why), Some(overview)) = (why, overview.as_object_mut()) {
-            overview.insert("problem".to_owned(), json!(ProgramText::from(why)));
+        if let Some(fields) = overview.as_object_mut() {
+            if self.managed {
+                fields.insert("managed".to_owned(), json!(true));
+            }
+            if let Some(why) = why {
+                fields.insert("problem".to_owned(), json!(ProgramText::from(why)));
+            }
         }
         overview
     }
