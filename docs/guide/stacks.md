@@ -23,6 +23,17 @@ orcargo stacks remove blog             # by name, or by number
   stacks of the list; one that cannot be used is shown with why.
 - **[`orcargo serve`](serve.md)** watches every stack of the list, and reads the list again while it runs.
 
+## Adopt a running Compose stack
+
+Use the same folder and Docker context as the running stack. If the stack used a custom
+Compose project name, keep that name in `COMPOSE_PROJECT_NAME` in the stack's dotenv file.
+If it has no `orcargo.yaml` yet, run `orcargo init` in that folder and review the settings
+it wrote. Then run `orcargo stacks add .` from the folder. Give the environment when the
+settings file has more than one, for example `orcargo stacks add .:production`.
+
+The panel picks up the entry as it refreshes the list. The same containers, files and
+volumes continue to serve the app from their existing locations.
+
 ## Who may write a settings file
 
 The commands in `orcargo.yaml` run as whoever runs Orcargo. So a stack of the list is refused, when it is added and every time it is
