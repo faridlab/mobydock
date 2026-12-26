@@ -248,14 +248,15 @@ impl<'a> Watcher<'a> {
         let names = gateway::running(self.stack, self.machine, self.data.as_deref());
         let mut looks = BTreeMap::new();
         for finding in seen.findings.iter().chain(&slow).chain(&names) {
+            if self.is_off(&finding.label) {
+                continue;
+            }
             let detail = finding.detail.clone().into_string();
             let look = match finding.outcome {
                 Outcome::Fail | Outcome::Warn => Look::Bad(detail),
                 Outcome::Ok => Look::Good(detail),
-                // What cannot be looked at is no news about these: a gateway that stopped would
-                // otherwise end the problem of a certificate.
-                Outcome::Unknown if gateway::of_names(&finding.label) => Look::Between,
-                Outcome::Unknown => Look::Good(format!("can no longer be checked: {detail}")),
+                // What cannot be looked at is no news: it neither opens nor ends a problem.
+                Outcome::Unknown => Look::Between,
             };
             looks.insert(finding.label.clone(), look);
         }
@@ -271,6 +272,17 @@ impl<'a> Watcher<'a> {
             }
         }
         (looks, complete)
+    }
+
+    /// Whether the settings do not ask for this check. Then it is as one that is not there, which
+    /// ends a problem it had.
+    fn is_off(&self, label: &str) -> bool {
+        let health = &self.stack.settings.health;
+        match label {
+            "backup" => self.stack.settings.backup.is_none(),
+            "application" => health.url.is_none() && health.command.is_none(),
+            _ => false,
+        }
     }
 
     fn look_at(&self, service: &Service) -> Look {

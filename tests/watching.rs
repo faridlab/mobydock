@@ -20,6 +20,8 @@ struct Server {
     state: Cell<&'static str>,
     restarts: Cell<u64>,
     backup_age: Cell<u64>,
+    /// What `df` says.
+    disk: Cell<&'static str>,
     backup_questions: Cell<u32>,
     certificate: Cell<&'static str>,
     updating: Cell<bool>,
@@ -40,6 +42,7 @@ impl Server {
             state: Cell::new("running"),
             restarts: Cell::new(0),
             backup_age: Cell::new(3_600),
+            disk: Cell::new("head\n/dev/a 100 41 59 41% /\n"),
             backup_questions: Cell::new(0),
             certificate: Cell::new("Jan  1 00:00:00 2030 GMT"),
             updating: Cell::new(false),
@@ -92,7 +95,7 @@ impl Machine for Server {
         } else if line.contains("docker inspect") {
             good(format!("{} /shop-app-1\n", self.restarts.get()))
         } else if line.contains("df -Pk") {
-            good("head\n/dev/a 100 41 59 41% /\n")
+            good(self.disk.get())
         } else if line.contains("last-backup") {
             self.backup_questions.set(self.backup_questions.get() + 1);
             good((self.clock.get() - self.backup_age.get()).to_string())
@@ -263,6 +266,36 @@ fn an_old_backup_is_told_once_and_once_more_when_there_is_a_new_one() {
     assert!(told[0].contains("🔴 backup: 27 hours ago"), "{told:?}");
     server.backup_age.set(60);
     let told = server.look(&mut watcher, 60);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("🟢 backup: over after"), "{told:?}");
+}
+
+#[test]
+fn a_disk_that_cannot_be_looked_at_is_no_good_news() {
+    let (server, stack) = (Server::new(), stack());
+    server.disk.set("head\n/dev/a 100 97 3 97% /\n");
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    let told = server.look(&mut watcher, 10);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("🔴 disk"), "{told:?}");
+    // Nobody knows how full it is now: the problem is neither over nor new.
+    server.disk.set("");
+    server.stays_silent(&mut watcher, 60);
+    server.disk.set("head\n/dev/a 100 41 59 41% /\n");
+    let told = server.look(&mut watcher, 60);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("🟢 disk: over after"), "{told:?}");
+}
+
+#[test]
+fn a_problem_ends_when_its_setting_is_taken_away() {
+    let (server, mut stack) = (Server::new(), stack());
+    server.backup_age.set(27 * 3_600);
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    assert_eq!(server.look(&mut watcher, 10).len(), 1);
+    stack.settings.backup = None;
+    let mut watcher = Watcher::new(&stack, &server).unwrap();
+    let told = server.look(&mut watcher, 10);
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].contains("🟢 backup: over after"), "{told:?}");
 }
