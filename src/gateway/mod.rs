@@ -678,6 +678,8 @@ impl Carried<'_> {
             let (rows, unread, containers) = &seen;
             let plan = decided(self.gathered, Some(containers), *unread);
             keep(self.store, self.gathered, &plan)?;
+            // Before the gateway itself is looked at: the alerts are to know the names of one that stopped.
+            self.state.names = holders(&plan, &self.gathered.stacks, &self.gathered.certificates);
             let (gateway, address) = match ours(self.data, rows) {
                 Ok(ours) => ours,
                 Err(why) => {
@@ -689,7 +691,6 @@ impl Carried<'_> {
             self.applied.problems = troubles(&plan, Some(public));
             self.applied.problems.extend(left_out(*unread));
             self.applied.problems.append(&mut waiting.clone());
-            self.state.names = holders(&plan, &self.gathered.stacks, &self.gathered.certificates);
             let asked = (&*self.gathered, &mut *projects, limit);
             let (closed, said) = closed_to(self.host, public, rows, &plan, gateway);
             let said = said.map(|said| format!("asked which names containers take: {said}"));

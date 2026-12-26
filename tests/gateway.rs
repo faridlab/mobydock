@@ -782,6 +782,25 @@ fn loaded_stack(test: &Test) -> Stack {
 }
 
 #[test]
+fn a_name_added_while_the_gateway_is_stopped_is_watched_at_once() {
+    let mut test = Test::new("late");
+    test.set(|state| state.runs_as = "exited");
+    let applied = test.apply();
+    assert!(
+        applied
+            .problems
+            .iter()
+            .any(|one| one.contains("does not run")),
+        "{applied:?}"
+    );
+    // As a stack whose only names were added in the panel or with `gateway add`.
+    let mut stack = loaded_stack(&test);
+    stack.settings.routes.clear();
+    let found = gateway::running(&stack, &test.docker, Some(&test.data()));
+    assert_eq!(found.map(|one| one.outcome), Some(Outcome::Fail));
+}
+
+#[test]
 fn a_file_of_the_gateway_that_cannot_be_read_is_said() {
     let mut test = Test::new("broken");
     test.apply();
