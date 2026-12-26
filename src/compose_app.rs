@@ -151,6 +151,9 @@ fn note_service(
         ("devices", "host devices"),
         ("device_cgroup_rules", "device permissions"),
         ("gpus", "host GPUs"),
+        ("use_api_socket", "Docker API socket and host credentials"),
+        ("credential_spec", "host credential specification"),
+        ("logging", "explicit log driver"),
         ("network_mode", "explicit network namespace"),
         ("pid", "explicit process namespace"),
         ("ipc", "explicit IPC namespace"),
@@ -171,6 +174,14 @@ fn note_service(
         {
             let _: std::fmt::Result = writeln!(effects, "  {name}: {effect}");
         }
+    }
+    if service
+        .get("deploy")
+        .and_then(|deploy| deploy.pointer("/resources/reservations/devices"))
+        .and_then(Value::as_array)
+        .is_some_and(|devices| !devices.is_empty())
+    {
+        let _: std::fmt::Result = writeln!(effects, "  {name}: reserved host devices");
     }
     if service
         .get("volumes")
@@ -237,4 +248,22 @@ fn note_resources(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_the_docker_api_socket_and_reserved_devices() {
+        let preview = Preview::parse(
+            "services:\n  app:\n    image: example\n    use_api_socket: true\n    deploy:\n      resources:\n        reservations:\n          devices: [{capabilities: [gpu]}]\n  other:\n    image: example\n    use_api_socket: false\n",
+        )
+        .unwrap();
+        assert!(preview
+            .effects()
+            .contains("app: Docker API socket and host credentials"));
+        assert!(preview.effects().contains("app: reserved host devices"));
+        assert!(!preview.effects().contains("other:"));
+    }
 }
