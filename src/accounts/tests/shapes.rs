@@ -230,6 +230,14 @@ fn the_page_of_the_api_shows_what_is_taken_and_answered() {
     let ann = page.people();
     page.keys_and_activity(&ann);
     page.own_account(&ann);
+    page.of(
+        "POST apps/image",
+        "apps/image",
+        &ann,
+        &json!({
+            "name": "site", "image": "nginx:1.28"
+        }),
+    );
     page.addresses(&ann);
     page.settings(&ann);
     // Every address that is not about looking at a stack or changing one is shown and was checked.

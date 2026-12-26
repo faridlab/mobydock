@@ -344,6 +344,19 @@ For owners. One without an authenticator app of their own cannot require one.
 { "stopped": { "people": 1, "keys": 1 } }
 ```
 
+### `POST apps/image`
+
+A confirmed owner session makes a stack from an image reference. The number identifies the stack
+when the panel refreshes its list.
+
+```json request
+{"name":"site","image":"nginx:1.28"}
+```
+
+```json answer
+{"number":1}
+```
+
 ### `DELETE stacks/<id>`
 
 Takes the stack off the list. Nothing of the stack is touched.

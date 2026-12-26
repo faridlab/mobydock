@@ -11,7 +11,7 @@ use crate::machine::Machine;
 use crate::people::Moment;
 use crate::secret::{Place, SealError, Secret};
 use crate::stacks::{self, Listed};
-use crate::store::{Entry, Number, Store, StoreError, VaultError, What};
+use crate::store::{AccessError, Change, Entry, Number, Store, StoreError, VaultError, What};
 use crate::trust::{self, TrustError};
 
 const ENVIRONMENT: &str = "default";
@@ -66,6 +66,9 @@ pub enum Error {
     /// The generated app could not be recorded.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The owner session no longer has permission to add the app.
+    #[error(transparent)]
+    Access(#[from] AccessError),
     /// The key to the stored files was unavailable.
     #[error(transparent)]
     Vault(#[from] VaultError),
@@ -100,6 +103,18 @@ pub fn make(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Listed, Error> {
+    make_when(store, machine, name, source, by, now, |_| Ok(()))
+}
+
+pub(crate) fn make_when(
+    store: &mut Store,
+    machine: &dyn Machine,
+    name: Name,
+    source: Source<'_>,
+    by: Option<&Asker>,
+    now: Moment,
+    allowed: impl FnOnce(&Change<'_>) -> Result<(), AccessError>,
+) -> Result<Listed, Error> {
     let root = store.folder().canonicalize().map_err(at(store.folder()))?;
     trust::kept(
         &root,
@@ -124,6 +139,7 @@ pub fn make(
     let packed = Secret::from(serde_json::to_vec(&files).map_err(|_| Error::Encode)?);
     let vault = store.vault()?;
     let number = store.change(|change| {
+        allowed(change)?;
         let number = change
             .add_stack(folder_text, FILE_NAME, ENVIRONMENT, &name.0)?
             .map_err(Error::Registered)?;

@@ -12,9 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use super::activity::{self, At};
 use super::{Accounts, WEB};
+use crate::apps;
 use crate::asker::{Caller, Role};
 use crate::http::{Endpoint, ForNobody, Vouched};
-use crate::machine::Machine;
+use crate::image_app;
+use crate::machine::{Local, Machine};
 use crate::panel::{refuse, shown_to, unknown, Panel, Refusal};
 use crate::people::{
     AppCode, DeviceToken, KeyId, KeyName, LinkCode, Moment, Name, NewPassword, Password, PersonId,
@@ -109,6 +111,13 @@ struct NewKey {
 #[serde(deny_unknown_fields)]
 struct Settings {
     authenticator_required: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageApp {
+    name: String,
+    image: image_app::Reference,
 }
 
 /// An address that takes nothing.
@@ -255,6 +264,39 @@ pub(crate) fn answer<M: Machine + Sync>(
             accounts.change(|change, now| change.take_off(by, number, now))?;
             panel.forget(number);
             text(&Done {})
+        }
+        (Some(accounts), Endpoint::ImageApp) => {
+            let by = session(request.caller)?;
+            let now = accounts.now();
+            accounts.change(|change, now| change.may_create_app(by, now))?;
+            let asked: ImageApp = read(request.body)?;
+            let name = apps::Name::parse(asked.name).map_err(|error| bad(&error))?;
+            let compose = asked.image.compose();
+            let actor = &request.caller.ok_or_else(unknown)?.asker;
+            let machine = Local::new(accounts.data.clone());
+            let app = accounts
+                .with(|store| {
+                    apps::make_when(
+                        store,
+                        &machine,
+                        name,
+                        apps::Source {
+                            compose: &compose,
+                            env: "",
+                        },
+                        Some(actor),
+                        now,
+                        |change| change.may_create_app(by, accounts.now()),
+                    )
+                })
+                .map_err(|error| match error {
+                    apps::Error::Access(error) => refusal(&error),
+                    _ => refuse(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "the app files could not be made",
+                    ),
+                })?;
+            text(&serde_json::json!({"number": app.number}))
         }
         (_, Endpoint::Addresses) => panel.addresses()?.list(person(request.caller)),
         (_, Endpoint::LookAtAddress(number)) => {
