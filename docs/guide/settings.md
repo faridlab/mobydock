@@ -54,6 +54,7 @@ environments:
       command: docker compose exec -T app shop doctor
     backup:
       max_age: 26h
+      command: ./scripts/backup.sh
       last_backup_command: ./scripts/last-backup.sh   # prints seconds since 1970
 ```
 
@@ -67,8 +68,9 @@ orcargo status --env production --json
 
 `--env` is not needed when the file has one environment.
 
-**The commands in this file run as you.** Treat it with the same care as a script. Under `check`, `health` and `backup`,
-use commands that only read: `check` and `status` change nothing themselves, but cannot promise that for your commands.
+**The commands in this file run as you.** Treat it with the same care as a script. Use read-only
+commands for `check`, `health` and `backup.last_backup_command`. The `orcargo backup` command runs
+`backup.command` under the same lock as an update and records its outcome in `orcargo history`.
 
 ## Every setting
 
@@ -88,6 +90,7 @@ Sizes are written like `500MB` or `10GB`, times like `30s`, `5m`, `26h` or `7d`.
 | `health.wait` | How long a new version may take to become healthy | `2m` |
 | `health.certificate.address_setting` | The name of a setting in the env file that holds the public address | The certificate of `health.url` |
 | `backup.max_age` | The oldest the last backup may be | Required in `backup` |
+| `backup.command` | Makes a backup when you run `orcargo backup` | Backups on demand are unavailable |
 | `backup.last_backup_command` | Prints the time of the last backup in seconds since 1970 | Required in `backup` |
 | `version_setting` | The name of the setting in the env file that holds the version | No updates |
 | `confirm` | Ask before every change | `true` |

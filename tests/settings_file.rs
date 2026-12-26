@@ -103,7 +103,7 @@ fn everything() -> Value {
                       "min_memory": "4GB", "commands": ["./check.sh"]},
             "health": {"url": "https://shop.example.com/up", "command": "./ok.sh", "wait": "2m",
                        "certificate": {"address_setting": "APP_URL"}},
-            "backup": {"max_age": "26h", "last_backup_command": "./last.sh"},
+            "backup": {"max_age": "26h", "last_backup_command": "./last.sh", "command": "./backup.sh"},
             "version_setting": "IMAGE",
             "confirm": true,
             "update": {"before_migrate": ["a"], "migrate": ["b"], "after_migrate": ["c"]},

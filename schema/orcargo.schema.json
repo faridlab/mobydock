@@ -80,12 +80,13 @@
       }
     },
     "backup": {
-      "description": "How to learn when the last backup was made.",
+      "description": "How to make a backup and learn when the last one was made.",
       "type": "object",
       "additionalProperties": false,
       "required": ["max_age", "last_backup_command"],
       "properties": {
         "max_age": { "description": "The oldest the last backup may be.", "$ref": "#/definitions/length" },
+        "command": { "description": "The command that makes a backup now.", "type": "string" },
         "last_backup_command": {
           "description": "A command that prints the time of the last backup in seconds since 1970.",
           "type": "string"
