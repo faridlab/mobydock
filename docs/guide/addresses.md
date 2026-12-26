@@ -96,9 +96,12 @@ Run everything below as the same user: the list of stacks and who holds which na
    ```
 
    ```text
-   https://shop.example.com  1 shop (production) web:8080  waits for DNS
-       A shop.example.com → 203.0.113.7
+   https://shop.example.com  1 shop (production) web:8080  waits for DNS: the name has no address
+                             make: A shop.example.com → 203.0.113.7
    ```
+
+   The address after the arrow is the server's own. Where the server cannot tell it, such as behind a router, it says "the
+   public address of this machine, or of its router".
 
    Make that record where the DNS of your domain is. If there is an `AAAA` record for the name, it must lead to this server
    too: remove one that does not.
@@ -143,7 +146,7 @@ volume `orcargo-gateway`: do not put it into a backup that others can read. `gat
 `install` uses it again, so no new certificate is needed. Do not delete the volume to "start fresh": Let's Encrypt gives the
 same names only 5 certificates in 7 days.
 
-`orcargo status`, `check` and `watch` look at the certificate of each address and warn 14 days before it ends.
+`orcargo status`, `check` and `watch` look at the certificate of each address, and fail when it has less than 14 days left.
 
 ### Back to this machine only
 
