@@ -635,8 +635,16 @@ impl<M: Machine + Sync> Ready<M> {
                 ports: service
                     .expose
                     .iter()
+                    // The gateway speaks TCP only.
+                    .filter(|port| !port.ends_with("/udp"))
                     .filter_map(|port| port.split('/').next()?.parse().ok())
-                    .chain(service.ports.iter().filter_map(|port| port.target))
+                    .chain(
+                        service
+                            .ports
+                            .iter()
+                            .filter(|port| port.protocol != "udp")
+                            .filter_map(|port| port.target),
+                    )
                     .collect(),
                 on_host: service.network_mode == "host",
             })

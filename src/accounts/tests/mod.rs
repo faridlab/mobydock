@@ -50,7 +50,7 @@ impl Machine for Pretend {
     fn run(&self, _: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
         // What Docker Compose says about the stack, for its addresses.
         let stdout = if args.contains(&"config") {
-            r#"{"name":"shop","services":{"web":{"expose":["8080"]}}}"#.to_owned()
+            r#"{"name":"shop","services":{"web":{"expose":["8080","53/udp"],"ports":[{"target":9000,"protocol":"tcp"},{"target":5353,"protocol":"udp"}]}}}"#.to_owned()
         } else {
             String::new()
         };

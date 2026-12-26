@@ -1372,4 +1372,15 @@ describe("addresses", () => {
     fireEvent(document, new Event("visibilitychange"));
     await waitFor(() => expect(screen.queryByRole("link", { name: /shop\.localhost/ })).toBeNull());
   });
+
+  it("say how long ago the list was looked at, and that a change is not in it yet", async () => {
+    server["GET addresses"] = {
+      ...names([address("a.localhost")]),
+      seen_seconds_ago: 40,
+      before_a_change: true,
+    };
+    await signedIn("viewer", "#/addresses");
+    await screen.findByText(/Seen 40 s ago/);
+    expect(screen.getByText(/from before the last change/)).toBeTruthy();
+  });
 });

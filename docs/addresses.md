@@ -194,6 +194,8 @@ plain file that the gateway leaves in the data folder, not from the database, so
   good. `serve` remembers the order: the next look asks first those that answered, which costs little, then those it did not
   reach, then those that gave no answer. So names that do not answer cannot keep the others from being asked. `orcargo gateway
   status` asks every name, for up to two minutes.
+- Only one look runs at a time. While it does, the page gets the last list at once, with its age; a change does not wait for it,
+  and a list from before a change says so.
 - `orcargo web` shows the addresses of the list and changes none; a page of folders has none.
 - The page of a stack has its addresses at the top, as links.
 

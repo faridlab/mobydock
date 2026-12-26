@@ -94,6 +94,14 @@ export function Addresses({
           {said.next}
         </Callout>
       ) : null}
+      {names?.seen_seconds_ago !== undefined ? (
+        <p className={s.quiet}>
+          {names.seen_seconds_ago < 5 ? "Seen just now" : `Seen ${names.seen_seconds_ago} s ago`}
+          {names.before_a_change
+            ? ". This list is from before the last change, and is looked at again in a moment."
+            : null}
+        </p>
+      ) : null}
       {names ? <Gateway names={names} /> : null}
       {names?.notes.map((note) => (
         <Callout key={note} tone="warn" title="Something to do" role="status">

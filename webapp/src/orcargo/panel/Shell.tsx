@@ -52,7 +52,9 @@ export function Shell({
   const names = useLook(api.addresses, soon ? 5_000 : LIST_EVERY);
   // Links that could not be read again are not shown as current; the screen of addresses says why.
   const current = names.problem ? undefined : names.seen?.value.addresses;
-  const waits = names.seen?.value.addresses.some((one) => one.state === "waiting") ?? false;
+  const seen = names.seen?.value;
+  const waits =
+    seen?.before_a_change || (seen?.addresses.some((one) => one.state === "waiting") ?? false);
   useEffect(() => setSoon(waits), [waits]);
   // What was taken off here is gone at once: until the lists are read again nothing asks about it.
   const [takenOff, setTakenOff] = useState<number[]>([]);

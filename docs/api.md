@@ -359,7 +359,11 @@ An address of a settings file has no `id` to look at again: `GET addresses` look
 
 ### `GET addresses`
 
-What `orcargo gateway status --json` prints. `gateway.state` is `not_installed`, `running`, `stopped`, `missing`, `foreign` or
+What `orcargo gateway status --json` prints, with `seen_seconds_ago`, the age of the list, and `before_a_change: true` when
+something was added, removed or given after it was looked at. While a look runs, which can take long when names do not answer,
+this answers at once with the last list; before the first one it waits, and may answer `429`.
+
+`gateway.state` is `not_installed`, `running`, `stopped`, `missing`, `foreign` or
 `unknown`; `gateway` may also have `current` (whether it runs the Caddy of this program), `refused` and `detail`. The `state` of
 an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `too_many`, `no_service`, `not_reachable`,
 `waiting`, `refused`, `gateway_down` or `unknown`; more may come, and one that is not known is never good. `from` is `added` or
@@ -369,6 +373,7 @@ an address is `works`, `not_answering`, `stopped`, `name_taken`, `name_free`, `t
 ```json answer
 {
   "format": 1,
+  "seen_seconds_ago": 0,
   "gateway": { "state": "not_installed", "port": 0 },
   "addresses": [
     { "id": 1, "name": "shop.localhost", "url": "http://shop.localhost",
@@ -399,6 +404,7 @@ Looks again now, for an added address; the answer is that of `GET addresses`.
 ```json answer
 {
   "format": 1,
+  "seen_seconds_ago": 0,
   "gateway": { "state": "not_installed", "port": 0 },
   "addresses": [
     { "id": 1, "name": "shop.localhost", "url": "http://shop.localhost",

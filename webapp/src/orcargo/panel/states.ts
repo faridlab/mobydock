@@ -35,6 +35,10 @@ export interface Names {
   };
   addresses: Address[];
   notes: string[];
+  /** How old the list is: it is not looked at anew while a look runs. */
+  seen_seconds_ago?: number;
+  /** Something was changed after the list was looked at. */
+  before_a_change?: boolean;
 }
 
 /** A service of a Compose file, to choose for an address. */
