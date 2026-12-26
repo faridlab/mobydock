@@ -15,7 +15,9 @@ Names for stacks, on your own machine and on a server.
 - `orcargo gateway install --public` serves public names on ports 80 and 443 with certificates that Caddy gets and renews. A
   certificate is asked for only once the name leads to the machine; `gateway status` shows the DNS record to make.
   Docker opens the ports past a firewall such as `ufw`.
-- `orcargo status`, `check` and `watch` warn about the certificate of each public address.
+- `orcargo status`, `check` and `watch` warn about the certificate of each public address. `check` and `watch` also say when
+  the gateway no longer runs, and `check` calls a route good only when a gateway serves it.
+- Orcargo's own `curl` calls, also the Telegram alerts, no longer read `~/.curlrc`; the check of `health.url` still does.
 - `orcargo serve` keeps the names right: it hears from Docker when a container is made again.
 - `orcargo check` says when a route names a service the Compose file does not have, or a name another stack has.
 - With a gateway, `update`, `rollback` and the start button leave a network first when the Compose file asks for another one,

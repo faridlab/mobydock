@@ -227,6 +227,7 @@ fn visit(
     );
     let resolve = https.map(|port| format!("{name}:{port}:127.0.0.1"));
     let mut args = vec![
+        "--disable",
         "--silent",
         "--show-error",
         "--max-time",
@@ -284,7 +285,10 @@ fn failure(log: &str, name: &str) -> Option<String> {
         let given = text("msg").is_some_and(|msg| {
             msg == "certificate obtained successfully" || msg == "certificate renewed successfully"
         });
-        (given || text("level") == Some("error") && text("error").is_some())
+        // An order that a new configuration broke off is made again at once.
+        let failed = text("level") == Some("error")
+            && text("error").is_some_and(|error| !error.contains("context canceled"));
+        (given || failed)
             && text("logger").is_some_and(|logger| logger.starts_with("tls."))
             && text("identifier") == Some(name)
     })?;
@@ -515,6 +519,28 @@ fn in_the_way(host: &dyn Machine, gathered: &Gathered, row: &docker::Row) -> Vec
     notes
 }
 
+/// What else to say about a gateway: what is in the way of a stack, what of Docker could not be
+/// read, and the networks a running gateway keeps out of.
+fn notes_of(
+    host: &dyn Machine,
+    gathered: &Gathered,
+    row: Option<&docker::Row>,
+    (rows, skipped): (&[docker::Row], usize),
+    plan: &Plan,
+) -> Vec<String> {
+    let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, gathered, row));
+    notes.extend(super::left_out(skipped));
+    if let Some(row) = row.filter(|row| row.state == "running") {
+        let closed = super::closed_to(host, row.https.is_some(), rows, plan, row);
+        notes.extend(
+            closed
+                .into_iter()
+                .map(|(network, why)| format!("the network {network} is not joined: {why}")),
+        );
+    }
+    notes
+}
+
 /// Looks, and changes nothing: not the gateway, and not the data folder.
 ///
 /// # Errors
@@ -605,8 +631,7 @@ pub fn status<M: Machine + Send + 'static>(
         .iter()
         .map(|one| view(host, projects, &plan, one, &now))
         .collect();
-    let mut notes = row.map_or_else(Vec::new, |row| in_the_way(host, &gathered, row));
-    notes.extend(super::left_out(skipped));
+    let notes = notes_of(host, &gathered, row, (&rows, skipped), &plan);
     let images: BTreeSet<&str> = row.iter().map(|row| row.image.as_str()).collect();
     Ok(Status {
         format: 1,
@@ -769,6 +794,13 @@ mod tests {
         let renewal = r#"{"level":"error","logger":"tls.renew","identifier":"shop.example.com","error":"later"}"#;
         assert_eq!(
             failure(&format!("{log}{renewal}"), "shop.example.com").as_deref(),
+            Some("later")
+        );
+        // A new configuration that breaks off an order is no failure of the authority.
+        let broken_off = r#"{"level":"error","logger":"tls.obtain","identifier":"shop.example.com","error":"performing request: context canceled"}"#;
+        assert_eq!(failure(broken_off, "shop.example.com"), None);
+        assert_eq!(
+            failure(&format!("{renewal}\n{broken_off}"), "shop.example.com").as_deref(),
             Some("later")
         );
     }

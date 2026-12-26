@@ -280,6 +280,43 @@ fn subnets(
         .collect())
 }
 
+/// The names that each of these containers answers to in each of its networks: its own, and the
+/// ones it was given. Gives the container, the network and the name.
+///
+/// # Errors
+/// What Docker says.
+pub fn names(machine: &dyn Machine, its: &[&Row]) -> Result<Vec<(String, String, String)>, String> {
+    if its.is_empty() {
+        return Ok(Vec::new());
+    }
+    let format = "{{json .Name}}\t{{json .NetworkSettings.Networks}}";
+    let mut args = vec!["inspect", "--type", "container", "--format", format, "--"];
+    args.extend(its.iter().map(|row| row.id.as_str()));
+    let answer = run(machine, &args, QUICK)?;
+    if !answer.success && !only_gone(&answer.stderr) {
+        return Err(said(&answer.stderr));
+    }
+    let mut names = Vec::new();
+    for line in answer.stdout.lines().filter(|line| !line.is_empty()) {
+        let unread = || "cannot read what `docker inspect` says about networks".to_owned();
+        let (container, networks) = line.split_once('\t').ok_or_else(unread)?;
+        let container = text(container).ok_or_else(unread)?;
+        let container = container.trim_start_matches('/').to_owned();
+        let networks: Value = serde_json::from_str(networks).map_err(|_| unread())?;
+        for (network, about) in networks.as_object().ok_or_else(unread)? {
+            let given = ["Aliases", "DNSNames"]
+                .iter()
+                .filter_map(|key| about.get(*key)?.as_array())
+                .flatten()
+                .filter_map(Value::as_str);
+            for name in given.chain([container.as_str()]) {
+                names.push((container.clone(), network.clone(), name.to_owned()));
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// # Errors
 /// What Docker says.
 pub fn connect(machine: &dyn Machine, network: &str) -> Result<(), String> {
@@ -311,6 +348,7 @@ pub fn running(machine: &dyn Machine) -> Result<Value, String> {
         "exec",
         NAME,
         "curl",
+        "--disable",
         "--silent",
         "--show-error",
         "--fail",

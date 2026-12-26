@@ -17,6 +17,7 @@ use crate::units::Bytes;
 pub fn run_with_names(stack: &Stack, machine: &dyn Machine, data: Option<&Path>) -> Report {
     let mut report = run(stack, machine);
     let mut names = gateway::findings(stack, machine, data);
+    names.extend(gateway::running(stack, machine, data));
     names.extend(gateway::certificates(stack, machine, data));
     let worst = names.iter().map(|finding| finding.outcome).max();
     report.outcome = worst.map_or(report.outcome, |worst| worst.max(report.outcome));
