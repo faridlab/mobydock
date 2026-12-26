@@ -57,6 +57,7 @@ their documentation, never code. We read them; we did not run them.
 | `orcargo install <version>` | The first start on a new server | Yes | 2 |
 | `orcargo deploy <version>` | From a laptop: sends the files of a version, and installs or updates on the server | Yes | 2 |
 | `orcargo history` | Which version ran when, and how each update ended | No | 2 |
+| `orcargo backup` | Runs the backup command under the update lock and records the result | Writes a backup | 5 |
 | `orcargo watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
 | `orcargo stacks` | The list of stacks of this machine | The list only | |
 | `orcargo gateway` | Names for stacks, through one Caddy container; see [addresses](addresses.md) | The gateway and its networks | |
