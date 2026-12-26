@@ -12,7 +12,7 @@ use crate::compose;
 use crate::config::{Stack, UpdateConfig};
 use crate::gateway::way;
 use crate::history::{self, Ending, Event, History, HistoryError, Kind};
-use crate::machine::Machine;
+use crate::machine::{Held, Machine};
 use crate::probe::{self, message_of};
 use crate::report::{Outcome, Report};
 use crate::settings::Settings;
@@ -146,8 +146,8 @@ impl<'a> Change<'a> {
 
     /// Has the gateway leave a network that Compose is about to make anew: with it there, `up`
     /// would stop the app and then fail. A step can change the Compose file, so this is asked
-    /// again before each one.
-    fn make_way(&mut self) -> Result<(), String> {
+    /// again before each one. It stays out for as long as the answer is kept.
+    fn make_way(&mut self) -> Result<Option<Held>, String> {
         let way = way::make(self.stack, self.machine)?;
         self.near |= way.near;
         for network in way.left {
@@ -158,7 +158,7 @@ impl<'a> Change<'a> {
         for line in way.stayed {
             self.person.show(&line);
         }
-        Ok(())
+        Ok(way.hold)
     }
 
     /// A failure of a step or of `up`, with the way out when the gateway can have caused it.
@@ -184,7 +184,7 @@ impl<'a> Change<'a> {
 
     /// Writes that a change starts. Where the gateway cannot get out of the way, nothing starts.
     fn begin(&mut self, event: &Event) -> Result<(), UpdateError> {
-        self.make_way().map_err(UpdateError::Gateway)?;
+        drop(self.make_way().map_err(UpdateError::Gateway)?);
         Ok(self.write(event)?)
     }
 
@@ -207,7 +207,7 @@ impl<'a> Change<'a> {
         let update = self.first.to_string();
         let before = self.before.map(utc).unwrap_or_default();
         for line in lines {
-            self.make_way()?;
+            let _hold = self.make_way()?;
             let shown = self.settings.hide(line);
             self.person.show(&format!("\n> {shown}"));
             let mut last = Vec::new();
@@ -248,7 +248,7 @@ impl<'a> Change<'a> {
     fn start(&mut self, version: &Version) -> Result<(), String> {
         let lines = &self.stack.settings.rollback.start;
         if lines.is_empty() {
-            self.make_way()?;
+            let _hold = self.make_way()?;
             self.person.show("\n> docker compose up -d");
             compose::up(self.stack, self.machine).map_err(|error| {
                 let error = message_of(&self.settings, &error);

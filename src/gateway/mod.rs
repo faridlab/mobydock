@@ -20,6 +20,7 @@ pub mod way;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash as _, Hasher as _};
+use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
 use std::path::Path;
@@ -129,6 +130,8 @@ pub struct Applied {
     pub changes: Vec<String>,
     /// What could not be done, or is not right.
     pub problems: Vec<String>,
+    /// Something is only not ready yet, so it is worth to look again soon.
+    pub again: bool,
 }
 
 /// What one round of `serve` saw, so that the next one asks Docker only when something can be new.
@@ -574,7 +577,7 @@ pub fn apply<M: Machine + Send + 'static>(
     }
     if let Some(pace) = pace {
         let key = fingerprint(&gathered, projects, &state);
-        pace.seen = Some((key, Instant::now(), applied.problems.clone()));
+        pace.seen = (!applied.again).then(|| (key, Instant::now(), applied.problems.clone()));
     }
     Ok(applied)
 }
@@ -766,6 +769,7 @@ fn join<M: Machine + Send + 'static>(
                     continue;
                 }
                 None => {
+                    applied.again = true;
                     applied.problems.push(format!(
                         "not joining the network {} yet: Compose has not said what `up` would do with it",
                         upstream.network
@@ -773,7 +777,37 @@ fn join<M: Machine + Send + 'static>(
                     continue;
                 }
             }
-            match docker::connect(host, &upstream.network) {
+            // Not while a step of a change runs: it may be about to make the network anew.
+            let hold = match host.hold(&lock::step_file(stack), Duration::ZERO) {
+                Ok(Some(hold)) => Some(hold),
+                Ok(None) => {
+                    applied.again = true;
+                    applied.problems.push(format!(
+                        "not joining the network {} yet: a step of an update or a start runs there",
+                        upstream.network
+                    ));
+                    continue;
+                }
+                // No change was ever made there, or it is not for this user to make one.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::NotFound | ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    None
+                }
+                Err(error) => {
+                    applied.problems.push(format!(
+                        "not joining the network {}: cannot tell whether an update runs there: {error}",
+                        upstream.network
+                    ));
+                    continue;
+                }
+            };
+            let answer = docker::connect(host, &upstream.network);
+            drop(hold);
+            match answer {
                 Ok(()) => {
                     joined.insert(upstream.network.clone());
                     applied
