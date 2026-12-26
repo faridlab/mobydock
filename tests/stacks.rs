@@ -134,6 +134,7 @@ fn a_managed_app_has_ordinary_private_files_and_is_in_the_stack_list() {
     let (code, list) = machine.list();
     assert_eq!(code, 0);
     assert_eq!(list[0]["name"], "Example");
+    assert_eq!(list[0]["managed"], true);
     assert_eq!(list[0]["state"], "ok");
 }
 

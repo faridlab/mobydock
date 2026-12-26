@@ -281,7 +281,7 @@ export function StackView({
           </Card>
         ) : null}
         <Card
-          title="Activity"
+          title={stack.managed ? "Versions and activity" : "Activity"}
           flush
           actions={
             mayOperate &&
