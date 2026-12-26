@@ -192,6 +192,7 @@ fn the_examples_are_settings_once_the_marks_are_gone() {
         let (_, environment) = settings.environments().next().unwrap();
         assert!(environment.update.is_some(), "{text}");
         assert!(environment.watch.is_some(), "{text}");
+        assert_eq!(environment.routes.len(), 1, "{text}");
         assert!(environment.check.min_memory.is_some(), "{text}");
     }
 }

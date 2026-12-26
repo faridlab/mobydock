@@ -5,8 +5,9 @@ use thiserror::Error;
 
 use crate::compose;
 use crate::config::Stack;
+use crate::gateway::way;
 use crate::history::{History, HistoryError};
-use crate::machine::Machine;
+use crate::machine::{Held, Machine};
 use crate::probe::{self, message_of};
 use crate::update::Person;
 
@@ -55,6 +56,30 @@ pub enum ActError {
     Docker(String),
 }
 
+/// Has the gateway leave a network that Compose is about to make anew. Gives what to add to a
+/// failure of the `up` that follows, and what keeps the gateway out until that is over.
+fn make_way(
+    stack: &Stack,
+    machine: &dyn Machine,
+    person: &mut dyn Person,
+) -> Result<(String, Option<Held>), ActError> {
+    let way = way::make(stack, machine).map_err(ActError::Docker)?;
+    for network in way.left {
+        person.show(&format!(
+            "The gateway left the network {network}, which Compose may have to make anew."
+        ));
+    }
+    for line in way.stayed {
+        person.show(&line);
+    }
+    let repair = if way.near {
+        format!("\n{}", way::repair(stack))
+    } else {
+        String::new()
+    };
+    Ok((repair, way.hold))
+}
+
 /// Does it, and shows the command.
 ///
 /// # Errors
@@ -75,8 +100,10 @@ pub fn run(
     }
     let (verb, name) = match action {
         Action::StartAll => {
+            let (repair, _hold) = make_way(stack, machine, person)?;
             person.show("> docker compose up -d");
-            return compose::up(stack, machine).map_err(docker);
+            return compose::up(stack, machine)
+                .map_err(|error| ActError::Docker(message_of(&settings, &error) + &repair));
         }
         Action::StopAll => {
             person.show("> docker compose stop");
@@ -94,8 +121,10 @@ pub fn run(
     }
     let project = compose::project(stack, machine).map_err(docker)?;
     if verb == "start" && project.services.contains_key(name) {
+        let (repair, _hold) = make_way(stack, machine, person)?;
         person.show(&format!("> docker compose up -d {name}"));
-        return compose::up_one(stack, machine, name).map_err(docker);
+        return compose::up_one(stack, machine, name)
+            .map_err(|error| ActError::Docker(message_of(&settings, &error) + &repair));
     }
     Err(ActError::Unknown(name.clone()))
 }

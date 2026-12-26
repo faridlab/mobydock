@@ -14,6 +14,7 @@ use orcargo::accounts::Accounts;
 use orcargo::asker::Asker;
 use orcargo::config::{ConfigError, Stack};
 use orcargo::deploy::{DeployError, Plan, Server};
+use orcargo::gateway::{self, Projects};
 use orcargo::history::History;
 use orcargo::http;
 use orcargo::inherited;
@@ -30,6 +31,7 @@ use orcargo::version::Version;
 use orcargo::watch::{self, Watcher};
 use orcargo::{check, config, job, lock, review, status, trust};
 
+mod gateway_command;
 mod service_command;
 
 /// Checks, shows and updates Docker Compose stacks.
@@ -157,6 +159,11 @@ enum Command {
     Service {
         #[command(subcommand)]
         action: service_command::Action,
+    },
+    /// Names such as `shop.localhost` for stacks, served by one Caddy container
+    Gateway {
+        #[command(subcommand)]
+        action: gateway_command::Action,
     },
     /// The stacks of this machine: list them, add one, remove one
     #[command(args_conflicts_with_subcommands = true)]
@@ -504,7 +511,22 @@ fn serve_all(port: u16) -> anyhow::Result<ExitCode> {
         greeting(&accounts)?
     ))?;
     let machine = |stack: &Stack| Local::new(stack.folder.clone());
+    let folder = data.clone();
+    let gateway: serve::Gateway = Box::new(move |wake, tell, log| {
+        let mut projects = Projects::new(machine);
+        let host = this_machine();
+        gateway::follow(
+            &folder,
+            &host,
+            &mut projects,
+            wake,
+            tell,
+            serve::REREAD,
+            log,
+        );
+    });
     let options = serve::Options {
+        gateway: Some(gateway),
         data,
         reread: serve::REREAD,
         launch: launcher(true)?,
@@ -839,6 +861,19 @@ fn look(
     show(&command(&stack, &machine), options.json)
 }
 
+/// `orcargo check`.
+fn check_one(options: &Look) -> anyhow::Result<ExitCode> {
+    let (mut stack, machine) = open(&options.place)?;
+    // The list knows a stack by the folder without a link in it, and so does the gateway.
+    if let Ok(folder) = stack.folder.canonicalize() {
+        stack.folder = folder;
+    }
+    // Without a data folder the names cannot be compared, and the findings say so.
+    let data = store::data_folder_here().ok();
+    let report = check::run_with_names(&stack, &machine, data.as_deref());
+    show(&report, options.json)
+}
+
 fn show(report: &Report, json: bool) -> anyhow::Result<ExitCode> {
     if json {
         print(&(serde_json::to_string_pretty(report)? + "\n"))?;
@@ -876,7 +911,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Init { folder } => start(&folder),
         Command::Config { options, schema } => review_settings(&options, schema),
-        Command::Check(options) => look(&options, |stack, machine| check::run(stack, machine)),
+        Command::Check(options) => check_one(&options),
         Command::Status(options) => look(&options, |stack, machine| status::run(stack, machine)),
         Command::History(options) => {
             let (stack, machine) = open(&options.place)?;
@@ -931,6 +966,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             yes,
         } => reset_password(&name, shut_out_others.then_some(yes)),
         Command::Service { action } => service_command::run(action),
+        Command::Gateway { action } => gateway_command::run(action),
         Command::Stacks { action, json } => list_stacks(action, json),
         Command::Job {
             number,

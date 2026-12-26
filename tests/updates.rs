@@ -5,11 +5,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use orcargo::config::{self, Stack};
 use orcargo::history::{Ending, History};
-use orcargo::machine::{Machine, Output, RunError};
+use orcargo::machine::{Held, Machine, Output, RunError};
 use orcargo::update::{self, Database, Person, UpdateError};
 
 const START: u64 = 1_800_000_000;
@@ -29,6 +31,39 @@ struct Server {
     /// Nothing was ever started here.
     empty: Cell<bool>,
     volumes: Cell<&'static str>,
+    gateway: Cell<Gateway>,
+    /// Whether the gateway is kept out of the networks now, and what was done without that.
+    held: Arc<AtomicBool>,
+    open: RefCell<Vec<String>>,
+}
+
+/// Lets the gateway in again.
+struct Hold(Arc<AtomicBool>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The gateway of the machine, as far as an update meets it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gateway {
+    None,
+    /// In the network of the stack, which the Compose file leaves as it is.
+    Joined,
+    /// In it, and the Compose file asks for another one.
+    InTheWay,
+    /// The same, and it cannot be taken out.
+    Stuck,
+    /// The same, and somebody else takes it out just before.
+    Outrun,
+    /// In it, and the step `pull` brings a Compose file that asks for another one.
+    Pulled,
+    /// In it, and Compose cannot say what `up` would do.
+    Unsure,
+    /// A container of the gateway's name that is somebody else's.
+    Foreign,
 }
 
 impl Server {
@@ -47,6 +82,9 @@ impl Server {
             in_shell: Cell::new(false),
             empty: Cell::new(false),
             volumes: Cell::new(""),
+            gateway: Cell::new(Gateway::None),
+            held: Arc::default(),
+            open: RefCell::default(),
         }
     }
 
@@ -68,6 +106,13 @@ impl Server {
         *self.running.borrow_mut() = self.written_version();
     }
 
+    /// Writes down what runs while the gateway could join a network.
+    fn note(&self, line: &str) {
+        if !self.held.load(Ordering::Relaxed) {
+            self.open.borrow_mut().push(line.to_owned());
+        }
+    }
+
     fn did(&self) -> String {
         self.done.borrow().join(", ")
     }
@@ -78,6 +123,11 @@ impl Server {
 }
 
 impl Machine for Server {
+    fn hold(&self, path: &Path, _: Duration) -> std::io::Result<Option<Held>> {
+        assert!(path.ends_with("step.lock"), "{}", path.display());
+        self.held.store(true, Ordering::Relaxed);
+        Ok(Some(Box::new(Hold(Arc::clone(&self.held)))))
+    }
     fn run(&self, program: &str, args: &[&str], _: Duration) -> Result<Output, RunError> {
         let line = format!("{program} {}", args.join(" "));
         let running = self.running.borrow().clone();
@@ -88,6 +138,62 @@ impl Machine for Server {
                 stderr: String::new(),
             })
         };
+        let left = self.done.borrow().iter().any(|one| one == "leave");
+        if line.starts_with("docker inspect --type container") {
+            let networks =
+                if left && !matches!(self.gateway.get(), Gateway::Stuck | Gateway::Unsure) {
+                    "orcargo-gateway,"
+                } else {
+                    "orcargo-gateway,shop_default,"
+                };
+            return Ok(Output {
+                success: self.gateway.get() != Gateway::None,
+                stdout: format!(
+                    "{}\t{networks}\n",
+                    if self.gateway.get() == Gateway::Foreign {
+                        "\"\""
+                    } else {
+                        "\"/srv/data\""
+                    }
+                ),
+                stderr: String::new(),
+            });
+        }
+        if line.starts_with("docker network ls") {
+            return good("shop_default\n".to_owned());
+        }
+        if line.contains("--dry-run up") {
+            let pulled = self.done.borrow().iter().any(|one| one == "pull");
+            let changed = match self.gateway.get() {
+                Gateway::Unsure => {
+                    return Ok(Output {
+                        success: false,
+                        stdout: String::new(),
+                        stderr: "no answer".to_owned(),
+                    })
+                }
+                Gateway::Joined => false,
+                Gateway::Pulled => pulled,
+                _ => true,
+            };
+            return good(if changed {
+                " Container app Stopping \n Network shop_default Removing \n".to_owned()
+            } else {
+                " Container app Running \n".to_owned()
+            });
+        }
+        if line.starts_with("docker network disconnect") {
+            assert!(line.ends_with("shop_default orcargo-gateway"), "{line}");
+            self.done.borrow_mut().push("leave".to_owned());
+            return Ok(Output {
+                success: !matches!(
+                    self.gateway.get(),
+                    Gateway::Stuck | Gateway::Unsure | Gateway::Outrun
+                ),
+                stdout: String::new(),
+                stderr: "cannot".to_owned(),
+            });
+        }
         if line.contains("docker info") {
             good(r#"{"ServerVersion":"27","MemTotal":1,"DockerRootDir":"/"}"#.to_owned())
         } else if line.contains("config --format") {
@@ -110,6 +216,7 @@ impl Machine for Server {
                 r#"{{"Name":"app","Service":"app","Image":"shop:{running}","State":"{state}","Health":"{health}"}}"#
             ))
         } else if line.ends_with("up -d") {
+            self.note(&line);
             self.up();
             good(String::new())
         } else if line.contains("df -Pk") {
@@ -128,6 +235,7 @@ impl Machine for Server {
         show: &mut dyn FnMut(&str),
     ) -> Result<bool, RunError> {
         self.clock.set(self.clock.get() + 60);
+        self.note(line);
         self.done.borrow_mut().push(line.to_owned());
         show("working with topsecret, made for 1.0.0");
         if line.contains(*self.breaks.borrow()) {
@@ -577,4 +685,96 @@ fn an_update_needs_something_that_runs() {
         UpdateError::Nothing
     ));
     assert_eq!(server.did(), "");
+}
+
+#[test]
+fn the_gateway_leaves_a_network_compose_has_to_make_anew_before_anything_changes() {
+    let server = Server::new();
+    server.gateway.set(Gateway::InTheWay);
+    update_to(&server, "1.1").unwrap();
+    assert!(server.did().starts_with("leave, "), "{}", server.did());
+
+    // One the file leaves alone stays joined.
+    let server = Server::new();
+    server.gateway.set(Gateway::Joined);
+    update_to(&server, "1.1").unwrap();
+    assert!(!server.did().contains("leave"), "{}", server.did());
+
+    // When it cannot leave, `up` would stop the app and fail: so nothing is started at all.
+    let server = Server::new();
+    server.gateway.set(Gateway::Stuck);
+    let error = update_to(&server, "1.1").unwrap_err();
+    assert!(
+        error.to_string().ends_with("nothing was changed"),
+        "{error}"
+    );
+    assert_eq!(server.did(), "leave");
+    assert_eq!(server.written_version(), "1.0");
+}
+
+#[test]
+fn a_network_that_a_step_changed_is_left_before_the_next_step() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Pulled);
+    update_to(&server, "1.1").unwrap();
+    assert!(
+        server.did().starts_with("pull, leave, stop, "),
+        "{}",
+        server.did()
+    );
+}
+
+#[test]
+fn a_network_that_somebody_else_left_first_does_not_fail_an_update() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Outrun);
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(server.written_version(), "1.1");
+}
+
+#[test]
+fn the_gateway_is_kept_out_while_a_step_runs_and_let_in_to_ask_for_health() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Pulled);
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(*server.open.borrow(), [""; 0]);
+    // Health may be asked by a name that the gateway serves.
+    assert!(!server.held.load(Ordering::Relaxed));
+
+    // The same for `up` without a step of its own, as after a failure.
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "backup";
+    update_to(&server, "1.1").unwrap_err();
+    assert_eq!(*server.open.borrow(), [""; 0]);
+}
+
+#[test]
+fn a_step_that_fails_with_the_gateway_in_the_stack_says_how_to_repair_it() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Joined);
+    *server.breaks.borrow_mut() = "migrate";
+    let error = update_to(&server, "1.1").unwrap_err().to_string();
+    assert!(error.contains("`docker compose down`"), "{error}");
+
+    // Without a gateway there is nothing of the kind to say.
+    let server = Server::new();
+    *server.breaks.borrow_mut() = "migrate";
+    let error = update_to(&server, "1.1").unwrap_err().to_string();
+    assert!(!error.contains("docker compose down"), "{error}");
+}
+
+#[test]
+fn a_question_compose_cannot_answer_does_not_fail_an_update() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Unsure);
+    update_to(&server, "1.1").unwrap();
+    assert_eq!(server.written_version(), "1.1");
+}
+
+#[test]
+fn a_container_of_the_gateways_name_that_is_not_ours_is_left_where_it_is() {
+    let server = Server::new();
+    server.gateway.set(Gateway::Foreign);
+    update_to(&server, "1.1").unwrap();
+    assert!(!server.did().contains("leave"), "{}", server.did());
 }

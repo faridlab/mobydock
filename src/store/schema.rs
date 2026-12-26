@@ -109,6 +109,25 @@ pub(super) const STEPS: &[&str] = &[
     ) STRICT;
     CREATE INDEX activity_kept ON activity (kind, number);
 ",
+    "
+    -- Addresses that a person added; those of a settings file stay in that file.
+    CREATE TABLE addresses (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        stack INTEGER NOT NULL REFERENCES stacks ON DELETE CASCADE,
+        service TEXT NOT NULL,
+        port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535)
+    ) STRICT;
+    -- Who holds each name, and the containers it led to when they were last seen (JSON). No stack:
+    -- the name became free, and waits for a person to say who gets it.
+    CREATE TABLE names (
+        name TEXT PRIMARY KEY,
+        stack INTEGER REFERENCES stacks ON DELETE SET NULL,
+        service TEXT NOT NULL,
+        port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+        upstreams TEXT NOT NULL
+    ) STRICT;
+",
 ];
 
 fn version(connection: &Connection) -> rusqlite::Result<i64> {
@@ -205,7 +224,7 @@ mod tests {
                  INSERT INTO key_check VALUES (1, 'file', x'', x'01');",
             )
             .unwrap();
-        migrate(&mut connection, path, STEPS).unwrap();
+        migrate(&mut connection, path, &STEPS[..2]).unwrap();
         for (table, rows) in [("stacks", 1), ("key_check", 1), ("people", 0), ("panel", 1)] {
             assert_eq!(count(&connection, table).unwrap(), rows, "{table}");
         }
@@ -213,6 +232,38 @@ mod tests {
         let error = migrate(&mut connection, path, &STEPS[..1]).unwrap_err();
         assert!(
             matches!(error, StoreError::Newer { found: 2, .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_database_of_the_release_with_people_gets_the_tables_of_the_gateway() {
+        let path = Path::new("memory");
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, path, &STEPS[..2]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO stacks (folder, file, environment, name)
+                    VALUES ('/srv/shop', 'orcargo.yaml', 'dev', 'shop');
+                 INSERT INTO people (name, role) VALUES ('ann', 3);
+                 INSERT INTO activity (at, kind, what, about, person)
+                    VALUES (1, 0, 'stack_added', '1: shop dev', '');",
+            )
+            .unwrap();
+        migrate(&mut connection, path, STEPS).unwrap();
+        for (table, rows) in [
+            ("stacks", 1),
+            ("people", 1),
+            ("activity", 1),
+            ("addresses", 0),
+            ("names", 0),
+        ] {
+            assert_eq!(count(&connection, table).unwrap(), rows, "{table}");
+        }
+        // There is no way back: the release before leaves such a database alone.
+        let error = migrate(&mut connection, path, &STEPS[..2]).unwrap_err();
+        assert!(
+            matches!(error, StoreError::Newer { found: 3, .. }),
             "{error}"
         );
     }

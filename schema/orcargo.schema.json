@@ -33,7 +33,13 @@
         "rollback": { "$ref": "#/definitions/rollback" },
         "watch": { "$ref": "#/definitions/watch" },
         "install": { "description": "The steps of the first start on a new server.", "$ref": "#/definitions/lines" },
-        "server": { "$ref": "#/definitions/server" }
+        "server": { "$ref": "#/definitions/server" },
+        "routes": {
+          "description": "The names under which visitors reach services of the stack, through the gateway.",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/definitions/route" }
+        }
       },
       "dependencies": {
         "update": ["version_setting", "env_file"],
@@ -135,6 +141,22 @@
         "address": { "description": "`user@host`, or a name from `~/.ssh/config`.", "type": "string" },
         "folder": { "description": "The folder on the server, as a full path.", "type": "string", "pattern": "^/.*[^/]" },
         "tag_prefix": { "description": "What stands before the version in a git tag.", "type": "string" }
+      }
+    },
+    "route": {
+      "description": "One name under which visitors reach a service.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "service", "port"],
+      "properties": {
+        "name": {
+          "description": "A name for this machine, such as shop.localhost.",
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]\\.?$"
+        },
+        "service": { "description": "The service of the Compose file.", "type": "string", "minLength": 1 },
+        "port": { "description": "The port inside its containers.", "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     },
     "lines": { "type": "array", "items": { "type": "string" } },

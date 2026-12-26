@@ -85,6 +85,10 @@ impl Machine for Shared {
         if line.contains("df -Pk") {
             return Ok(good("head\n/dev/a 100 41 59 41% /\n"));
         }
+        // Asked before an `up`, and changes nothing: this machine has no gateway.
+        if line.starts_with("docker inspect --type container") {
+            return Ok(Output::default());
+        }
         assert!(
             !self.0.panics.load(Ordering::Relaxed),
             "planned by the test"

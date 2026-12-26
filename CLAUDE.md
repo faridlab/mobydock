@@ -8,7 +8,7 @@ A command that checks, shows and updates Docker Compose stacks. Read `docs/desig
 - Only `stacks`, and `web` when it shows the list, open the store: looking at and changing a stack work without it.
 - A program is started with `machine::program`, which keeps the passphrase from it.
 - Never print the value of a setting. A message of another program goes through `probe::message_of`.
-- `check`, `status`, `history`, `config` and `watch` change nothing in a stack. `service` changes only its own files of systemd or launchd, which hold a mark. `init` only adds `orcargo.yaml`. Only `src/update.rs` and `src/act.rs` (start, stop, restart) change one, and `src/deploy.rs` sends files and starts it on a server; read "Rules the updater keeps" in
+- `check`, `status`, `history`, `config` and `watch` change nothing in a stack. `service` changes only its own files of systemd or launchd, which hold a mark. `gateway` changes only the container, volume and network that carry its mark, and which networks its container is in. `init` only adds `orcargo.yaml`. Only `src/update.rs` and `src/act.rs` (start, stop, restart) change one, and `src/deploy.rs` sends files and starts it on a server; read "Rules the updater keeps" in
   the design first, and rehearse a change to it on a throwaway stack.
 - Something that could not be checked is `Unknown`, never `Ok`.
 - A secret never goes into the arguments of a program; `Machine::feed` gives it as input.
@@ -52,12 +52,14 @@ For people: `README.md` (short) and `docs/guide/`. A new setting goes into the t
 | `src/panel.rs` | What the page asks and orders |
 | `src/accounts/`, `tests/accounts.rs` | The accounts of `serve`: who asks, the addresses about people, activity. `docs/api.md` shows its shapes, held by a test |
 | `src/serve.rs` | `serve`: reading the list again, and one thread that watches each stack |
+| `src/gateway/` | Names for stacks. `plan.rs` and `caddy.rs` decide and touch nothing; `docker.rs`, `mod.rs` (one `apply`), `commands.rs`, `follow.rs` (in `serve`), `status.rs`, `way.rs` (leaving a network before an `up`) |
+| `src/gateway_command.rs`, `src/store/gateway.rs` | `gateway`: its command line; the added addresses and who holds each name |
 | `src/inherited.rs` | The socket that the system hands `serve` |
 | `src/service/`, `src/service_command.rs` | `service`: the files of systemd and launchd, and its command line |
 | `src/asker.rs`, `src/text.rs` | Who asks, and their role; text of programs that a viewer does not get |
 | `src/job.rs` | A change from the page: its own program, and the file it writes |
 | `src/act.rs`, `src/lock.rs` | Start, stop, restart; one change at a time |
-| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs`, `tests/starting.rs`, `tests/settings_file.rs`, `tests/http.rs`, `tests/serve.rs`, `tests/service.rs`, `tests/inherited.rs` | The commands against a pretend machine |
+| `tests/reports.rs`, `tests/updates.rs`, `tests/watching.rs`, `tests/deploying.rs`, `tests/panel.rs`, `tests/starting.rs`, `tests/settings_file.rs`, `tests/http.rs`, `tests/serve.rs`, `tests/service.rs`, `tests/inherited.rs`, `tests/gateway.rs` | The commands against a pretend machine |
 | `tests/stacks.rs`, `tests/without_store.rs` | The program itself on real folders: the list, and updating without the data folder |
 
 <!-- rust-rules:start (one identical copy in every Rust repo; full text: metaphora docs/handbook/rust-rules.md) -->

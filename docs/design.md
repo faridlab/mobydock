@@ -59,6 +59,7 @@ their documentation, never code. We read them; we did not run them.
 | `orcargo history` | Which version ran when, and how each update ended | No | 2 |
 | `orcargo watch` | Runs the checks on a schedule and sends an alert when something changes | Sends messages | 3 |
 | `orcargo stacks` | The list of stacks of this machine | The list only | |
+| `orcargo gateway` | Names for stacks, through one Caddy container; see [addresses](addresses.md) | The gateway and its networks | |
 | `orcargo web` | The same in a browser, with start, stop, restart, logs, update and rollback | Yes | 4 |
 
 Every reading command also has `--json`, and exits with code 1 when something must be fixed. The web page and Metaphor
@@ -333,6 +334,11 @@ Builds and backups will run the same way.
   "an operator can read why", which is what a viewer gets.
 - **A change writes down who asked,** in the first line of its job file and in the history; an answer, who gave it. A key for
   programs answers only the questions of its own changes.
+
+`serve` also keeps the gateway up to date, on a thread of its own: it follows `docker events` and applies what changed
+([addresses](addresses.md)). With nothing new it asks Docker once a minute, with four commands (`ps`, `inspect`,
+`network inspect`, and one inside the gateway), and Compose once in five minutes for each stack that has a name. A gateway
+that is down or a stack that is slow holds up nothing else.
 
 ### Starting with the machine
 

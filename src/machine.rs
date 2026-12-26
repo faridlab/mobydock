@@ -118,6 +118,16 @@ pub trait Machine {
     /// Whether another program holds this file locked now.
     fn locked(&self, path: &Path) -> bool;
 
+    /// Holds a file against other programs until the answer is dropped, or this program ends; waits
+    /// at most `wait` for one that holds it. Nothing when it stays held. A pretend machine has no
+    /// other programs, so there it always works.
+    ///
+    /// # Errors
+    /// When the file cannot be opened or locked.
+    fn hold(&self, _path: &Path, _wait: Duration) -> std::io::Result<Option<Held>> {
+        Ok(Some(Box::new(())))
+    }
+
     /// Lets time pass.
     fn wait(&self, time: Duration);
 
@@ -129,6 +139,25 @@ pub trait Machine {
 
     /// Seconds since 1970.
     fn now(&self) -> u64;
+}
+
+/// A file that is held until this is dropped.
+pub type Held = Box<dyn Send>;
+
+/// What `serve` needs besides, to hear what happens: a program that runs for as long as it is
+/// wanted.
+pub trait Follow: Machine {
+    /// Starts a program and gives every line it writes to `line`, on another thread, and `None`
+    /// once it has ended. Dropping what comes back stops the program.
+    ///
+    /// # Errors
+    /// When it is missing or cannot be started.
+    fn follow(
+        &self,
+        program: &str,
+        args: &[&str],
+        line: Box<dyn FnMut(Option<String>) + Send>,
+    ) -> Result<Box<dyn Send>, RunError>;
 }
 
 /// What `service` needs besides, to add and take away files of its own.
@@ -194,6 +223,39 @@ fn collect(stream: Option<impl Read + Send + 'static>) -> mpsc::Receiver<std::io
         drop(sender.send(result.map(|_| bytes)));
     });
     receiver
+}
+
+/// The longest a line of a followed program can be; what comes after it in the same line is dropped.
+const LONGEST_FOLLOWED: u64 = 4096;
+
+/// Sends the lines of a program that runs for as long as it is wanted, each at most
+/// `LONGEST_FOLLOWED` long, so that one without an end does not fill the memory.
+fn stream_short_lines(stream: Option<impl Read + Send + 'static>, sender: mpsc::Sender<String>) {
+    std::thread::spawn(move || {
+        let Some(stream) = stream else { return };
+        let mut stream = BufReader::new(stream);
+        loop {
+            let mut line = Vec::new();
+            // A stream that breaks ends the output, as its end does.
+            let Ok(1..) = (&mut stream)
+                .take(LONGEST_FOLLOWED)
+                .read_until(b'\n', &mut line)
+            else {
+                return;
+            };
+            if line.last() == Some(&b'\n') {
+                line.pop();
+            } else if line.len() as u64 == LONGEST_FOLLOWED && stream.skip_until(b'\n').is_err() {
+                return;
+            }
+            if sender
+                .send(String::from_utf8_lossy(&line).into_owned())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
 }
 
 /// Sends every line of a stream as soon as it is there.
@@ -403,6 +465,25 @@ impl Machine for Local {
             .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
     }
 
+    fn hold(&self, path: &Path, wait: Duration) -> std::io::Result<Option<Held>> {
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false).mode(0o600);
+        let file = options.open(path)?;
+        let since = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(Box::new(file))),
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+                Err(std::fs::TryLockError::WouldBlock) if since.elapsed() >= wait => {
+                    return Ok(None)
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+    }
+
     fn wait(&self, time: Duration) {
         std::thread::sleep(time);
     }
@@ -425,6 +506,53 @@ impl Machine for Local {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_secs())
+    }
+}
+
+/// A program that is stopped when this is dropped.
+struct Followed(std::process::Child);
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        // It may have ended by itself; either way it is collected here.
+        drop(self.0.kill());
+        drop(self.0.wait());
+    }
+}
+
+impl Follow for Local {
+    fn follow(
+        &self,
+        program: &str,
+        args: &[&str],
+        mut line: Box<dyn FnMut(Option<String>) + Send>,
+    ) -> Result<Box<dyn Send>, RunError> {
+        let mut child = self::program(program)
+            .args(args)
+            .current_dir(&self.folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|source| match source.kind() {
+                std::io::ErrorKind::NotFound if self.folder.is_dir() => {
+                    RunError::Missing(program.to_owned())
+                }
+                _ => RunError::Failed {
+                    program: program.to_owned(),
+                    source,
+                },
+            })?;
+        let (sender, lines) = mpsc::channel();
+        stream_short_lines(child.stdout.take(), sender);
+        let followed = Followed(child);
+        std::thread::spawn(move || {
+            for text in lines {
+                line(Some(text));
+            }
+            line(None);
+        });
+        Ok(Box::new(followed))
     }
 }
 
@@ -486,6 +614,48 @@ mod tests {
     }
 
     #[test]
+    fn a_followed_program_gives_its_lines_until_it_is_dropped() {
+        let machine = Local::new(std::env::temp_dir());
+        let (sender, lines) = mpsc::channel();
+        let followed = machine
+            .follow(
+                "sh",
+                &["-c", "echo one; echo two; exec sleep 600"],
+                Box::new(move |line| drop(sender.send(line))),
+            )
+            .unwrap();
+        let next = || lines.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(next().as_deref(), Some("one"));
+        assert_eq!(next().as_deref(), Some("two"));
+        drop(followed);
+        assert_eq!(next(), None);
+    }
+
+    #[test]
+    fn a_followed_line_has_a_longest_length() {
+        let machine = Local::new(std::env::temp_dir());
+        let (sender, lines) = mpsc::channel();
+        let _followed = machine
+            .follow(
+                "sh",
+                &[
+                    "-c",
+                    "head -c 1000000 /dev/zero | tr '\\0' x; echo; echo next",
+                ],
+                Box::new(move |line| drop(sender.send(line))),
+            )
+            .unwrap();
+        let next = || {
+            lines
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap()
+                .unwrap()
+        };
+        assert!(next().len() <= 4096);
+        assert_eq!(next(), "next");
+    }
+
+    #[test]
     fn sees_whether_a_file_is_locked() {
         let path = std::env::temp_dir().join(format!("orcargo-lock-{}", std::process::id()));
         let machine = Local::new(std::env::temp_dir());
@@ -495,6 +665,18 @@ mod tests {
         file.lock().unwrap();
         assert!(machine.locked(&path));
         drop(file);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_held_by_one_until_it_is_dropped() {
+        let path = std::env::temp_dir().join(format!("orcargo-hold-{}", std::process::id()));
+        let machine = Local::new(std::env::temp_dir());
+        let held = machine.hold(&path, Duration::ZERO).unwrap();
+        assert!(held.is_some());
+        assert!(machine.hold(&path, Duration::ZERO).unwrap().is_none());
+        drop(held);
+        assert!(machine.hold(&path, Duration::ZERO).unwrap().is_some());
         std::fs::remove_file(&path).unwrap();
     }
 

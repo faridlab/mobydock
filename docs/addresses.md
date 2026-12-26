@@ -60,8 +60,13 @@ Docker 27, Compose 5 and Caddy 2.11 on 2026-12-26; what follows comes from that.
     page below until `gateway apply`.
   - *Proof:* a container in one stack that takes the names of another, also while that one is stopped, never gets its visitors.
 - **Stacks cannot reach each other through the gateway.** It has a network of its own with a fixed address, where the visitors come
-  in, and listens on that address only. Passing on packets is off in its container. *Proof:* a container of one stack asks the
-  gateway for the name of another, on every address the gateway has, and gets no answer.
+  in, and listens on that address only. Passing on packets is off in its container. A container that may change its routes can
+  still send a request to that address through a network it shares with the gateway, so a gateway for this machine ends every
+  request that does not come from the first address of its own network, which is where a published port leads in from. On a public
+  gateway there is no such rule: its names are open to everybody anyway. *Proof:* a container of one stack asks the
+  gateway for the name of another, on every address the gateway has, and gets no answer. Docker Desktop and the like let a
+  container reach what listens on the loopback address of the computer (`host.docker.internal`), the gateway's port included: on
+  such a computer the stacks are not kept apart from each other in this way.
 - A service with several containers gets the visitors spread over them. One on the network of the host cannot have an address, and
   `gateway status` says so.
 - A network that several stacks share is left only when no address needs it any more.
@@ -69,7 +74,15 @@ Docker 27, Compose 5 and Caddy 2.11 on 2026-12-26; what follows comes from that.
   well; the next `up` uses it again. But when the `networks:` of the Compose file changed, `up` stops the app, cannot make the network
   anew, and ends with an error: **the app stays stopped.** So an update, a rollback and a start by Orcargo leave the network first when
   the file asks for another one than there is, and `serve` joins it again. For a person's own `docker compose`, the guide and `gateway
-  status` name the error and `gateway leave <stack>`. *Proof:* an update that changes the network works.
+  status` name the error and `gateway leave <stack>`. An `up` that failed that way has already cut the containers off their network,
+  and every later `up` fails too: `docker compose down`, then `up`, repairs it. Before joining a network, the gateway asks Compose
+  (a dry run of `up`) whether it is about to make it anew, so `serve` does not join it again in between. A step of an update can
+  change the Compose file, so Orcargo asks again before each step and before each `up` of its own. From that question until the step
+  is over it holds a file of the stack (`.orcargo/<environment>/step.lock`), and the gateway joins no network of a stack whose file is
+  held: else it could join between the question and the `up`. Between two steps, and while Orcargo waits for health, it may join, so
+  `health.url` can be a name that the gateway serves. One line of a step that fetches
+  and starts at once stays open: its failure then names the repair. *Proof:* an update that changes the network works, also when
+  the change arrives with a step, and while `serve` and other `gateway` commands run without a pause.
 
 ## How a change is applied
 
@@ -142,7 +155,8 @@ an update that works and one that fails gets answers of the app or this page, an
 - **Text in the configuration is never put together as text.** It is JSON, built from types that were read before. *Proof:* a test tries
   names and services with quotes, braces, newlines and `{env.…}`, which Caddy would replace.
 - **A name that nobody has gets status `421` and no text.** By itself Caddy answers `200`, so a wrong name would look healthy.
-- What a visitor sends as `X-Forwarded-For`, `Forwarded`, `X-Real-IP` or `True-Client-IP` is not passed on. The guide warns that an app
+- What a visitor sends as `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `CF-Connecting-IP`,
+  `X-Original-URL`, `X-Rewrite-URL`, `X-Forwarded-Prefix` or `X-Forwarded-Port` is not passed on. The guide warns that an app
   now sees every visitor come from a private address, so a rule such as "trust the internal network" lets everybody in.
 - Caddy has no access log at first: it would hold addresses of visitors.
 

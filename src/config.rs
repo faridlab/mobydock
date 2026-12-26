@@ -3,8 +3,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use std::num::NonZeroU16;
+
 use serde::Deserialize;
 use thiserror::Error;
+
+use crate::gateway::name::Name;
+use crate::gateway::plan::PER_STACK;
 
 use crate::units::{Bytes, Length};
 
@@ -65,6 +70,14 @@ pub enum ConfigError {
         environment: String,
         /// What is wrong.
         reason: &'static str,
+    },
+    /// The addresses of an environment are not right.
+    #[error("the routes of `{environment}` are not right: {reason}")]
+    Routes {
+        /// The environment.
+        environment: String,
+        /// What is wrong.
+        reason: String,
     },
     /// The environment asked for is not in the file.
     #[error("there is no environment `{asked}`; the file has: {known}")]
@@ -134,6 +147,21 @@ pub struct Environment {
     pub install: Vec<String>,
     /// Where `deploy` finds the server.
     pub server: Option<ServerConfig>,
+    /// The names under which visitors reach services of the stack, through the gateway.
+    #[serde(default)]
+    pub routes: Vec<Route>,
+}
+
+/// One name under which visitors reach a service.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    /// The name, such as `shop.localhost`.
+    pub name: Name,
+    /// The service of the Compose file.
+    pub service: String,
+    /// The port inside its containers; it need not be published.
+    pub port: NonZeroU16,
 }
 
 /// Where `deploy` finds the server.
@@ -189,6 +217,7 @@ impl Environment {
             watch: None,
             install: Vec::new(),
             server: None,
+            routes: Vec::new(),
         }
     }
 
@@ -221,6 +250,32 @@ impl Environment {
         if let Some(server) = &self.server {
             if !server.folder.starts_with('/') || server.folder.trim_end_matches('/').is_empty() {
                 return Err(ConfigError::ServerFolder(environment()));
+            }
+        }
+        if self.routes.len() > PER_STACK {
+            return Err(ConfigError::Routes {
+                environment: environment(),
+                reason: format!("a stack has at most {PER_STACK} names"),
+            });
+        }
+        for (at, route) in self.routes.iter().enumerate() {
+            let twice = self
+                .routes
+                .iter()
+                .take(at)
+                .any(|one| one.name == route.name);
+            let reason = if route.service.is_empty() {
+                Some(format!("`{}` names no service", route.name))
+            } else if twice {
+                Some(format!("`{}` is there twice", route.name))
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                return Err(ConfigError::Routes {
+                    environment: environment(),
+                    reason,
+                });
             }
         }
         if let Some(watch) = &self.watch {
@@ -498,6 +553,39 @@ environments:
         );
         let error = stack(&text, Some("production")).unwrap_err().to_string();
         assert!(error.contains("version_setting"), "{error}");
+    }
+
+    #[test]
+    fn routes_name_a_service_and_each_name_once() {
+        let text = |routes: &str| {
+            format!("version: 1\nname: shop\nenvironments:\n  dev: {{compose_file: c.yaml, routes: [{routes}]}}\n")
+        };
+        let one = "{name: shop.localhost, service: web, port: 80}";
+        let found = stack(&text(one), None).unwrap();
+        assert_eq!(found.settings.routes[0].name.as_str(), "shop.localhost");
+        for (routes, word) in [
+            (format!("{one}, {one}"), "twice"),
+            (
+                "{name: a.localhost, service: '', port: 80}".to_owned(),
+                "no service",
+            ),
+        ] {
+            let error = stack(&text(&routes), None).unwrap_err().to_string();
+            assert!(error.contains(word), "{error}");
+        }
+        for (routes, word) in [
+            (
+                "{name: shop.example.com, service: web, port: 80}",
+                "public names come later",
+            ),
+            ("{name: shop.localhost, service: web, port: 0}", "0"),
+            ("{name: shop.localhost, service: web}", "port"),
+        ] {
+            let error = serde_saphyr::from_str::<Config>(&text(routes))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(word), "{error}");
+        }
     }
 
     #[test]

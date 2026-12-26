@@ -188,17 +188,8 @@ pub fn add(
     }))
 }
 
-/// Takes one stack from the list, by its number or its name. Nothing of the stack is touched.
-///
-/// # Errors
-/// When no stack or more than one is meant, or the store cannot be used.
-pub fn remove(
-    store: &mut Store,
-    wanted: &str,
-    by: Option<&Asker>,
-    now: Moment,
-) -> Result<Listed, ListError> {
-    let mut all = listed(store)?;
+/// The one stack that a number or a name means.
+fn pick(mut all: Vec<Listed>, wanted: &str) -> Result<Listed, ListError> {
     let number = wanted.parse().ok().map(Number);
     if all.iter().any(|stack| Some(stack.number) == number) {
         all.retain(|stack| Some(stack.number) == number);
@@ -212,9 +203,29 @@ pub fn remove(
             numbers: numbers.join(", "),
         });
     }
-    let Some(stack) = all.pop() else {
-        return Err(ListError::Unknown(wanted.to_owned()));
-    };
+    all.pop()
+        .ok_or_else(|| ListError::Unknown(wanted.to_owned()))
+}
+
+/// The stack of the list that a number or a name means.
+///
+/// # Errors
+/// When no stack or more than one is meant, or the store cannot be used.
+pub fn find(store: &Store, wanted: &str) -> Result<Listed, ListError> {
+    pick(listed(store)?, wanted)
+}
+
+/// Takes one stack from the list, by its number or its name. Nothing of the stack is touched.
+///
+/// # Errors
+/// When no stack or more than one is meant, or the store cannot be used.
+pub fn remove(
+    store: &mut Store,
+    wanted: &str,
+    by: Option<&Asker>,
+    now: Moment,
+) -> Result<Listed, ListError> {
+    let stack = pick(listed(store)?, wanted)?;
     // By its number, which no other stack ever gets.
     store.change(|change| {
         change.remove_stack(stack.number)?;

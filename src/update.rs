@@ -10,8 +10,9 @@ use thiserror::Error;
 use crate::asker::Asker;
 use crate::compose;
 use crate::config::{Stack, UpdateConfig};
+use crate::gateway::way;
 use crate::history::{self, Ending, Event, History, HistoryError, Kind};
-use crate::machine::Machine;
+use crate::machine::{Held, Machine};
 use crate::probe::{self, message_of};
 use crate::report::{Outcome, Report};
 use crate::settings::Settings;
@@ -49,6 +50,9 @@ pub enum UpdateError {
     /// The env file cannot be read.
     #[error("{0}")]
     Settings(String),
+    /// The gateway is in a network that Compose would have to make anew.
+    #[error("{0}; nothing was changed")]
+    Gateway(String),
     /// The env file cannot be written.
     #[error("cannot change the env file: {0}")]
     Write(std::io::Error),
@@ -111,6 +115,8 @@ struct Change<'a> {
     first: u64,
     /// The moment before the database could change; absent while it cannot have changed.
     before: Option<u64>,
+    /// Whether the gateway was in a network of the stack at some point of this change.
+    near: bool,
 }
 
 impl<'a> Change<'a> {
@@ -134,7 +140,34 @@ impl<'a> Change<'a> {
             setting,
             first: machine.now(),
             before: None,
+            near: false,
         })
+    }
+
+    /// Has the gateway leave a network that Compose is about to make anew: with it there, `up`
+    /// would stop the app and then fail. A step can change the Compose file, so this is asked
+    /// again before each one. It stays out for as long as the answer is kept.
+    fn make_way(&mut self) -> Result<Option<Held>, String> {
+        let way = way::make(self.stack, self.machine)?;
+        self.near |= way.near;
+        for network in way.left {
+            self.person.show(&format!(
+                "The gateway left the network {network}, which Compose may have to make anew."
+            ));
+        }
+        for line in way.stayed {
+            self.person.show(&line);
+        }
+        Ok(way.hold)
+    }
+
+    /// A failure of a step or of `up`, with the way out when the gateway can have caused it.
+    fn with_repair(&self, failure: String) -> String {
+        if self.near {
+            format!("{failure}\n{}", way::repair(self.stack))
+        } else {
+            failure
+        }
     }
 
     fn write(&self, event: &Event) -> Result<(), HistoryError> {
@@ -147,6 +180,12 @@ impl<'a> Change<'a> {
             ending,
             message: message.to_owned(),
         })
+    }
+
+    /// Writes that a change starts. Where the gateway cannot get out of the way, nothing starts.
+    fn begin(&mut self, event: &Event) -> Result<(), UpdateError> {
+        drop(self.make_way().map_err(UpdateError::Gateway)?);
+        Ok(self.write(event)?)
     }
 
     /// Writes the version in the env file.
@@ -168,6 +207,7 @@ impl<'a> Change<'a> {
         let update = self.first.to_string();
         let before = self.before.map(utc).unwrap_or_default();
         for line in lines {
+            let _hold = self.make_way()?;
             let shown = self.settings.hide(line);
             self.person.show(&format!("\n> {shown}"));
             let mut last = Vec::new();
@@ -196,9 +236,9 @@ impl<'a> Change<'a> {
                 Ok(true) => {}
                 Ok(false) => {
                     let said = message_of(&self.settings, &last.join("\n"));
-                    return Err(format!("`{shown}` failed: {said}"));
+                    return Err(self.with_repair(format!("`{shown}` failed: {said}")));
                 }
-                Err(error) => return Err(format!("`{shown}` failed: {error}")),
+                Err(error) => return Err(self.with_repair(format!("`{shown}` failed: {error}"))),
             }
         }
         Ok(())
@@ -208,9 +248,11 @@ impl<'a> Change<'a> {
     fn start(&mut self, version: &Version) -> Result<(), String> {
         let lines = &self.stack.settings.rollback.start;
         if lines.is_empty() {
+            let _hold = self.make_way()?;
             self.person.show("\n> docker compose up -d");
             compose::up(self.stack, self.machine).map_err(|error| {
-                format!("starting failed: {}", message_of(&self.settings, &error))
+                let error = message_of(&self.settings, &error);
+                self.with_repair(format!("starting failed: {error}"))
             })?;
         } else {
             self.steps(lines, version)?;
@@ -359,7 +401,7 @@ pub fn update(
         (Some(last), Some(_)) => last.first,
         _ => started,
     };
-    change.write(&Event::Started {
+    change.begin(&Event::Started {
         time: started,
         kind: Kind::Update,
         from: from.clone(),
@@ -435,7 +477,7 @@ pub fn install(
         return Err(UpdateError::Refused);
     }
     let now = machine.now();
-    change.write(&Event::Started {
+    change.begin(&Event::Started {
         time: now,
         kind: Kind::Install,
         from: version.clone(),
@@ -609,7 +651,7 @@ pub fn rollback(
         return Err(UpdateError::Refused);
     }
 
-    change.write(&Event::Started {
+    change.begin(&Event::Started {
         time: machine.now(),
         kind: Kind::Rollback,
         from,

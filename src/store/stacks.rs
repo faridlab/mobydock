@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::{database, Change, Store, StoreError};
 
 /// The number of a stack in the list. It stays the same for ever and is never given to another one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct Number(pub i64);
 
