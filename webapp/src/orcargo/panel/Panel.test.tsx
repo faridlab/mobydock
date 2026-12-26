@@ -1399,7 +1399,9 @@ describe("addresses", () => {
       expect(row(name).getByText(todo)).toBeTruthy();
     }
     expect(row("a.example.com").getByText("Certificate: 89 days left")).toBeTruthy();
-    const records = row("d.example.com").getAllByLabelText("Record to make") as HTMLInputElement[];
+    const records = row("d.example.com").getAllByLabelText(
+      "Record to make",
+    ) as HTMLTextAreaElement[];
     expect(records.map((one) => one.value)).toEqual(RECORDS);
     expect(row("g.example.com").getByText("an operator can read why")).toBeTruthy();
     // What only a terminal can do is offered to who may add names.
@@ -1411,7 +1413,7 @@ describe("addresses", () => {
     await signedIn("admin", "#/addresses");
     await screen.findByText("DNS not known");
     const command = row("e.example.com").getByLabelText("If it does lead here, run");
-    expect((command as HTMLInputElement).value).toBe(
+    expect((command as HTMLTextAreaElement).value).toBe(
       "orcargo gateway add 3 e.example.com --service app --port 8080 --leads-here",
     );
   });

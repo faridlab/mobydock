@@ -112,9 +112,10 @@ export const moment = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 /** Something to take away from the page, with a button that copies it. */
-export function Copy({ label, value }: { label: string; value: string }) {
+export function Copy({ label, value, long }: { label: string; value: string; long?: boolean }) {
   const [done, setDone] = useState<string | null>(null);
-  const box = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const id = useId();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
@@ -126,9 +127,27 @@ export function Copy({ label, value }: { label: string; value: string }) {
   };
   return (
     <div className={s.field}>
-      <label className={s.field}>
+      <label className={s.field} htmlFor={id}>
         <span>{label}</span>
-        <input ref={box} readOnly value={value} onFocus={(event) => event.target.select()} />
+        {long ? (
+          // Where the box does not grow with its text, three lines hold a record on a phone.
+          <textarea
+            id={id}
+            ref={box}
+            readOnly
+            rows={3}
+            value={value}
+            onFocus={(event) => event.target.select()}
+          />
+        ) : (
+          <input
+            id={id}
+            ref={box}
+            readOnly
+            value={value}
+            onFocus={(event) => event.target.select()}
+          />
+        )}
       </label>
       <div className={s.actions}>
         <Button onClick={() => void copy()}>Copy</Button>

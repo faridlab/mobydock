@@ -234,13 +234,16 @@ function Row({ one, admin, children }: { one: Address; admin: boolean; children:
           · {one.service}, port {one.port}
         </span>
         {todo ? <span className={s.quiet}>{todo}</span> : null}
-        {one.detail ? <span className={`${s.quiet} ${s.why}`}>{one.detail}</span> : null}
+        {/* For a name that is not served, the program says the same as the line above. */}
+        {one.detail && one.state !== "not_served" ? (
+          <span className={`${s.quiet} ${s.why}`}>{one.detail}</span>
+        ) : null}
         {one.certificate ? <span className={s.quiet}>Certificate: {one.certificate}</span> : null}
         {one.record?.map((record) => (
-          <Copy key={record} label="Record to make" value={record} />
+          <Copy key={record} long label="Record to make" value={record} />
         ))}
         {admin && one.state === "dns_unknown" ? (
-          <Copy label="If it does lead here, run" value={leadsHere(one)} />
+          <Copy long label="If it does lead here, run" value={leadsHere(one)} />
         ) : null}
         {one.from === "settings_file" ? (
           <span className={s.quiet}>
