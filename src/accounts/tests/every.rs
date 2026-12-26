@@ -76,6 +76,7 @@ const TABLE: &[Line] = &[
     line("GET", "settings", From(Admin, false)),
     line("PATCH", "settings", From(Owner, false)),
     line("DELETE", "stacks/*", From(Admin, false)),
+    line("POST", "apps/image", From(Owner, false)),
     line("GET", "addresses", From(Viewer, true)),
     line("POST", "addresses", From(Admin, false)),
     line("POST", "addresses/give", From(Admin, false)),
@@ -206,6 +207,7 @@ impl Cast {
             ("PATCH", "people/*") => json!({ "role": "operator" }),
             ("POST", "keys") => json!({ "name": "new", "role": "viewer" }),
             ("PATCH", "settings") => json!({ "authenticator_required": false }),
+            ("POST", "apps/image") => json!({ "name": "site", "image": "nginx:1.28" }),
             ("POST", "addresses") => {
                 let stack = self.world.stack_with_addresses();
                 json!({ "stack": stack, "name": "new.localhost", "service": "web", "port": 8080 })
@@ -509,7 +511,12 @@ fn an_important_act_asks_for_the_password_again_after_10_minutes() {
     let stack = cast.world.listed_stack();
     cast.world.pass(10 * 60);
     let address = cast.world.stack_with_addresses();
-    let acts: [(&str, String, Value); 14] = [
+    let acts = [
+        (
+            "POST",
+            "apps/image".to_owned(),
+            json!({ "name": "site", "image": "nginx:1.28" }),
+        ),
         (
             "POST",
             "addresses".to_owned(),

@@ -15,6 +15,7 @@ pub mod deploy;
 pub mod gateway;
 pub mod history;
 pub mod http;
+mod image_app;
 pub mod inherited;
 pub mod init;
 pub mod job;

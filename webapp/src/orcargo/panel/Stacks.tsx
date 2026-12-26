@@ -10,6 +10,7 @@ import { EVERY, StackView } from "../StackView";
 import { type Look, useLook } from "../useLook";
 import { ActWindow } from "./ActWindow";
 import { AddressLink } from "./AddressLinks";
+import { Field } from "./fields";
 import { go, type Route } from "./route";
 import { atLeast } from "./session";
 import { type Address, addressesOf } from "./states";
@@ -17,10 +18,12 @@ import type { Me, Watch } from "./types";
 
 /** Every stack, and at a glance which one is not well. */
 export function Stacks({
+  me,
   stacks,
   problems,
   addresses,
 }: {
+  me: Me;
   stacks: Look<Stack[]>;
   problems: Watch[] | undefined;
   addresses: Address[] | undefined;
@@ -28,6 +31,8 @@ export function Stacks({
   const all = stacks.seen?.value;
   // What each row found: what needs fixing comes first. Rows of the same kind keep the order of the list.
   const [ranks, setRanks] = useState<Record<number, number>>({});
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<number>();
   const onRank = useCallback((number: number, rank: number) => {
     setRanks((was) => (was[number] === rank ? was : { ...was, [number]: rank }));
   }, []);
@@ -35,6 +40,26 @@ export function Stacks({
   return (
     <>
       <h1 className={s.title}>Stacks</h1>
+      {me.role === "owner" ? (
+        <Button onClick={() => setCreating(true)}>New app from an image</Button>
+      ) : null}
+      {creating && me.role === "owner" ? (
+        <NewImage
+          onClose={() => setCreating(false)}
+          onCreated={(number) => {
+            setCreating(false);
+            setCreated(number);
+            stacks.again();
+          }}
+        />
+      ) : null}
+      {created !== undefined ? (
+        <p role="status">
+          {all?.some((stack) => stack.number === created)
+            ? "App created. Open it and choose Start."
+            : "App created. Waiting for the stack list to refresh."}
+        </p>
+      ) : null}
       {stacks.problem ? (
         <Callout tone="bad" title="This may no longer be true" role="alert">
           {stacks.problem}
@@ -72,6 +97,45 @@ export function Stacks({
         </p>
       ) : null}
     </>
+  );
+}
+
+function NewImage({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: (number: number) => void;
+}) {
+  const [name, setName] = useState("");
+  const [image, setImage] = useState("");
+  return (
+    <ActWindow
+      title="New app from an image"
+      yes="Create app"
+      onClose={onClose}
+      work={async () => {
+        const app = await send<{ number: number }>("apps/image", "POST", { name, image });
+        onCreated(app.number);
+      }}
+    >
+      <Field
+        label="App name"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        maxLength={64}
+        required
+        autoFocus
+      />
+      <Field
+        label="Image"
+        value={image}
+        onChange={(event) => setImage(event.target.value)}
+        placeholder="nginx:1.28"
+        maxLength={512}
+        required
+      />
+    </ActWindow>
   );
 }
 

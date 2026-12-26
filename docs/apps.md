@@ -9,6 +9,19 @@ Copy the three files together to a private folder on another Docker host. From t
 `docker compose up` starts the app. Copy any attached data separately. Keep the files private
 because both Compose and dotenv can hold secrets.
 
+## Start from an image
+
+In `orcargo serve`, sign in as an owner and choose **New app from an image** on the **Stacks**
+page. Enter an app name and a Docker image reference, such as `nginx:1.28`. After the app appears
+in the list, open it and choose **Start**. Orcargo runs the normal Compose start job. To give a web
+app an address, choose the service and its container port in **Addresses**.
+
+For a private image, use the full reference, such as `registry.example.com/team/app:1`. Sign into
+the registry with `docker login registry.example.com` as the system account that runs `orcargo serve`,
+with its Docker context and credential store. Compose uses that sign-in when it pulls the image.
+
+## Adopt or remove a stack
+
 Orcargo uses its ordinary stack commands for the generated files. Adopting a stack registers its
 existing folder and leaves its files and data there.
 

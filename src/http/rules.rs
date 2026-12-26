@@ -100,6 +100,7 @@ pub(crate) enum Endpoint {
     Settings,
     ChangeSettings,
     TakeOff(Number),
+    ImageApp,
     Addresses,
     AddAddress,
     GiveName,
@@ -227,6 +228,9 @@ pub(crate) const ADDRESSES: &[Address] = &[
         |id| Endpoint::TakeOff(Number(id)),
     ),
     (Method::GET, "addresses", SEE, |_| Endpoint::Addresses),
+    (Method::POST, "apps/image", person(Role::Owner), |_| {
+        Endpoint::ImageApp
+    }),
     (Method::POST, "addresses", person(Role::Admin), |_| {
         Endpoint::AddAddress
     }),
