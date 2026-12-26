@@ -1,6 +1,6 @@
 # Addresses: names for stacks
 
-- **Status:** the plan for 0.6.0. The [roadmap](roadmap.md) says which pieces are done.
+- **Status:** built in 0.6.0. What is not proven yet is in the [roadmap](roadmap.md).
 - The tests named here are the proof. When code and this page differ, one of them is wrong: do not just change the page.
 
 ## What a person gets
