@@ -9,6 +9,7 @@ pub mod addresses;
 pub mod apps;
 pub mod asker;
 pub mod backup;
+mod catalogue;
 pub mod check;
 pub mod compose;
 pub mod compose_app;

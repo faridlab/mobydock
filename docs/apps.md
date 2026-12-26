@@ -31,6 +31,19 @@ in its folder.
 Use the adoption flow for projects that use includes, separate env or configuration files,
 or local builds.
 
+## Start from the catalogue
+
+Choose **New app from the catalogue** and select PostgreSQL, MariaDB, Valkey, Uptime Kuma, or
+Gitea. Each app uses a named data volume. Database passwords are generated per app and kept in
+the private dotenv file. For Uptime Kuma and Gitea, use the app's own first-user setup screen.
+Choose SQLite in the Gitea setup to keep its database with the rest of the app's data.
+
+`orcargo backup` pauses the catalogue app, archives its data volume, and resumes it if it was
+running. Updates take a snapshot before the new container starts. Use tags in the same supported
+series as the original image. On an approved rollback with a restore, the volume is restored
+from the snapshot of that update. Keep the backup folder alongside the app's files when copying
+the app for recovery.
+
 ## Set app variables
 
 On a managed app, an owner can add, replace or remove variables. The panel shows variable names

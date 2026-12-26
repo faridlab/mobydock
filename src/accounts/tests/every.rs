@@ -77,6 +77,7 @@ const TABLE: &[Line] = &[
     line("PATCH", "settings", From(Owner, false)),
     line("DELETE", "stacks/*", From(Admin, false)),
     line("POST", "apps/image", From(Owner, false)),
+    line("POST", "apps/catalogue", From(Owner, false)),
     line("GET", "stacks/*/variables", From(Owner, false)),
     line("POST", "stacks/*/variables", From(Owner, false)),
     line("DELETE", "stacks/*/variables", From(Owner, false)),
@@ -211,6 +212,7 @@ impl Cast {
             ("POST", "keys") => json!({ "name": "new", "role": "viewer" }),
             ("PATCH", "settings") => json!({ "authenticator_required": false }),
             ("POST", "apps/image") => json!({ "name": "site", "image": "nginx:1.28" }),
+            ("POST", "apps/catalogue") => json!({ "name": "database", "recipe": "postgresql" }),
             ("POST", "addresses") => {
                 let stack = self.world.stack_with_addresses();
                 json!({ "stack": stack, "name": "new.localhost", "service": "web", "port": 8080 })

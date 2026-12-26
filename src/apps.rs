@@ -49,6 +49,30 @@ pub struct Source<'a> {
     pub env: &'a str,
 }
 
+/// Documents from a trusted built-in source, with optional generated settings under its environment.
+#[derive(Clone, Copy)]
+pub(crate) struct Definition<'a> {
+    pub(crate) source: Source<'a>,
+    pub(crate) settings: &'a str,
+}
+
+pub(crate) struct Draft {
+    pub(crate) compose: String,
+    pub(crate) env: String,
+    pub(crate) settings: String,
+}
+
+impl Draft {
+    pub(crate) fn definition(&self) -> Definition<'_> {
+        Definition {
+            source: Source {
+                compose: &self.compose,
+                env: &self.env,
+            },
+            settings: &self.settings,
+        }
+    }
+}
 /// Why no app was added to the list.
 #[derive(Debug, Error)]
 pub enum Error {
@@ -103,14 +127,25 @@ pub fn make(
     by: Option<&Asker>,
     now: Moment,
 ) -> Result<Listed, Error> {
-    make_when(store, machine, name, source, by, now, |_| Ok(()))
+    make_when(
+        store,
+        machine,
+        name,
+        Definition {
+            source,
+            settings: "",
+        },
+        by,
+        now,
+        |_| Ok(()),
+    )
 }
 
 pub(crate) fn make_when(
     store: &mut Store,
     machine: &dyn Machine,
     name: Name,
-    source: Source<'_>,
+    definition: Definition<'_>,
     by: Option<&Asker>,
     now: Moment,
     allowed: impl FnOnce(&Change<'_>) -> Result<(), AccessError>,
@@ -128,12 +163,12 @@ pub(crate) fn make_when(
     let folder = root.join(format!("orcargo-app-{id}"));
     let folder_text = folder.to_str().ok_or(Error::PathNotText)?;
     let settings = format!(
-        "version: 1\nname: '{}'\nenvironments:\n  {ENVIRONMENT}:\n    compose_file: {COMPOSE}\n    env_file: {ENV}\n",
-        name.0,
+        "version: 1\nname: '{}'\nenvironments:\n  {ENVIRONMENT}:\n    compose_file: {COMPOSE}\n    env_file: {ENV}\n{}",
+        name.0, definition.settings,
     );
     let files = [
-        (COMPOSE, source.compose),
-        (ENV, source.env),
+        (COMPOSE, definition.source.compose),
+        (ENV, definition.source.env),
         (FILE_NAME, &settings),
     ];
     let packed = Secret::from(serde_json::to_vec(&files).map_err(|_| Error::Encode)?);

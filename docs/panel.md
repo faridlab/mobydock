@@ -33,7 +33,7 @@ Both are the same server and the same rules. They differ in one part: what answe
 | Look at an address again | | yes | yes | yes |
 | Add, give and remove addresses | | | yes | yes |
 | Take a stack off the list | | | yes | yes |
-| Make an app from an image | | | | yes |
+| Make an app from an image or the catalogue | | | | yes |
 | Manage variables of a managed app | | | | yes |
 | Invite, change and remove viewers and operators; end their keys | | | yes | yes |
 | The same for admins and owners | | | | yes |
@@ -222,6 +222,7 @@ the list of stacks; a page of folders has no addresses.
 | `GET problems` | viewer | yes | What the alerts see now, since when, and how many messages wait |
 | `DELETE stacks/<id>` | admin | no | Take it off the list |
 | `POST apps/image` | owner | no | Use an image to make a stack. Requires a fresh confirmation |
+| `POST apps/catalogue` | owner | no | Use a catalogue entry to make a stack. Requires a fresh confirmation |
 | `GET stacks/<id>/variables` | owner | no | List variable names and whether each is secret |
 | `POST stacks/<id>/variables`, `DELETE stacks/<id>/variables` | owner | no | Set or remove a variable. Requires a fresh confirmation |
 | `GET addresses` | viewer | yes | Every address and its state, and the gateway; without text of programs for a viewer |

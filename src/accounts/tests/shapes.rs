@@ -257,6 +257,12 @@ fn the_page_of_the_api_shows_what_is_taken_and_answered() {
     );
     page.addresses(&ann);
     page.settings(&ann);
+    page.of(
+        "POST apps/catalogue",
+        "apps/catalogue",
+        &ann,
+        &json!({"name":"database","recipe":"postgresql"}),
+    );
     // Every address that is not about looking at a stack or changing one is shown and was checked.
     let all: BTreeSet<String> = ADDRESSES
         .iter()
