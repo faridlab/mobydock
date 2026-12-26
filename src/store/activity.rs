@@ -87,6 +87,8 @@ what! {
     StackAdded = "stack_added",
     /// A stack was taken off the list.
     StackRemoved = "stack_removed",
+    /// An app variable was set or taken out.
+    AppVariable = "app_variable",
     /// An address was added.
     AddressAdded = "address_added",
     /// An added address was taken away.

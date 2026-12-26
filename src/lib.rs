@@ -41,5 +41,6 @@ pub mod time;
 pub mod trust;
 pub mod units;
 pub mod update;
+mod variables;
 pub mod version;
 pub mod watch;

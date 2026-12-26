@@ -34,6 +34,7 @@ Both are the same server and the same rules. They differ in one part: what answe
 | Add, give and remove addresses | | | yes | yes |
 | Take a stack off the list | | | yes | yes |
 | Make an app from an image | | | | yes |
+| Manage variables of a managed app | | | | yes |
 | Invite, change and remove viewers and operators; end their keys | | | yes | yes |
 | The same for admins and owners | | | | yes |
 
@@ -221,6 +222,8 @@ the list of stacks; a page of folders has no addresses.
 | `GET problems` | viewer | yes | What the alerts see now, since when, and how many messages wait |
 | `DELETE stacks/<id>` | admin | no | Take it off the list |
 | `POST apps/image` | owner | no | Use an image to make a stack. Requires a fresh confirmation |
+| `GET stacks/<id>/variables` | owner | no | List variable names and whether each is secret |
+| `POST stacks/<id>/variables`, `DELETE stacks/<id>/variables` | owner | no | Set or remove a variable. Requires a fresh confirmation |
 | `GET addresses` | viewer | yes | Every address and its state, and the gateway; without text of programs for a viewer |
 | `POST addresses`, `DELETE addresses/<id>`, `POST addresses/give` | admin | no | Add, remove, give a free name to a stack that waits. See [addresses](addresses.md) |
 | `POST addresses/<id>/look` | operator | yes | Look again now |

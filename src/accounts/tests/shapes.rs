@@ -230,13 +230,30 @@ fn the_page_of_the_api_shows_what_is_taken_and_answered() {
     let ann = page.people();
     page.keys_and_activity(&ann);
     page.own_account(&ann);
-    page.of(
+    let app = page.of(
         "POST apps/image",
         "apps/image",
         &ann,
         &json!({
             "name": "site", "image": "nginx:1.28"
         }),
+    );
+    let path = format!("stacks/{}/variables", app["number"]);
+    page.of(
+        "POST stacks/<id>/variables",
+        &path,
+        &ann,
+        &json!({
+            "name": "KEY", "value": "synthetic-secret", "secret": true
+        }),
+    );
+    let listed = page.of("GET stacks/<id>/variables", &path, &ann, &json!(null));
+    assert_eq!(listed, json!([{ "name": "KEY", "secret": true }]));
+    page.of(
+        "DELETE stacks/<id>/variables",
+        &path,
+        &ann,
+        &json!({"name": "KEY"}),
     );
     page.addresses(&ann);
     page.settings(&ann);
@@ -245,6 +262,7 @@ fn the_page_of_the_api_shows_what_is_taken_and_answered() {
         .iter()
         .filter(|(method, pattern, ..)| {
             method == axum::http::Method::DELETE
+                || pattern.ends_with("/variables")
                 || !(pattern.starts_with("stacks") || *pattern == "problems")
         })
         .map(|(method, pattern, ..)| format!("{method} {}", pattern.replace('*', "<id>")))

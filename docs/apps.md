@@ -31,6 +31,16 @@ in its folder.
 Use the adoption flow for projects that use includes, separate env or configuration files,
 or local builds.
 
+## Set app variables
+
+On a managed app, an owner can add, replace or remove variables. The panel shows variable names
+and marks the secret ones. It saves the value to the app's private `.env` and seals it in the
+store. The activity records the variable name. Start or update the app to apply the change.
+
+An image app passes these variables to its service. In an imported Compose file, reference
+them for interpolation or give a service `env_file: .env`. Keep ordinary Compose variable
+precedence in mind when setting variables in the host shell.
+
 ## Adopt or remove a stack
 
 Orcargo uses its ordinary stack commands for the generated files. Adopting a stack registers its

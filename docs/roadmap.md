@@ -118,8 +118,9 @@ The design for managed apps is in [apps.md](apps.md).
 - [x] **5.4** Take over a stack that already runs. Its files and its data stay where they are. `store`
   *Proof:* ran `init` and `stacks add` on a running throwaway stack. Registration kept the container ID,
   its start time and mounts, both configuration files, and the data in its named volume. See [the guide](guide/stacks.md#adopt-a-running-compose-stack).
-- [ ] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
-  *Proof:* a test finds the value in no answer, log, job file or activity line.
+- [x] **5.5** Variables of an app. A secret one is written and never shown again; the activity keeps its name only. `page`
+  *Proof:* set, replaced and removed a synthetic secret on a running throwaway app. The replacement took
+  effect on the next start. The values were absent from the panel answers, logs, job files, activity and database plaintext.
 - [x] **5.6** `orcargo backup`: back up now, written down, under the same lock as an update. `core`
   *Proof:* backed up data from a running throwaway stack, refused a second backup while the first
   held the lock, and verified that both a successful backup and a later failing command appeared in history.

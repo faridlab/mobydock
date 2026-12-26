@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::version::Version;
 
+pub(crate) const REDACT: &str = "# orcargo redact ";
+
 /// Values shorter than this are not hidden: hiding `1` or `on` would make every message unreadable.
 const SHORTEST_HIDDEN: usize = 4;
 
@@ -13,6 +15,8 @@ pub struct Settings(
     BTreeMap<String, String>,
     /// The name of the setting that holds the version.
     Option<String>,
+    /// Secrets explicitly marked by the managed app, including values still in old container logs.
+    Vec<String>,
 );
 
 impl std::fmt::Debug for Settings {
@@ -37,10 +41,18 @@ impl Settings {
     #[must_use]
     pub fn parse(text: &str) -> Self {
         let mut settings = BTreeMap::new();
+        let mut secrets = Vec::new();
         let mut lines = text.lines();
         while let Some(line) = lines.next() {
             let line = line.trim_start();
             let line = line.strip_prefix("export ").unwrap_or(line);
+            if let Some(encoded) = line.strip_prefix(REDACT) {
+                if let Ok(bytes) = data_encoding::BASE64URL_NOPAD.decode(encoded.as_bytes()) {
+                    if let Ok(text) = String::from_utf8(bytes) {
+                        secrets.push(text);
+                    }
+                }
+            }
             if line.starts_with('#') {
                 continue;
             }
@@ -50,7 +62,7 @@ impl Settings {
             let value = value(rest.trim_start(), &mut lines);
             settings.insert(name.trim_end().to_owned(), value);
         }
-        Self(settings, None)
+        Self(settings, None, secrets)
     }
 
     /// Names the setting that holds the version. A bare version there is no secret, so messages keep
@@ -109,6 +121,12 @@ impl Settings {
             })
             .filter(|value| value.len() >= SHORTEST_HIDDEN)
             .collect();
+        values.extend(
+            self.2
+                .iter()
+                .flat_map(|value| [value.clone(), without_escapes(value)])
+                .filter(|value| !value.is_empty()),
+        );
         // Longest first, so a value inside another one leaves nothing of the longer one behind.
         values.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
         values.iter().fold(text.to_owned(), |text, value| {

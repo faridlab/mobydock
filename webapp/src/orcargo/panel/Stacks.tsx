@@ -15,6 +15,7 @@ import { go, type Route } from "./route";
 import { atLeast } from "./session";
 import { type Address, addressesOf } from "./states";
 import type { Me, Watch } from "./types";
+import { Variables } from "./Variables";
 
 /** Every stack, and at a glance which one is not well. */
 export function Stacks({
@@ -310,6 +311,9 @@ export function StackPage({
             go("stacks");
           }}
         />
+      ) : null}
+      {stack && !stack.problem && me.role === "owner" ? (
+        <Variables key={stack.number} number={stack.number} />
       ) : null}
     </>
   );
