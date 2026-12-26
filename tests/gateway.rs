@@ -17,7 +17,7 @@ use std::time::Duration;
 use orcargo::config::Stack;
 use orcargo::gateway::name::Name;
 use orcargo::gateway::{self, file, AddressState, GatewayError, New, Pace, Projects, Round};
-use orcargo::machine::{Local, Machine, Output, RunError};
+use orcargo::machine::{Held, Local, Machine, Output, RunError};
 use orcargo::people::Moment;
 use orcargo::report::Outcome;
 use orcargo::stacks;
@@ -210,6 +210,10 @@ impl Machine for Docker {
         }
         input.clone_into(&mut state.running);
         Ok(said(""))
+    }
+
+    fn hold(&self, path: &Path, wait: Duration) -> std::io::Result<Option<Held>> {
+        self.disk.hold(path, wait)
     }
 
     fn step(&self, _: &str, _: &[(&str, &str)], _: &mut dyn FnMut(&str)) -> Result<bool, RunError> {
@@ -613,6 +617,48 @@ fn a_docker_that_does_not_answer_takes_no_name_down() {
     });
     test.apply();
     assert_eq!(test.did()[0], "load exec");
+}
+
+#[test]
+fn a_network_is_not_joined_while_a_step_of_a_change_runs() {
+    let mut test = Test::new("step");
+    let folder = test.top.join("shop/.orcargo/dev");
+    std::fs::create_dir_all(&folder).unwrap();
+    let step = std::fs::File::create(folder.join("step.lock")).unwrap();
+    step.lock().unwrap();
+    let mut pace = Pace::default();
+    let round = |test: &mut Test, pace: &mut Pace| {
+        let data = test.data();
+        gateway::apply(&data, &test.docker, &mut test.projects, Round::Served(pace)).unwrap()
+    };
+    let mut applied = round(&mut test, &mut pace);
+    // The first rounds may still wait for what Compose says.
+    for _ in 0..200 {
+        if applied
+            .problems
+            .iter()
+            .any(|one| one.contains("a step of an update"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        applied = round(&mut test, &mut pace);
+    }
+    assert!(
+        applied
+            .problems
+            .iter()
+            .any(|one| one.contains("a step of an update")),
+        "{applied:?}"
+    );
+    assert!(!test.did().iter().any(|call| call.contains("connect")));
+    // Nothing happened in Docker since, and it is joined all the same.
+    drop(step);
+    round(&mut test, &mut pace);
+    assert!(test
+        .did()
+        .iter()
+        .any(|call| call.contains("network connect")));
 }
 
 #[test]

@@ -34,6 +34,13 @@ pub fn change_file(stack: &Stack) -> PathBuf {
     history::folder(stack).join("lock")
 }
 
+/// The file that is held while one step of a change runs, or the gateway joins a network of the stack:
+/// never both at once.
+#[must_use]
+pub fn step_file(stack: &Stack) -> PathBuf {
+    history::folder(stack).join("step.lock")
+}
+
 /// Holds the stack for a change, until the answer is dropped.
 ///
 /// # Errors
