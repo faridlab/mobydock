@@ -9,12 +9,16 @@ import type { Look } from "../useLook";
 import { ActWindow } from "./ActWindow";
 import { AddressLink } from "./AddressLinks";
 import { Field, Problem, useSending } from "./fields";
-import { readName, WRONG, wrongName } from "./name";
+import { isLocal, readName, unserved, WRONG, wrongName } from "./name";
 import { atLeast } from "./session";
 import { type Address, type Names, type Service, stateOf } from "./states";
 import type { Me } from "./types";
 
 const INSTALL = "orcargo gateway install";
+
+/** What a person says in a terminal when it cannot be told that a name leads here. */
+const leadsHere = (one: Address) =>
+  `orcargo gateway add ${one.stack.number} ${one.name} --service ${one.service} --port ${one.port} --leads-here`;
 
 type Act = { what: "add" } | { what: "remove" | "give"; one: Address };
 
@@ -22,6 +26,9 @@ type Act = { what: "add" } | { what: "remove" | "give"; one: Address };
 interface Kept {
   next: string;
 }
+
+/** A look answers with the list, and says when DNS was asked too lately to be asked again. */
+type Looked = Names & { dns_again_in_seconds?: number };
 
 const called = (one: { name: string; environment: string }) => `${one.name} ${one.environment}`;
 
@@ -48,8 +55,16 @@ export function Addresses({
   };
   const lookAt = async (one: Address) => {
     setProblem(null);
+    setSaid(null);
     try {
-      await send(`addresses/${one.id}/look`, "POST");
+      const looked = await send<Looked>(`addresses/${one.id}/look`, "POST");
+      const wait = looked.dns_again_in_seconds;
+      if (wait !== undefined) {
+        setSaid({
+          title: `Looked at ${one.name}`,
+          next: `DNS was asked less than a minute ago, and is not asked again for ${wait} s.`,
+        });
+      }
     } catch (error) {
       setProblem(problemOf(error));
     }
@@ -120,7 +135,7 @@ export function Addresses({
         <Card flush aria-label="Addresses">
           <ul className={s.rows}>
             {names.addresses.map((one) => (
-              <Row key={`${one.name}/${one.stack.number}`} one={one}>
+              <Row key={`${one.name}/${one.stack.number}`} one={one} admin={admin}>
                 {admin && one.state === "name_free" ? (
                   <Button
                     aria-label={`Give ${one.name} to ${called(one.stack)}`}
@@ -198,7 +213,7 @@ export function Addresses({
   );
 }
 
-function Row({ one, children }: { one: Address; children: ReactNode }) {
+function Row({ one, admin, children }: { one: Address; admin: boolean; children: ReactNode }) {
   const { word, tone, todo } = stateOf(one);
   // A name that is another stack's, or nobody's, is not a link: it would lead elsewhere.
   const link = !["name_taken", "name_free", "too_many"].includes(one.state);
@@ -220,7 +235,13 @@ function Row({ one, children }: { one: Address; children: ReactNode }) {
         </span>
         {todo ? <span className={s.quiet}>{todo}</span> : null}
         {one.detail ? <span className={`${s.quiet} ${s.why}`}>{one.detail}</span> : null}
-        {one.record ? <Copy label="Record to make" value={one.record} /> : null}
+        {one.certificate ? <span className={s.quiet}>Certificate: {one.certificate}</span> : null}
+        {one.record?.map((record) => (
+          <Copy key={record} label="Record to make" value={record} />
+        ))}
+        {admin && one.state === "dns_unknown" ? (
+          <Copy label="If it does lead here, run" value={leadsHere(one)} />
+        ) : null}
         {one.from === "settings_file" ? (
           <span className={s.quiet}>
             From the settings file of the stack: change it there, under routes.
@@ -243,13 +264,16 @@ const GATEWAY: Record<string, { word: string; tone: "good" | "warn" | "crit" | "
 
 /** How the gateway itself stands, and what to run when it does not. */
 function Gateway({ names }: { names: Names }) {
-  const { state, port, current, refused, detail } = names.gateway;
+  const { state, port, public: isPublic, https_port: https, current } = names.gateway;
+  const { refused, detail } = names.gateway;
   const { word, tone } = GATEWAY[state] ?? { word: state.replaceAll("_", " "), tone: "warn" };
   const install = ["not_installed", "stopped", "missing"].includes(state) || current === false;
   const words: Record<string, string> = {
-    running: `The gateway serves the names on port ${port} of this machine.`,
+    running: isPublic
+      ? `The gateway is public: it serves the names on ports ${port} and ${https} of every address of this machine.`
+      : `The gateway serves the names on port ${port} of this machine.`,
     not_installed:
-      "There is no gateway, so no address answers. It is installed in a terminal only: it opens ports of the machine.",
+      "There is no gateway, so no address answers. It is installed in a terminal only: it opens ports of the machine. With --public it serves public names.",
     stopped: "The gateway is there and does not run.",
     missing: "The gateway was installed and is not there any more.",
     foreign: "A container called orcargo-gateway is not this panel's gateway. It is left alone.",
@@ -273,7 +297,7 @@ function Gateway({ names }: { names: Names }) {
           <div className={s.command}>
             <Copy
               label="Run this in a terminal of the machine, as the user the panel runs as"
-              value={INSTALL}
+              value={isPublic ? `${INSTALL} --public` : INSTALL}
             />
           </div>
         ) : null}
@@ -323,7 +347,17 @@ function AddWindow({
     offered.find((one) => one.name === service && !one.on_host) ??
     offered.find((one) => !one.on_host);
   const shownPort = port ?? String(chosen?.ports[0] ?? "");
-  const wrong = name ? wrongOf(names, name, stack) : null;
+  // Before there is a gateway, either kind of name can be meant.
+  const open =
+    names.gateway.state === "not_installed" ? undefined : (names.gateway.public ?? false);
+  const wrong = name ? wrongOf(names, name, stack, open) : null;
+  const example = open ? "shop.example.com" : "shop.localhost";
+  const hint =
+    open === undefined
+      ? "A name that ends in .localhost is for this machine only. Any other needs a public gateway."
+      : open
+        ? "A full name whose DNS records you can change, such as shop.example.com."
+        : "A name that ends in .localhost, for this machine only.";
 
   const add = sending.submit(async () => {
     if (stack === undefined || !chosen) return;
@@ -409,7 +443,7 @@ function AddWindow({
               <input
                 value={name}
                 onChange={(event) => setName(event.target.value.trim())}
-                placeholder="shop.localhost"
+                placeholder={example}
                 required
                 autoCapitalize="none"
                 autoComplete="off"
@@ -421,9 +455,16 @@ function AddWindow({
               />
             </label>
             <span id={about} className={wrong ? s.wrong : s.quiet} role="status">
-              {wrong ?? "A name that ends in .localhost, for this machine only."}
+              {wrong ?? hint}
             </span>
           </div>
+          {name && !wrong && !isLocal(name) ? (
+            <Callout tone="warn" title="This is a public name" role="status">
+              It must lead to this server: make its DNS record where the domain is. Once it does, a
+              certificate is asked for, and the name is written in the public logs of certificates,
+              which anybody can read.
+            </Callout>
+          ) : null}
           {names.gateway.state === "not_installed" ? (
             <p className={s.quiet}>
               There is no gateway yet: the address is kept, and answers once one is installed.
@@ -437,9 +478,16 @@ function AddWindow({
 }
 
 /** Why this name cannot be added for this stack, as far as the page knows. */
-function wrongOf(names: Names, written: string, stack: number | undefined): string | null {
+function wrongOf(
+  names: Names,
+  written: string,
+  stack: number | undefined,
+  open: boolean | undefined,
+): string | null {
   const wrong = wrongName(written);
   if (wrong) return WRONG[wrong];
+  const why = open === undefined ? null : unserved(written, open);
+  if (why) return why;
   const same = names.addresses.filter((one) => one.name === readName(written));
   if (same.some((one) => one.stack.number === stack))
     return "This stack has or asks for it already.";

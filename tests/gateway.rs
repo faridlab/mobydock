@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use orcargo::addresses::{AddressBook as _, Addresses};
 use orcargo::config::Stack;
 use orcargo::gateway::name::Name;
 use orcargo::gateway::{
@@ -51,6 +52,8 @@ struct State {
     public: bool,
     /// What DNS answers for every name.
     dns: Vec<&'static str>,
+    /// How often DNS was asked.
+    resolved: usize,
     calls: Vec<String>,
     now: u64,
     /// The line of `docker ps` that cannot be read.
@@ -293,8 +296,9 @@ impl Machine for Docker {
         self.state.lock().unwrap().now
     }
     fn resolve(&self, _: &str) -> Result<Vec<IpAddr>, String> {
-        let dns = &self.state.lock().unwrap().dns;
-        Ok(dns.iter().map(|one| one.parse().unwrap()).collect())
+        let mut state = self.state.lock().unwrap();
+        state.resolved += 1;
+        Ok(state.dns.iter().map(|one| one.parse().unwrap()).collect())
     }
     fn source_address(&self, to: IpAddr) -> Option<IpAddr> {
         // The machine has this one address of the internet.
@@ -947,6 +951,49 @@ fn status_names_the_record_and_changes_nothing() {
     assert_eq!(status.gateway.https_port, Some(443));
     assert_eq!(test.did(), [""; 0]);
     assert_eq!(file::read(&test.docker, &test.data()).unwrap(), before);
+}
+
+#[test]
+fn looking_again_asks_dns_once_a_minute_and_says_when_it_was_too_soon() {
+    let mut test = Test::new("look-again");
+    make_public(&test, &[]);
+    test.set(|state| state.dns = vec!["192.168.1.9"]);
+    test.apply();
+    let name = Name::parse("shop.example.com").unwrap();
+    let new = New {
+        stack: Which::Written("shop"),
+        name: &name,
+        service: "web",
+        port: NonZeroU16::new(8080).unwrap(),
+        leads_here: false,
+    };
+    let data = test.data();
+    let id = gateway::keep_added(
+        &data,
+        &mut test.projects,
+        &new,
+        None,
+        Moment(1),
+        &|_| Ok(()),
+    )
+    .unwrap();
+    test.apply();
+    let docker = test.docker.clone();
+    let addresses = Addresses::new(data, test.docker.clone(), move |_| docker.clone());
+    test.set(|state| state.resolved = 0);
+    let listed: serde_json::Value = serde_json::from_str(&addresses.list(None).unwrap()).unwrap();
+    assert!(listed.get("dns_again_in_seconds").is_none(), "{listed}");
+    assert_eq!(test.set(|state| state.resolved), 1);
+    for _ in 0..3 {
+        let looked: serde_json::Value =
+            serde_json::from_str(&addresses.look(id, None).unwrap()).unwrap();
+        let again = looked["dns_again_in_seconds"].as_u64();
+        assert!(
+            again.is_some_and(|seconds| (1..=60).contains(&seconds)),
+            "{looked}"
+        );
+    }
+    assert_eq!(test.set(|state| state.resolved), 1);
 }
 
 #[test]

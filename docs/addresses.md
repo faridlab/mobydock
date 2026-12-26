@@ -201,6 +201,12 @@ plain file that the gateway leaves in the data folder, not from the database, so
   status` asks every name, for up to two minutes.
 - Only one look runs at a time. While it does, the page gets the last list at once, with its age; a change does not wait for it,
   and a list from before a change says so.
+- DNS is asked about a public name once a minute at most, whoever looks and however often, so looking again cannot make the
+  server send requests at will. `look` says when it was too soon. The page waits 5 seconds for DNS, then says "not known" and
+  shows the answer at a later look.
+- The page takes the names this gateway serves: `.localhost` names on one for this machine, the others on a public one. Before
+  a public name is added it says that the name must lead here and becomes public in the logs of certificates. `--leads-here` is
+  not on the page: it shows the command for the terminal.
 - `orcargo web` shows the addresses of the list and changes none; a page of folders has none.
 - The page of a stack has its addresses at the top, as links.
 

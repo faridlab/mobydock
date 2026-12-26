@@ -165,6 +165,11 @@ the list of stacks shows the first one.
 - **Remove** takes away a name that was added. Nothing of the stack is touched. A name of a settings file is changed there.
 - **Give it to …** appears on a name that became free, for each stack that waits for it.
 - The panel does not install the gateway, as that opens ports of the machine. When there is none, it shows the command.
+- A public name that does not lead to the server shows the DNS record to make, to copy. **Look again** asks DNS anew, at most
+  once a minute for a name, and says when it was too soon. Saying that a name leads here (`--leads-here`) is done in the
+  terminal; where the server cannot tell, the panel shows an admin the command.
+- Before you add a public name the panel reminds you that it must lead to this server, and that a certificate makes the name
+  public: anybody can read the certificate logs.
 
 A change is applied by `serve` within a few seconds. An operator can look at an address again without waiting.
 

@@ -1,5 +1,7 @@
 /** The names of stacks, as `orcargo gateway status --json` prints them, and what they mean in words. */
 
+import { isLocal } from "./name";
+
 export interface AddressStack {
   number: number;
   name: string;
@@ -21,14 +23,19 @@ export interface Address {
   state: string;
   taken_by?: AddressStack;
   detail?: string;
-  /** A record to make at the provider of the name. */
-  record?: string;
+  /** The DNS records to make, for a public name that does not lead here. */
+  record?: string[];
+  /** How long its certificate still holds. */
+  certificate?: string;
 }
 
 export interface Names {
   gateway: {
     state: string;
     port: number;
+    /** Open to everybody, with certificates. */
+    public?: boolean;
+    https_port?: number;
     current?: boolean;
     refused?: string;
     detail?: string;
@@ -113,6 +120,38 @@ export function stateOf(one: Address): Told {
         word: "Refused",
         tone: "crit",
         todo: "The gateway refused the configuration that has it; see the gateway above.",
+      };
+    case "not_served":
+      return {
+        word: "Not served",
+        tone: "crit",
+        todo: isLocal(one.name)
+          ? "A public gateway serves no .localhost names. Give the stack a public name instead."
+          : "The gateway is for this machine only. A public name needs orcargo gateway install --public, in a terminal.",
+      };
+    case "waits_for_dns":
+      return {
+        word: "Waits for DNS",
+        tone: "warn",
+        todo: "Make the record below where the DNS of the domain is. It can take a while to be seen.",
+      };
+    case "dns_unknown":
+      return {
+        word: "DNS not known",
+        tone: "warn",
+        todo: "Whether the name leads to this server could not be told. If an admin is sure that it does, the terminal can say so.",
+      };
+    case "waits_for_certificate":
+      return {
+        word: "Waits for certificate",
+        tone: "warn",
+        todo: "The name leads here. Wait a little: only 10 new names are asked for in an hour.",
+      };
+    case "certificate_failed":
+      return {
+        word: "Certificate failed",
+        tone: "crit",
+        todo: "The certificate authority gave none. It is asked again by itself, later each time. Check the DNS records, and that ports 80 and 443 are open.",
       };
     case "gateway_down":
       return { word: "Gateway not running", tone: "warn", todo: "See the gateway above." };
